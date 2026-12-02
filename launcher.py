@@ -95,8 +95,25 @@ def banner() -> None:
         out("launcher", l)
 
 
+def port_busy(port: int) -> bool:
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
 def main() -> None:
     services = {n: Service(n) for n in ORDER}
+    if services["gateway"].healthy():
+        out("launcher", "VR Stack Builder УЖЕ ЗАПУЩЕН в другом окне — второй раз запускать не нужно.")
+        banner()
+        out("launcher", "Чтобы перезапустить — закрой то окно и запусти start.bat снова.")
+        return
+    busy = [f"{n}:{PORTS[n]}" for n in ORDER if port_busy(PORTS[n])]
+    if busy:
+        out("launcher", "ПОРТЫ ЗАНЯТЫ другой программой: " + ", ".join(busy))
+        out("launcher", "Закрой старое окно сервера (или перезагрузи ПК) и запусти start.bat снова.")
+        return
     out("launcher", "запускаю сервисы: " + ", ".join(f"{n}:{PORTS[n]}" for n in ORDER))
     for n in ORDER:
         services[n].start()

@@ -36,7 +36,14 @@ def ensure_cert() -> bool:
         return False
 
 
+def quiet_disconnects() -> None:
+    """На Windows обрыв соединения клиентом (закрыл вкладку/шлем уснул) печатает длинный traceback — это не ошибка."""
+    import logging
+    logging.getLogger("asyncio").setLevel(logging.CRITICAL)
+
+
 async def main() -> None:
+    quiet_disconnects()
     servers = [uvicorn.Server(uvicorn.Config("services.gateway.app:app", host="0.0.0.0", port=HTTP_PORT,
                                              log_level="warning", access_log=False, timeout_keep_alive=65))]
     if ensure_cert():

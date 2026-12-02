@@ -21,6 +21,12 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
+netsh advfirewall firewall show rule name=VRStackBuilder >nul 2>nul
+if errorlevel 1 (
+  echo Открываю доступ для шлема в брандмауэре Windows ^(порты 8080 и 8443^) - нажми «Да» в запросе Windows...
+  powershell -NoProfile -Command "try { Start-Process netsh -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList 'advfirewall firewall add rule name=VRStackBuilder dir=in action=allow protocol=TCP localport=8080,8443 profile=any' } catch { exit 1 }"
+  netsh advfirewall firewall show rule name=VRStackBuilder >nul 2>nul || echo [!] Доступ не открыт - шлем может не подключиться. Запусти start.bat ещё раз и нажми «Да».
+)
 where claude >nul 2>nul || echo [!] Claude Code не найден в PATH: npm install -g @anthropic-ai/claude-code
 if not exist .env if exist .env.example copy .env.example .env >nul
 .venv\Scripts\python launcher.py
