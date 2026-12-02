@@ -274,3 +274,35 @@ def extract_blocks(text: str) -> tuple[str, dict, list[str], str | None]:
 def extract_board(text: str):  # совместимость
     d, out, errs, _ = extract_blocks(text)
     return d, out.get("stack"), (errs[0] if errs else None)
+
+
+def _tier(p: dict) -> dict | None:
+    act = p["board"].get("activeSetup", "mid")
+    return next((t for t in ((p.get("meta") or {}).get("devops") or {}).get("tiers") or [] if t.get("id") == act), None)
+
+
+def deploy_plan_prompt(p: dict) -> str:
+    t = _tier(p) or {}
+    svcs = "\n".join(f"- {s.get('card')}: {s.get('provider')} {s.get('plan')} (${s.get('priceUsd')}/мес)" for s in t.get("services") or [])
+    return f"""{header(p)}
+
+{PLAN_RULE}
+
+Пользователь хочет подготовить проект к развёртыванию (DevOps) на выбранном уровне «{t.get('title', p['board'].get('activeSetup'))}» (~${t.get('monthlyUsd', '?')}/мес):
+{svcs}
+Изучи код в папке проекта и составь план (обязательно блок ```plan```): какие файлы появятся (Dockerfile, docker-compose, CI/CD — GitHub Actions,
+конфиги провайдеров: render.yaml / vercel.json / fly.toml и т.п., .env.example, healthcheck, DEPLOY.md с пошаговой инструкцией),
+какие переменные окружения и секреты понадобятся, как проверишь сборку локально. Сам ничего не разворачивай в облаке и не создавай аккаунты."""
+
+
+def deploy_prompt(p: dict, plan: dict) -> str:
+    t = _tier(p) or {}
+    return f"""{header(p)}
+
+Пользователь ПОДТВЕРДИЛ план развёртывания — выполни его в папке {p['workDir']} для уровня «{t.get('title', '')}».
+План:
+{plan.get('plan', '')}
+
+Сделай конфиги и CI, проверь сборку (docker build, если Docker установлен), секреты — только через переменные окружения (в .env.example без значений).
+НЕ создавай аккаунты, не плати и не публикуй в облако — это сделает пользователь сам по DEPLOY.md (пошагово, по-русски, с ссылками на тарифы).
+В конце — короткий отчёт: какие файлы созданы и что пользователю сделать руками."""

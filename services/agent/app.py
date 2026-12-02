@@ -16,7 +16,7 @@ from shared.client import ServiceError, activity, call, publish
 from shared.config import SPECS
 from shared.util import new_id, stamp
 
-from .prompts import (analyze_prompt, build_prompt, devops_prompt, exec_prompt, extract_blocks, implement_plan_prompt,
+from .prompts import (analyze_prompt, build_prompt, deploy_plan_prompt, deploy_prompt, devops_prompt, exec_prompt, extract_blocks, implement_plan_prompt,
                       implement_prompt, is_ro, logic_prompt, plan_prompt, spec_prompt)
 from .runner import ClaudeError, Run, kill_tree, run_claude, running, set_busy
 
@@ -150,6 +150,13 @@ async def execute(run: Run, b: "RunIn") -> None:
                 done = await apply_blocks(pid, pl["blocks"])
                 await message(pid, "assistant", "✅ Применено: " + ", ".join(done), {"boardChanged": "stack" in pl["blocks"]})
                 await commit(pid, f"План: {short(pl.get('request'))}")
+            elif pl.get("kind") == "deploy":
+                if is_ro(p):
+                    raise ClaudeError("Проект открыт только для чтения — разреши изменения в мире «Код»")
+                await commit(pid, "Перед подготовкой развёртывания (автосохранение)")
+                res = await run_claude(run, p, deploy_prompt(p, pl), "edit")
+                await message(pid, "assistant", res or "✅ Готово", {"codeChanged": True})
+                await commit(pid, f"DevOps: конфиги развёртывания\n\n{res[:1500]}")
             elif pl.get("kind") == "implement":
                 if is_ro(p):
                     raise ClaudeError("Проект открыт только для чтения — включи «Разрешить изменения» в мире «Код»")
@@ -194,6 +201,15 @@ async def execute(run: Run, b: "RunIn") -> None:
             plan = plan or display
             plan_id = await save_plan(pid, "implement", "Реализация проекта", plan)
             await message(pid, "assistant", "План реализации — подтверди, и я начну писать код:\n\n" + plan, {"plan": plan_id})
+        elif kind == "deploy":
+            if is_ro(p):
+                raise ClaudeError("Проект открыт только для чтения — разреши изменения в мире «Код»")
+            await message(pid, "user", "🚀 Подготовь проект к развёртыванию")
+            res = await run_claude(run, p, deploy_plan_prompt(p), "read")
+            display, _, _, plan = extract_blocks(res)
+            plan = plan or display
+            plan_id = await save_plan(pid, "deploy", "Развёртывание проекта", plan)
+            await message(pid, "assistant", "План развёртывания — подтверди, и я подготовлю конфиги:\n\n" + plan, {"plan": plan_id})
         elif kind == "spec":
             await message(pid, "user", "📄 Составь полное ТЗ")
             md = (await run_claude(run, p, spec_prompt(p), "read")).strip()
@@ -234,7 +250,21 @@ class RunIn(BaseModel):
 
 
 TITLES = {"chat": "Claude думает над планом", "approve": "Выполняю план", "spec": "Пишу ТЗ", "implement": "Готовлю план реализации",
-          "analyze": "Изучаю импортированный проект", "logic": "Расписываю логику кода", "devops": "Ищу цены и считаю DevOps"}
+          "analyze": "Изучаю импортированный проект", "deploy": "Готовлю план развёртывания", "logic": "Расписываю логику кода", "devops": "Ищу цены и считаю DevOps"}
+
+
+def deploy_block(p: dict) -> str | None:
+    """Почему развёртывание пока недоступно (None — можно)."""
+    m = p.get("meta") or {}
+    if not p["board"]["cards"]:
+        return "Сначала создай архитектуру — расскажи идею Claude"
+    if not p.get("codeFiles"):
+        return "В папке проекта ещё нет кода — сначала «Написать код» в мире «Код»"
+    if not (m.get("devops") or {}).get("tiers"):
+        return "Сначала посчитай цены — нужен выбранный уровень хостинга"
+    if m.get("readonly"):
+        return "Проект открыт только для чтения — разреши изменения в мире «Код»"
+    return None
 
 
 @app.post("/runs")
@@ -248,6 +278,10 @@ async def start_run(b: RunIn):
         raise AppError(409, f"Папка проекта не найдена: {p['workDir']}. Если ты её перенёс — выбери на ПК в ⚙ папку, куда перенёс.")
     if b.kind == "chat" and not (b.text or "").strip():
         raise AppError(400, "Пустое сообщение")
+    if b.kind == "deploy":
+        reason = deploy_block(p)
+        if reason:
+            raise AppError(400, reason)
     if b.kind in ("spec", "logic", "devops") and not p["board"]["cards"]:
         raise AppError(400, "Архитектуры пока нет — сначала расскажи идею")
     if b.kind == "approve":
@@ -255,8 +289,9 @@ async def start_run(b: RunIn):
         if not pl or pl.get("id") != b.planId:
             raise AppError(409, "Этот план уже выполнен или отменён")
     title = TITLES[b.kind]
-    if b.kind == "approve" and ((p.get("meta") or {}).get("plan") or {}).get("kind") == "implement":
-        title = "Пишу код"
+    pk = ((p.get("meta") or {}).get("plan") or {}).get("kind")
+    if b.kind == "approve" and pk in ("implement", "deploy"):
+        title = "Пишу код" if pk == "implement" else "Готовлю развёртывание"
     run = Run(b.pid, b.kind, title)
     running[b.pid] = run
     t = asyncio.create_task(execute(run, b))

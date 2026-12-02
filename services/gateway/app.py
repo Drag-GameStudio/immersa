@@ -291,7 +291,7 @@ async def reject(pid: str):
 
 @app.post("/api/p/{pid}/run/{kind}")
 async def run_kind(pid: str, kind: str):
-    if kind not in ("analyze", "logic", "devops"):
+    if kind not in ("analyze", "logic", "devops", "deploy"):
         raise AppError(400, "Неизвестная задача")
     return await call("agent", "POST", "/runs", json={"pid": pid, "kind": kind})
 
