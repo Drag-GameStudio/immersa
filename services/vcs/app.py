@@ -43,6 +43,8 @@ async def project(pid: str) -> dict:
 async def ensure(p: dict) -> str:
     if not GIT:
         raise AppError(501, "Git не установлен")
+    if (p.get("meta") or {}).get("readonly"):
+        raise AppError(409, "Проект открыт только для чтения — VR Stack Builder не пишет в его Git")
     cwd = p["workDir"]
     if not Path(cwd).exists():
         raise AppError(409, f"Папка проекта не найдена: {cwd}")

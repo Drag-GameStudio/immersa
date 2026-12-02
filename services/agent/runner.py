@@ -41,10 +41,20 @@ class ClaudeError(Exception):
     pass
 
 
-def perm_args(edits: bool) -> list[str]:
-    if FULL_ACCESS:
-        return ["--permission-mode", "bypassPermissions", "--add-dir", str(HOME)]
-    return ["--permission-mode", "acceptEdits"] if edits else []
+READ_TOOLS = "Read,Glob,Grep,LS,WebSearch,WebFetch,TodoWrite,Task"
+WRITE_TOOLS = "Edit,Write,MultiEdit,NotebookEdit,Bash,KillShell"
+
+
+def perm_args(mode) -> list[str]:
+    """mode: "edit" — может менять файлы; "read" — только чтение и веб-поиск (план, анализ, цены, импорт)."""
+    if mode is True:
+        mode = "edit"
+    if mode == "edit":
+        if FULL_ACCESS:
+            return ["--permission-mode", "bypassPermissions", "--add-dir", str(HOME)]
+        return ["--permission-mode", "acceptEdits"]
+    extra = ["--add-dir", str(HOME)] if FULL_ACCESS else []
+    return ["--permission-mode", "default", *extra, "--allowedTools", READ_TOOLS, "--disallowedTools", WRITE_TOOLS]
 
 
 def describe_tool(t: dict, cwd: str) -> str:
@@ -71,7 +81,7 @@ def kill_tree(proc: subprocess.Popen) -> None:
         proc.terminate()
 
 
-async def run_claude(run: Run, project: dict, prompt: str, edits: bool, _retried: bool = False) -> str:
+async def run_claude(run: Run, project: dict, prompt: str, edits="read", _retried: bool = False) -> str:
     pid, kind, title = run.pid, run.kind, run.title
     cwd = project["workDir"]
     if not Path(cwd).exists():

@@ -190,9 +190,26 @@ async def stt(request: Request):
 
 @app.get("/api/fs/dirs")
 async def fs_dirs(request: Request, path: str | None = None):
-    if not is_local(request):
+    if not is_local(request) and not FULL_ACCESS:  # с полным доступом Claude и так видит весь ПК — выбор папки из шлема не расширяет права
         raise AppError(403, "Выбор папки доступен только с самого ПК")
     return await call("projects", "GET", "/fs/dirs", params={"path": path} if path else None)
+
+
+@app.post("/api/import")
+async def import_project(request: Request):
+    """Импорт готового проекта: папка подключается ТОЛЬКО ДЛЯ ЧТЕНИЯ, Claude сам разбирает архитектуру и логику."""
+    b = await request.json()
+    if not is_local(request) and not FULL_ACCESS:
+        raise AppError(403, "Импорт доступен только с самого ПК")
+    p = await call("projects", "POST", "/projects/import", json={"path": b.get("path") or "", "title": b.get("title")})
+    if b.get("analyze", True) and (p.get("created") or not p.get("cards")):
+        await _safe(call("agent", "POST", "/runs", json={"pid": p["id"], "kind": "analyze"}))
+    return p
+
+
+@app.post("/api/tts")
+async def tts(request: Request):
+    return await call("speech", "POST", "/tts", json=await request.json(), timeout=60)
 
 
 @app.post("/api/settings")
@@ -259,6 +276,48 @@ async def get_spec(pid: str):
 @app.post("/api/p/{pid}/implement")
 async def implement(pid: str):
     return await call("agent", "POST", "/runs", json={"pid": pid, "kind": "implement"})
+
+
+@app.post("/api/p/{pid}/approve")
+async def approve(pid: str, request: Request):
+    b = await request.json()
+    return await call("agent", "POST", "/runs", json={"pid": pid, "kind": "approve", "planId": b.get("planId")})
+
+
+@app.post("/api/p/{pid}/reject")
+async def reject(pid: str):
+    return await call("agent", "POST", f"/plans/{pid}/reject")
+
+
+@app.post("/api/p/{pid}/run/{kind}")
+async def run_kind(pid: str, kind: str):
+    if kind not in ("analyze", "logic", "devops"):
+        raise AppError(400, "Неизвестная задача")
+    return await call("agent", "POST", "/runs", json={"pid": pid, "kind": kind})
+
+
+@app.post("/api/p/{pid}/prompt")
+async def make_prompt(pid: str):
+    return await call("agent", "POST", f"/prompt/{pid}")
+
+
+@app.get("/api/p/{pid}/codemap")
+async def codemap(pid: str, force: bool = False):
+    return await call("projects", "GET", f"/projects/{pid}/codemap", params={"force": str(force).lower()}, timeout=120)
+
+
+@app.get("/api/p/{pid}/file")
+async def project_file(pid: str, path: str):
+    return await call("projects", "GET", f"/projects/{pid}/file", params={"path": path})
+
+
+@app.put("/api/p/{pid}/readonly")
+async def set_readonly(pid: str, request: Request):
+    if not is_local(request):
+        raise AppError(403, "Права на изменение проекта меняются только с самого ПК")
+    b = await request.json()
+    await call("projects", "PUT", f"/projects/{pid}/meta/readonly", json=bool(b.get("readonly")))
+    return {"ok": True}
 
 
 @app.post("/api/p/{pid}/stop")

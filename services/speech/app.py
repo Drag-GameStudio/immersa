@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from shared.app import AppError, make_app
 import httpx
 
-from shared.config import GEMINI_API_KEY, STT_MODELS
+from shared.config import GEMINI_API_KEY, STT_MODELS, TTS_MODELS, TTS_VOICE
 
 app = make_app("speech")
 _http = httpx.AsyncClient(timeout=60.0)  # отдельный клиент: внутренний токен наружу не уходит
@@ -46,4 +46,69 @@ async def stt(b: SttIn):
             last = "Речь не распознана"
         except Exception as e:  # сеть, таймаут, неверный JSON
             last = f"STT {model}: {e.__class__.__name__}"
+    raise AppError(502, last)
+
+
+# ---------------- озвучка коротких ответов Claude ----------------
+import base64
+import hashlib
+import struct
+
+_tts_cache: dict[str, str] = {}
+_tts_dead: set[str] = set()  # модели, которых нет у этого ключа — больше не дёргаем
+
+
+class TtsIn(BaseModel):
+    text: str
+
+
+def wav(pcm: bytes, rate: int = 24000) -> bytes:
+    return (b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16)
+            + b"data" + struct.pack("<I", len(pcm)) + pcm)
+
+
+@app.post("/tts")
+async def tts(b: TtsIn):
+    text = " ".join(b.text.split())[:600]
+    if not text:
+        raise AppError(400, "Пустой текст")
+    if not GEMINI_API_KEY:
+        raise AppError(400, "Нет GEMINI_API_KEY")
+    key = hashlib.sha1(text.encode()).hexdigest()
+    if key in _tts_cache:
+        return {"audio": _tts_cache[key], "cached": True}
+    last = "TTS недоступен"
+    for model in TTS_MODELS:
+        if model in _tts_dead:
+            continue
+        try:
+            r = await _http.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                headers={"x-goog-api-key": GEMINI_API_KEY},
+                json={"contents": [{"role": "user", "parts": [{"text": f"Скажи спокойно и дружелюбно, по-русски: {text}"}]}],
+                      "generationConfig": {"responseModalities": ["AUDIO"],
+                                           "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": TTS_VOICE}}}}},
+                timeout=45.0)
+            j = r.json() if r.content else {}
+            if r.status_code >= 400:
+                last = f"TTS {model}: {(j.get('error') or {}).get('message') or r.status_code}"
+                if r.status_code in (400, 404):
+                    _tts_dead.add(model)
+                continue
+            parts = ((j.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+            data = next((p["inlineData"] for p in parts if p.get("inlineData")), None)
+            if not data:
+                last = f"TTS {model}: нет аудио"
+                continue
+            rate = 24000
+            for kv in str(data.get("mimeType", "")).split(";"):
+                if kv.strip().startswith("rate="):
+                    rate = int(kv.split("=")[1])
+            audio = base64.b64encode(wav(base64.b64decode(data["data"]), rate)).decode()
+            if len(_tts_cache) > 60:
+                _tts_cache.pop(next(iter(_tts_cache)))
+            _tts_cache[key] = audio
+            return {"audio": audio, "model": model}
+        except Exception as e:
+            last = f"TTS {model}: {e.__class__.__name__}"
     raise AppError(502, last)

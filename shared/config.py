@@ -49,3 +49,6 @@ FULL_ACCESS = os.getenv("CLAUDE_FULL_ACCESS", "").lower() in ("1", "true", "yes"
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 STT_MODELS = [m.strip() for m in os.getenv(
     "GEMINI_STT_MODELS", "gemini-flash-lite-latest,gemini-flash-latest,gemini-3.5-flash").split(",") if m.strip()]
+TTS_MODELS = [m.strip() for m in os.getenv(
+    "GEMINI_TTS_MODELS", "gemini-2.5-flash-preview-tts,gemini-2.5-flash-tts,gemini-2.5-flash-lite-preview-tts").split(",") if m.strip()]
+TTS_VOICE = os.getenv("GEMINI_TTS_VOICE", "Charon")
