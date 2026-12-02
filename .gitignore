@@ -1,0 +1,25 @@
+# Зависимости
+node_modules/
+
+# Секреты — никогда не коммитить
+.env
+.env.*
+!.env.example
+certs/
+data/pin.txt
+
+# Данные пользователя: проекты, чаты, настройки, логи
+data/
+logs/
+specs/
+projects/
+_to_delete/
+
+# Мусор ОС и редакторов
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.log
+*.zip

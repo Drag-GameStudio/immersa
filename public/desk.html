@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Пульт — VR Stack Builder</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0b0f17; color: #e6edf3; font: 15px system-ui, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px; display: grid; gap: 20px; }
+  section { background: #11161f; border: 1px solid #262c36; border-radius: 14px; padding: 16px; }
+  h1 { margin: 0; font-size: 22px; } h2 { margin: 0 0 12px; font-size: 16px; color: #9da7b3; font-weight: 600; }
+  textarea, input, select, button { font: inherit; color: inherit; background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 8px 10px; }
+  textarea { width: 100%; box-sizing: border-box; min-height: 70px; resize: vertical; }
+  button { cursor: pointer; background: #21262d; } button:hover { background: #2d333b; }
+  button.primary { background: #1f6feb; border-color: #1f6feb; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+  .row input { flex: 1; min-width: 220px; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 4px; vertical-align: top; }
+  td input { width: 100%; box-sizing: border-box; }
+  .muted { color: #8b949e; } .err { color: #ff7b72; }
+  pre { background: #0d1117; border: 1px solid #262c36; border-radius: 8px; padding: 12px; max-height: 420px; overflow: auto; white-space: pre-wrap; font-size: 13px; }
+  ul { margin: 0; padding-left: 18px; } li { margin: 4px 0; }
+  a { color: #58a6ff; cursor: pointer; }
+</style>
+</head>
+<body>
+<main>
+  <div><h1>Пульт VR Stack Builder</h1><div id="info" class="muted"></div><div id="status" class="muted"></div></div>
+
+  <section>
+    <h2>Идея</h2>
+    <textarea id="idea" placeholder="Опиши приложение или игру…"></textarea>
+    <div class="row"><button class="primary" id="planBtn">Предложить стек</button></div>
+  </section>
+
+  <section>
+    <h2 id="boardTitle">Стек</h2>
+    <div id="summary" class="muted"></div>
+    <table><tbody id="cards"></tbody></table>
+    <div class="row"><button id="addBtn">+ Карточка</button></div>
+    <div class="row">
+      <input id="editText" placeholder="Правка словами: «замени Firebase на Supabase», «добавь мультиплеер»…">
+      <select id="editTarget"></select>
+      <button id="editBtn">Применить</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>ТЗ и реализация</h2>
+    <div class="row">
+      <button class="primary" id="specBtn">📄 Сформировать ТЗ</button>
+      <button id="claudeBtn">🤖 Claude, реализуй последнее ТЗ</button>
+    </div>
+    <div class="row"><ul id="specs"></ul></div>
+    <h2 style="margin-top:16px">Claude — живой процесс</h2>
+    <pre id="live">…</pre>
+    <h2 style="margin-top:16px">Задачи Claude</h2>
+    <ul id="jobs"></ul>
+    <pre id="view" hidden></pre>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const CATS = ['platform','frontend','backend','database','engine','ai','auth','hosting','tools','assets','other'];
+let board = { cards: [] }, known = 0, viewing = null, dirty = false, busy = false;
+
+async function api(path, body, method) {
+  const r = await fetch(path, { method: method || (body ? 'POST' : 'GET'),
+    headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const ct = r.headers.get('content-type') || '';
+  const data = ct.includes('json') ? await r.json() : await r.text();
+  if (!r.ok) throw new Error(data.error || data || `HTTP ${r.status}`);
+  return data;
+}
+function status(t, err) { $('status').textContent = t; $('status').className = err ? 'err' : 'muted'; }
+async function run(msg, fn) {
+  if (busy) return; busy = true; status(msg);
+  try { await fn(); } catch (e) { status('Ошибка: ' + e.message, true); } finally { busy = false; }
+}
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function render() {
+  $('boardTitle').textContent = board.title ? 'Стек: ' + board.title : 'Стек';
+  $('summary').textContent = board.summary || '';
+  $('cards').innerHTML = board.cards.map((c, i) => `<tr data-i="${i}">
+    <td style="width:120px"><select data-f="category">${CATS.map(k => `<option${k === c.category ? ' selected' : ''}>${k}</option>`).join('')}</select></td>
+    <td style="width:190px"><input data-f="name" value="${esc(c.name)}"></td>
+    <td><input data-f="why" value="${esc(c.why)}"></td>
+    <td style="width:200px"><input data-f="alternatives" value="${esc(c.alternatives.join(', '))}" placeholder="альтернативы"></td>
+    <td style="width:30px"><button data-del>✕</button></td></tr>`).join('');
+  $('editTarget').innerHTML = '<option value="">весь стек</option>' +
+    board.cards.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+}
+
+async function save() {
+  dirty = false;
+  const r = await api('/api/board', board, 'PUT');
+  known = r.board.updatedAt;
+}
+$('cards').addEventListener('input', e => {
+  const tr = e.target.closest('tr'), f = e.target.dataset.f; if (!tr || !f) return;
+  const c = board.cards[+tr.dataset.i];
+  c[f] = f === 'alternatives' ? e.target.value.split(',').map(s => s.trim()).filter(Boolean) : e.target.value;
+  dirty = true;
+});
+$('cards').addEventListener('change', () => save().catch(e => status(e.message, true)));
+$('cards').addEventListener('click', e => {
+  if (!e.target.matches('[data-del]')) return;
+  board.cards.splice(+e.target.closest('tr').dataset.i, 1); render(); save();
+});
+$('addBtn').onclick = () => {
+  board.cards.push({ id: Math.random().toString(16).slice(2, 10), category: 'other', name: 'Новая технология', why: '', alternatives: [], pos: null, rot: null });
+  render(); save();
+};
+
+$('planBtn').onclick = () => run('Думаю над стеком…', async () => {
+  const text = $('idea').value.trim(); if (!text) throw new Error('Опиши идею');
+  const r = await api('/api/plan', { text }); board = r.board; known = board.updatedAt; render(); status('Стек готов');
+});
+$('editBtn').onclick = () => run('Применяю правку…', async () => {
+  const text = $('editText').value.trim(); if (!text) throw new Error('Напиши правку');
+  const r = await api('/api/edit', { text, cardId: $('editTarget').value || undefined });
+  board = r.board; known = board.updatedAt; $('editText').value = ''; render(); status('Правка применена');
+});
+$('specBtn').onclick = () => run('Пишу ТЗ… (10–30 сек)', async () => {
+  if (dirty) await save();
+  const r = await api('/api/spec', {}); status('Сохранено: ' + r.path); loadSpecs(); openSpec(r.file);
+});
+$('claudeBtn').onclick = () => run('Запускаю Claude…', async () => {
+  const r = await api('/api/implement', {}); status('Claude работает над projects/' + r.job.project); loadJobs(); openJob(r.job.id);
+});
+
+async function loadSpecs() {
+  const list = await api('/api/specs');
+  $('specs').innerHTML = list.length ? list.slice(0, 10).map(f =>
+    `<li><a data-spec="${esc(f)}">${esc(f)}</a> · <a data-impl="${esc(f)}">реализовать</a></li>`).join('')
+    : '<li class="muted">ТЗ пока нет</li>';
+}
+async function openSpec(f) { viewing = null; $('view').hidden = false; $('view').textContent = await api('/api/specs/' + encodeURIComponent(f)); }
+async function openJob(id) { viewing = id; $('view').hidden = false; $('view').textContent = await api(`/api/jobs/${id}/log`) || '…'; }
+$('specs').addEventListener('click', e => {
+  if (e.target.dataset.spec) openSpec(e.target.dataset.spec);
+  if (e.target.dataset.impl) run('Запускаю Claude…', async () => {
+    const r = await api('/api/implement', { file: e.target.dataset.impl }); loadJobs(); openJob(r.job.id);
+  });
+});
+async function loadJobs() {
+  const list = await api('/api/jobs');
+  const label = { running: '⏳ работает', done: '✅ готово', failed: '❌ ошибка' };
+  $('jobs').innerHTML = list.length ? list.map(j =>
+    `<li><a data-job="${j.id}">${esc(j.title || j.project)}</a> — ${label[j.status] || j.status} <span class="muted">(${new Date(j.startedAt).toLocaleTimeString()})</span></li>`).join('')
+    : '<li class="muted">Пока нет</li>';
+}
+$('jobs').addEventListener('click', e => { if (e.target.dataset.job) openJob(e.target.dataset.job); });
+
+setInterval(async () => {
+  try {
+    if (!busy && !dirty && !document.activeElement.closest?.('#cards')) {
+      const b = await api('/api/board'); if (b.updatedAt !== known) { board = b; known = b.updatedAt; render(); }
+    }
+    await loadJobs();
+    if (viewing) { const pre = $('view'), atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+      pre.textContent = await api(`/api/jobs/${viewing}/log`); if (atEnd) pre.scrollTop = pre.scrollHeight; }
+  } catch {}
+}, 2000);
+
+api('/api/info').then(i => {
+  $('info').innerHTML = `Движок: ${esc(i.engine)} · голос: ${i.hasKey ? esc(i.stt[0]) : '<span class="err">нет GEMINI_API_KEY</span>'} · ` +
+    'В шлеме открой: ' + i.ips.map(ip => `<b>http://${ip}:${i.httpPort}</b>`).join(' или ');
+});
+let liveSeq = 0; const liveLines = [];
+const ICON = { tool: '🔧 ', text: '💬 ', error: '⚠ ', think: '… ' };
+setInterval(async () => {
+  try {
+    const r = await api('/api/activity?after=' + liveSeq);
+    if (r.seq < liveSeq) liveSeq = 0;
+    for (const e of r.events) { liveLines.push(`${new Date(e.ts).toLocaleTimeString()} ${ICON[e.kind] || ''}${e.text}`); liveSeq = Math.max(liveSeq, e.seq); }
+    if (r.events.length) {
+      const pre = $('live'), atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+      pre.textContent = (r.thinking ? `● Claude ${r.thinking}\n\n` : '') + liveLines.slice(-300).join('\n');
+      if (atEnd) pre.scrollTop = pre.scrollHeight;
+    }
+  } catch {}
+}, 1000);
+api('/api/board').then(b => { board = b; known = b.updatedAt; render(); });
+loadSpecs(); loadJobs();
+</script>
+</body>
+</html>

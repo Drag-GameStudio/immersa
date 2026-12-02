@@ -1,0 +1,14 @@
+{
+  "name": "vr-stack-builder",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Диктуешь идею в Quest 2 → Gemini предлагает стек → карточки в VR → ТЗ на ПК → Claude Code реализует",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "selfsigned": "^2.4.1"
+  }
+}
