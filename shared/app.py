@@ -60,5 +60,7 @@ def make_app(name: str, *, internal_only: bool = True) -> FastAPI:
 
 
 def run(app_path: str, name: str) -> None:
+    import logging
     import uvicorn
+    logging.getLogger("asyncio").setLevel(logging.CRITICAL)  # обрывы соединений на Windows — не ошибки
     uvicorn.run(app_path, host="127.0.0.1", port=PORTS[name], log_level="warning", access_log=False)

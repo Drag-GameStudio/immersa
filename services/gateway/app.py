@@ -105,7 +105,6 @@ async def internal_events(request: Request):
         ev = {"seq": seq, "pid": e.get("pid"), "job": e.get("job"), "kind": e.get("kind"), "text": str(e.get("text", ""))[:800], "ts": now_ms()}
         activity_log.append(ev)
         del activity_log[:-3000]
-        print(f"  [{ev['pid']}] {ev['kind']}: {ev['text'][:150]}".replace("\n", " "), flush=True)
         broadcast({"type": "activity", "ev": ev})
     else:
         broadcast(e)
@@ -304,7 +303,7 @@ async def vr_page():
 @app.get("/pc")
 @app.get("/desk")
 async def pc_page():
-    return FileResponse(WEB / "pc.html", headers={"Cache-Control": "no-store"})
+    return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-store"})
 
 
 @app.middleware("http")

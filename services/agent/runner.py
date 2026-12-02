@@ -117,6 +117,8 @@ async def run_claude(run: Run, project: dict, prompt: str, edits: bool, _retried
     open_streams = 2
 
     async def act(k: str, t: str):
+        if len(t) > 3000:
+            t = t[:3000] + " …"
         log.write(f"[{time.strftime('%H:%M:%S')}] {k}: {t}\n")
         await activity(pid, kind, k, t)
 
@@ -157,7 +159,7 @@ async def run_claude(run: Run, project: dict, prompt: str, edits: bool, _retried
                             txt = txt.split("```stack-json")[0].strip() + "\n📦 [обновление архитектуры]"
                         await act("text", txt)
                     elif ct == "tool_use":
-                        await act("tool", describe_tool(c, cwd))
+                        await act("tool", describe_tool(c, cwd)[:300])
                     elif ct == "thinking":
                         await act("think", "думает…")
             elif t == "user":

@@ -3,33 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>VR Stack Builder — VR</title>
+<title>VR Stack Builder</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🥽</text></svg>">
-<style>
-  body { margin: 0; background: #05070c; color: #e6edf3; font-family: system-ui, sans-serif; overflow: hidden; }
-  #ui { position: fixed; top: 0; left: 0; right: 0; padding: 12px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
-        background: linear-gradient(#05070cee, #05070c00); z-index: 2; }
-  button, input { font-size: 16px; padding: 10px 14px; border-radius: 10px; border: 1px solid #30363d; background: #161b22; color: #e6edf3; }
-  button { cursor: pointer; }
-  #status { width: 100%; font-size: 14px; opacity: .9; }
-  a { color: #58a6ff; }
-  #pinBox { display: none; gap: 8px; align-items: center; }
-  #pinBox.on { display: flex; }
-</style>
 <script type="importmap">
 { "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
 } }
 </script>
+<link rel="stylesheet" href="/app/main.css">
+<style>html,body,#root{margin:0;height:100%;background:#05070c;color:#e6edf3;font-family:system-ui,sans-serif}.boot{display:flex;height:100%;align-items:center;justify-content:center;color:#8b949e}</style>
 </head>
 <body>
-<div id="ui">
-  <button id="micBtn">🎤 Разрешить микрофон</button>
-  <span id="pinBox"><input id="pinIn" inputmode="numeric" maxlength="6" placeholder="PIN с экрана ПК" size="10"><button id="pinGo">Войти</button></span>
-  <a href="/pc">🖥 ПК-режим</a>
-  <div id="status">Разреши микрофон и нажми «ENTER VR» внизу.</div>
-</div>
-<script type="module" src="/vr.js"></script>
+<div id="root"></div>
+<script type="module" src="/app/main.js"></script>
 </body>
 </html>

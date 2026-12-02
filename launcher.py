@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import secrets
 import subprocess
 import sys
@@ -27,18 +28,56 @@ from shared.config import LOGS, PORTS  # noqa: E402
 
 ORDER = ["projects", "vcs", "speech", "agent", "gateway"]
 COLORS = {"projects": "36", "vcs": "35", "speech": "34", "agent": "33", "gateway": "32", "launcher": "37"}
-if os.name == "nt":
-    os.system("")  # включает ANSI-цвета в консоли Windows
 
+
+def console_setup() -> None:
+    """Windows: ANSI-цвета и ВЫКЛЮЧЕННОЕ «быстрое выделение». Иначе случайный клик в окне сервера ставит вывод
+    на паузу — сервисы упираются в запись в консоль и всё приложение зависает."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.GetStdHandle(-10)  # STD_INPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if k.GetConsoleMode(h, ctypes.byref(mode)):
+            k.SetConsoleMode(h, (mode.value & ~0x0040) | 0x0080)  # -QUICK_EDIT, +EXTENDED_FLAGS
+        ho = k.GetStdHandle(-11)
+        if k.GetConsoleMode(ho, ctypes.byref(mode)):
+            k.SetConsoleMode(ho, mode.value | 0x0004)  # ANSI
+    except Exception:
+        os.system("")
+
+
+console_setup()
 log_file = open(LOGS / "services.log", "a", encoding="utf-8", buffering=1)
-print_lock = threading.Lock()
+log_lock = threading.Lock()
+console_q: queue.Queue = queue.Queue(maxsize=2000)
+
+
+def _console_writer() -> None:
+    # Вывод в окно — в отдельном потоке: даже если окно «заморожено», сервисы продолжают работать.
+    while True:
+        s = console_q.get()
+        try:
+            print(s, flush=True)
+        except Exception:
+            pass
+
+
+threading.Thread(target=_console_writer, daemon=True).start()
 
 
 def out(name: str, line: str) -> None:
     ts = time.strftime("%H:%M:%S")
-    with print_lock:
-        print(f"\033[{COLORS.get(name, '37')}m{name:>8}\033[0m │ {line}", flush=True)
+    if len(line) > 600:
+        line = line[:600] + " …"
+    with log_lock:
         log_file.write(f"{ts} {name:>8} │ {line}\n")
+    try:
+        console_q.put_nowait(f"\033[{COLORS.get(name, '37')}m{name:>8}\033[0m │ {line}")
+    except queue.Full:
+        pass  # окно не успевает — строка всё равно есть в logs/services.log
 
 
 class Service:
