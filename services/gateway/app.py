@@ -1,0 +1,318 @@
+"""gateway — единственный вход из сети: PIN, фронтенд, API для VR/ПК, шина событий (SSE)."""
+from __future__ import annotations
+
+import asyncio
+import json
+import mimetypes
+import secrets
+import time
+from pathlib import Path
+
+from fastapi import Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from shared.app import AppError, make_app
+from shared.client import ServiceError, activity, call
+from shared.config import DATA, FULL_ACCESS, HOME, HTTP_PORT, INTERNAL_TOKEN, WEB
+from shared.util import lan_ips, now_ms
+
+app = make_app("gateway", internal_only=False)
+
+# Реестр Windows часто отдаёт .js как text/plain — тогда браузер не запускает модули. Задаём типы явно.
+for _ext, _type in ((".js", "text/javascript"), (".mjs", "text/javascript"), (".css", "text/css"), (".html", "text/html"),
+                    (".json", "application/json"), (".svg", "image/svg+xml"), (".wav", "audio/wav")):
+    mimetypes.add_type(_type, _ext)
+
+# ---------------- PIN ----------------
+PIN_FILE = DATA / "pin.txt"
+PIN = PIN_FILE.read_text(encoding="utf-8").strip() if PIN_FILE.exists() else ""
+if not PIN:
+    PIN = str(secrets.randbelow(900000) + 100000)
+    PIN_FILE.write_text(PIN, encoding="utf-8")
+_fails: dict[str, list] = {}
+
+
+def is_local(req: Request) -> bool:
+    return (req.client.host if req.client else "") in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+
+def pin_ok(req: Request) -> bool:
+    if is_local(req):
+        return True
+    ip = req.client.host if req.client else "?"
+    n, until = _fails.get(ip, [0, 0])
+    if until > time.time():
+        raise AppError(429, "Слишком много неверных PIN — подожди 10 минут")
+    pin = req.headers.get("x-pin") or req.query_params.get("pin")
+    if pin and secrets.compare_digest(pin, PIN):
+        _fails.pop(ip, None)
+        return True
+    if pin:
+        n += 1
+        _fails[ip] = [0, time.time() + 600] if n >= 10 else [n, 0]
+    return False
+
+
+@app.middleware("http")
+async def auth(request: Request, call_next):
+    p = request.url.path
+    if p.startswith("/internal/"):
+        if request.headers.get("x-internal-token") != INTERNAL_TOKEN:
+            return JSONResponse({"error": "forbidden"}, status_code=403)
+    elif p.startswith("/api/") and p != "/api/auth":
+        try:
+            if not pin_ok(request):
+                return JSONResponse({"error": "pin"}, status_code=401)
+        except AppError as e:
+            return JSONResponse({"error": e.message}, status_code=e.status)
+    return await call_next(request)
+
+
+@app.post("/api/auth")
+async def api_auth(request: Request):
+    b = await request.json()
+    pin = str(b.get("pin") or "")
+    ok = pin_ok(_FakeReq(request, pin))
+    return {"ok": True} if ok else JSONResponse({"error": "Неверный PIN"}, status_code=401)
+
+
+class _FakeReq:
+    """Запрос с подставленным PIN (для /api/auth)."""
+    def __init__(self, req: Request, pin: str):
+        self.client, self.headers, self.query_params = req.client, {"x-pin": pin}, {}
+
+
+# ---------------- шина событий ----------------
+clients: set[asyncio.Queue] = set()
+activity_log: list[dict] = []
+seq = 0
+
+
+def broadcast(obj: dict) -> None:
+    data = json.dumps(obj, ensure_ascii=False)
+    for q in list(clients):
+        if q.qsize() < 1000:
+            q.put_nowait(data)
+
+
+@app.post("/internal/events")
+async def internal_events(request: Request):
+    global seq
+    e = await request.json()
+    if e.get("type") == "activity":
+        seq += 1
+        ev = {"seq": seq, "pid": e.get("pid"), "job": e.get("job"), "kind": e.get("kind"), "text": str(e.get("text", ""))[:800], "ts": now_ms()}
+        activity_log.append(ev)
+        del activity_log[:-3000]
+        print(f"  [{ev['pid']}] {ev['kind']}: {ev['text'][:150]}".replace("\n", " "), flush=True)
+        broadcast({"type": "activity", "ev": ev})
+    else:
+        broadcast(e)
+    return {"ok": True}
+
+
+@app.get("/api/events")
+async def events(request: Request):
+    q: asyncio.Queue = asyncio.Queue()
+    clients.add(q)
+
+    async def gen():
+        try:
+            yield "retry: 2000\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    data = await asyncio.wait_for(q.get(), timeout=15)
+                    yield f"data: {data}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            clients.discard(q)
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"})
+
+
+# ---------------- API для VR и ПК (контракт прежней версии) ----------------
+def client_id(req: Request) -> str | None:
+    return req.headers.get("x-client")
+
+
+async def runs() -> dict:
+    try:
+        return await call("agent", "GET", "/runs")
+    except ServiceError:
+        return {}
+
+
+@app.get("/api/info")
+async def info(request: Request):
+    settings, speech, git = await asyncio.gather(call("projects", "GET", "/settings"), _safe(call("speech", "GET", "/info")),
+                                                 _safe(call("vcs", "GET", "/health/git")))
+    return {"engine": "Claude Code", "fullAccess": FULL_ACCESS, "stt": (speech or {}).get("model"), "hasKey": bool((speech or {}).get("ready")),
+            "ips": lan_ips(), "httpPort": HTTP_PORT, "pin": PIN if is_local(request) else None, "home": str(HOME),
+            "git": bool((git or {}).get("git")), "architecture": "FastAPI · 5 сервисов", **settings}
+
+
+async def _safe(coro):
+    try:
+        return await coro
+    except ServiceError:
+        return None
+
+
+@app.get("/api/projects")
+async def projects():
+    r, active = await asyncio.gather(call("projects", "GET", "/projects"), runs())
+    for p in r["projects"]:
+        p["busy"] = p["id"] in active
+    return r
+
+
+@app.post("/api/projects")
+async def create_project(request: Request):
+    b = await request.json()
+    p = await call("projects", "POST", "/projects", json={"title": b.get("title") or "Новый проект"})
+    await _safe(call("vcs", "POST", f"/repos/{p['id']}/ensure", timeout=120))
+    return {"id": p["id"]}
+
+
+@app.post("/api/current")
+async def set_current(request: Request):
+    return await call("projects", "POST", "/current", json=await request.json())
+
+
+@app.post("/api/stt")
+async def stt(request: Request):
+    return await call("speech", "POST", "/stt", json=await request.json(), timeout=90)
+
+
+@app.get("/api/fs/dirs")
+async def fs_dirs(request: Request, path: str | None = None):
+    if not is_local(request):
+        raise AppError(403, "Выбор папки доступен только с самого ПК")
+    return await call("projects", "GET", "/fs/dirs", params={"path": path} if path else None)
+
+
+@app.post("/api/settings")
+async def settings(request: Request):
+    if not is_local(request):
+        raise AppError(403, "Настройки меняются только с самого ПК")
+    b = await request.json()
+    if not b.get("projectsRoot"):
+        raise AppError(400, "Укажи полный путь к папке")
+    r = await call("projects", "POST", "/settings/projects-root",
+                   json={"projectsRoot": b["projectsRoot"], "moveExisting": bool(b.get("moveExisting")), "busy": list((await runs()).keys())},
+                   timeout=600)
+    plist = await call("projects", "GET", "/projects")
+    for p in plist["projects"]:
+        if not p["missing"]:
+            await _safe(call("vcs", "POST", f"/repos/{p['id']}/ensure", timeout=120))
+    return r
+
+
+@app.get("/api/p/{pid}")
+async def get_project(pid: str):
+    p, active = await asyncio.gather(call("projects", "GET", f"/projects/{pid}"), runs())
+    wd = p["workDirAbs"]
+    p["busy"] = active.get(pid)
+    p["resumeCmd"] = f'cd /d "{wd}" && claude --resume {p["sessionId"]}' if p.get("sessionId") else None
+    return p
+
+
+@app.patch("/api/p/{pid}")
+async def patch_project(pid: str, request: Request):
+    b = await request.json()
+    return await call("projects", "PATCH", f"/projects/{pid}", json={"title": b.get("title")}, params={"by": client_id(request) or ""})
+
+
+@app.put("/api/p/{pid}/board")
+async def put_board(pid: str, request: Request):
+    return await call("projects", "PUT", f"/projects/{pid}/board", json=await request.json(), params={"by": client_id(request) or ""})
+
+
+@app.post("/api/p/{pid}/chat")
+async def chat(pid: str, request: Request):
+    b = await request.json()
+    text = str(b.get("text") or "").strip()
+    if not text and b.get("audio"):
+        await activity(pid, "stt", "info", "🎤 распознаю речь…")
+        text = (await call("speech", "POST", "/stt", json={"audio": b["audio"]}, timeout=90))["text"]
+    if not text:
+        raise AppError(400, "Пустое сообщение")
+    await call("agent", "POST", "/runs", json={"pid": pid, "kind": "chat", "text": text, "cardId": b.get("cardId")})
+    return {"ok": True, "text": text}
+
+
+@app.post("/api/p/{pid}/spec")
+async def spec(pid: str):
+    return await call("agent", "POST", "/runs", json={"pid": pid, "kind": "spec"})
+
+
+@app.get("/api/p/{pid}/spec")
+async def get_spec(pid: str):
+    from fastapi.responses import PlainTextResponse
+    return PlainTextResponse(await call("projects", "GET", f"/projects/{pid}/spec"))
+
+
+@app.post("/api/p/{pid}/implement")
+async def implement(pid: str):
+    return await call("agent", "POST", "/runs", json={"pid": pid, "kind": "implement"})
+
+
+@app.post("/api/p/{pid}/stop")
+async def stop(pid: str):
+    return await call("agent", "POST", f"/runs/{pid}/stop")
+
+
+@app.get("/api/p/{pid}/activity")
+async def get_activity(pid: str, after: int = 0):
+    return {"seq": seq, "events": [e for e in activity_log if e["pid"] == pid and e["seq"] > after][-300:]}
+
+
+@app.get("/api/p/{pid}/history")
+async def history(pid: str):
+    return await call("vcs", "GET", f"/repos/{pid}/history", timeout=120)
+
+
+@app.post("/api/p/{pid}/commit")
+async def commit(pid: str, request: Request):
+    b = await request.json()
+    return await call("vcs", "POST", f"/repos/{pid}/commit", json={"message": str(b.get("message") or "Сохранено вручную")[:300]}, timeout=180)
+
+
+@app.post("/api/p/{pid}/restore")
+async def restore(pid: str, request: Request):
+    return await call("vcs", "POST", f"/repos/{pid}/restore", json=await request.json(), timeout=300)
+
+
+@app.get("/api/p/{pid}/show")
+async def show(pid: str, hash: str):
+    from fastapi.responses import PlainTextResponse
+    return PlainTextResponse(await call("vcs", "GET", f"/repos/{pid}/show", params={"hash": hash}))
+
+
+# ---------------- фронтенд ----------------
+@app.get("/")
+@app.get("/vr")
+async def vr_page():
+    return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/pc")
+@app.get("/desk")
+async def pc_page():
+    return FileResponse(WEB / "pc.html", headers={"Cache-Control": "no-store"})
+
+
+@app.middleware("http")
+async def no_cache_static(request: Request, call_next):
+    resp = await call_next(request)
+    if request.url.path.endswith((".js", ".html", ".css")):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+app.mount("/", StaticFiles(directory=str(WEB)), name="web")

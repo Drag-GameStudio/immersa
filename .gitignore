@@ -1,4 +1,7 @@
-# Зависимости
+# Окружение и зависимости
+.venv/
+__pycache__/
+*.pyc
 node_modules/
 
 # Секреты — никогда не коммитить
@@ -6,14 +9,14 @@ node_modules/
 .env.*
 !.env.example
 certs/
-data/pin.txt
 
-# Данные пользователя: проекты, чаты, настройки, логи
+# Данные пользователя: база, проекты, чаты, логи
 data/
 logs/
 specs/
 projects/
 _to_delete/
+_legacy_node/
 
 # Мусор ОС и редакторов
 .DS_Store
