@@ -191,7 +191,7 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
     4) публичный адрес (туннель на ПК / HTTPS на сервере), итоговый тест, схема сервисов, deploy/DEVOPS.md."""
     pid, local = p["id"], target == "local"
     job = "docker" if local else "oracle"
-    await message(pid, "user", "🚀 Подними проект на этом ПК" if local else "☁ Подними проект в Oracle Cloud")
+    await message(pid, "user", "Подними проект на этом ПК" if local else "Подними проект в Oracle Cloud")
     if is_ro(p):
         raise ClaudeError("Проект открыт только для чтения — включи «Разрешить изменения» в мире «Код»: файлы запуска пишутся в его папку deploy/")
     loop = asyncio.get_running_loop()
@@ -286,16 +286,16 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
                                              "services": services, "notes": dj.get("notes") or [], "test": rep["ok"]})
             await set_deploy(pid, "cloud", {"urls": [{"service": "сайт", "provider": "Cloudflare Quick Tunnel", "url": url, "ok": True}] if url else [],
                                             "local": f"http://localhost:{port}", "mode": "tunnel"})
-            head = f"✅ Поднято на этом ПК: http://localhost:{port}" + (f"\n🌍 {url}" if url else f"\n⚠ {note}" if note else "")
+            head = f"Поднято на этом ПК: http://localhost:{port}" + (f"\n{url}" if url else f"\n⚠ {note}" if note else "")
         else:
             await set_deploy(pid, "oracle", {"ok": True, "running": True, "url": url, "ip": O.state()["ip"], "shape": O.state().get("shape"),
                                              "services": services, "notes": dj.get("notes") or [], "test": rep["ok"]})
-            head = f"✅ Работает в Oracle Cloud ({O.state().get('shape')}):\n🌍 {url}"
+            head = f"Работает в Oracle Cloud ({O.state().get('shape')}):\n{url}"
         await set_deploy(pid, "lastTest", {**rep, "target": target})
         await set_deploy(pid, "suite", DT.suite_info(w))
         test_txt = DT.report_text(rep)
         await message(pid, "assistant", (display + "\n\n" if display else "") + head + "\n\n" + test_txt +
-                      "\n\n📄 Всё описано в deploy/DEVOPS.md в папке проекта.", {"deploy": target}, run)
+                      "\n\nВсё описано в deploy/DEVOPS.md в папке проекта.", {"deploy": target}, run)
     except O.OracleError as e:
         raise ClaudeError(str(e))
 
@@ -308,7 +308,7 @@ async def test_run(run: Run, p: dict, target: str) -> None:
     deployed = bool((DT.load(t.w).get("targets") or {}).get(target)) or (target == "oracle" and pid in (O.state().get("ports") or {}))
     if not deployed:
         raise ClaudeError(f"На «{where}» этот проект ещё не развёрнут — сначала «Поднять».")
-    await message(pid, "user", f"🧪 Тест на «{where}»")
+    await message(pid, "user", f"Тест на «{where}»")
     eps = (p.get("board") or {}).get("endpoints") or []
     await activity(pid, "test", "info", f"проверяю контейнеры, {len(eps)} эндпоинтов, логи, память и HTTPS…")
     try:
@@ -320,7 +320,7 @@ async def test_run(run: Run, p: dict, target: str) -> None:
     await set_deploy(pid, "lastTest", {**rep, "target": target})
     await set_deploy(pid, "suite", DT.suite_info(t.w))
     n = rep.get("counts") or {}
-    await message(pid, "assistant", f"🧪 Тест «{where}»: {'пройден ✓' if rep['ok'] else 'НЕ пройден ✗'} — ✓ {n.get('ok', 0)} · ⚠ {n.get('warn', 0)} · "
+    await message(pid, "assistant", f"Тест «{where}»: {'пройден ✓' if rep['ok'] else 'НЕ пройден ✗'} — ✓ {n.get('ok', 0)} · ⚠ {n.get('warn', 0)} · "
                   f"✗ {n.get('fail', 0)}. Полный отчёт — в мире DevOps (блок «Тесты») и в deploy/DEVOPS.md.", {"test": target}, run)
 
 
@@ -341,7 +341,7 @@ async def tests_write_run(run: Run, p: dict) -> None:
     if is_ro(p):
         raise ClaudeError("Проект открыт только для чтения — включи «Разрешить изменения» в мире «Код»: тесты пишутся в его папку deploy/")
     t = DT.target_of(p, target)
-    await message(pid, "user", "✍ Напиши сценарные тесты для сайта")
+    await message(pid, "user", "Напиши сценарные тесты для сайта")
     eps = "\n".join(f"- {e.get('method')} {e.get('path')}{' (нужен вход)' if e.get('auth') else ''} — {e.get('desc', '')}"
                     for e in (p.get("board") or {}).get("endpoints") or [])
     prompt = f"""[VR Stack Builder · Тесты] Отвечай по-русски, коротко. Ты — QA-инженер.
@@ -377,7 +377,7 @@ async def tests_write_run(run: Run, p: dict) -> None:
     DT.write_docs(p, t.w)
     n = rep.get("counts") or {}
     await message(pid, "assistant", (display + "\n\n" if display else "") +
-                  f"✍ Тестов записано: {info['count']} (deploy/tests.json). Теперь они запускаются кнопкой «🧪 Запустить тесты» без Claude.\n"
+                  f"Тестов записано: {info['count']} (deploy/tests.json). Теперь они запускаются кнопкой «Запустить тесты» без Claude.\n"
                   f"Первый прогон: {'пройден ✓' if rep['ok'] else 'НЕ пройден ✗'} — ✓ {n.get('ok', 0)} · ⚠ {n.get('warn', 0)} · ✗ {n.get('fail', 0)}.",
                   {"test": target}, run)
 
@@ -440,12 +440,12 @@ async def execute(run: Run, b: "RunIn") -> None:
             if not pl or pl.get("id") != b.planId:
                 raise ClaudeError("Этот план уже выполнен или отменён")
             await set_meta(pid, "plan", None)
-            await message(pid, "user", "✅ План подтверждён — выполняй")
+            await message(pid, "user", "План подтверждён — выполняй")
             if pl.get("kind") == "cloud":
                 await cloud_run(run, p, pl)
             elif pl.get("blocks"):
                 done = await apply_blocks(pid, pl["blocks"])
-                await message(pid, "assistant", "✅ Применено: " + ", ".join(done), {"boardChanged": "stack" in pl["blocks"]})
+                await message(pid, "assistant", "Применено: " + ", ".join(done), {"boardChanged": "stack" in pl["blocks"]})
                 await commit(pid, f"План: {short(pl.get('request'))}")
             elif pl.get("kind") == "cloud":
                 await cloud_run(run, p, pl)
@@ -458,7 +458,7 @@ async def execute(run: Run, b: "RunIn") -> None:
                 except ClaudeError as e:
                     await commit(pid, "Реализация прервана: " + short(str(e)))
                     raise
-                await message(pid, "assistant", res or "✅ Готово", {"codeChanged": True}, run)
+                await message(pid, "assistant", res or "Готово", {"codeChanged": True}, run)
                 await commit(pid, f"Реализация: {short(res.splitlines()[0] if res else '') or 'код от Claude'}\n\n{res[:1500]}")
             else:
                 res = await run_claude(run, p, exec_prompt(p, pl), mode(p), model=FAST)  # архитектура: sonnet справляется
@@ -467,11 +467,11 @@ async def execute(run: Run, b: "RunIn") -> None:
                 if errs:
                     display += "\n\n⚠ Не смог разобрать JSON: " + "; ".join(errs)
                 extra = {"boardChanged": True} if "stack" in blocks else None
-                await message(pid, "assistant", (display or "✅ Готово") + (f"\n\n📦 Обновлено: {', '.join(done)}" if done else ""), extra, run)
+                await message(pid, "assistant", (display or "Готово") + (f"\n\nОбновлено: {', '.join(done)}" if done else ""), extra, run)
                 await commit(pid, f"{'Архитектура' if 'stack' in blocks else 'Claude'}: {short(pl.get('request'))}\n\n{display[:1500]}")
         elif kind in ("analyze", "logic", "devops"):
             prompts = {"analyze": analyze_prompt, "logic": logic_prompt, "devops": devops_prompt}
-            labels = {"analyze": "🔍 Разбери импортированный проект", "logic": "🧠 Распиши логику кода", "devops": "💰 Подбери хостинг и посчитай цены"}
+            labels = {"analyze": "Разбери импортированный проект", "logic": "Распиши логику кода", "devops": "Подбери хостинг и посчитай цены"}
             await message(pid, "user", labels[kind])
             res = await run_claude(run, p, prompts[kind](p), "read", model=FAST, session=False)
             display, blocks, errs, _ = extract_blocks(res)
@@ -481,13 +481,13 @@ async def execute(run: Run, b: "RunIn") -> None:
                 display += "\n\n⚠ Не смог разобрать JSON: " + "; ".join(errs)
             if not done:
                 display += "\n\n⚠ Claude не прислал данные — попробуй ещё раз."
-            await message(pid, "assistant", (display or "✅ Готово") + (f"\n\n📦 Обновлено: {', '.join(done)}" if done else ""),
+            await message(pid, "assistant", (display or "Готово") + (f"\n\nОбновлено: {', '.join(done)}" if done else ""),
                           {"boardChanged": "stack" in blocks} if done else None, run)
             await commit(pid, f"{labels[kind][2:]}")
         elif kind == "implement":
             if is_ro(p):
                 raise ClaudeError("Проект открыт только для чтения — включи «Разрешить изменения» в мире «Код»")
-            await message(pid, "user", "🤖 Напиши код проекта")
+            await message(pid, "user", "Напиши код проекта")
             res = await run_claude(run, p, implement_plan_prompt(p, spec_text(p)), "read", model=FAST, session=False)
             display, _, _, plan = extract_blocks(res)
             plan = plan or display
@@ -507,7 +507,7 @@ async def execute(run: Run, b: "RunIn") -> None:
             w = D.work_dir(pid)
             if not (w / "src").exists():
                 w = await asyncio.to_thread(D.snapshot, p)
-            await message(pid, "user", "☁ Подбери облака и разверни проект")
+            await message(pid, "user", "Подбери облака и разверни проект")
             res = await run_claude(run, p, D.cloud_plan_prompt(p, w, json.dumps(docker, ensure_ascii=False)), "tools",
                                    model=FAST, session=False, cwd=str(w), tools=D.PLAN_TOOLS)
             display, blocks, errs, _ = extract_blocks(res)
@@ -519,7 +519,7 @@ async def execute(run: Run, b: "RunIn") -> None:
             plan_id = await save_plan(pid, "cloud", "Развёртывание в облаке", plan, blocks={"providers": providers})
             await message(pid, "assistant", "План развёртывания — подтверди, и дальше я всё сделаю сам:\n\n" + plan, {"plan": plan_id}, run)
         elif kind == "spec":
-            await message(pid, "user", "📄 Составь полное ТЗ")
+            await message(pid, "user", "Составь полное ТЗ")
             md = (await run_claude(run, p, spec_prompt(p), "read", model=FAST)).strip()
             if md.startswith("```"):
                 md = md.split("\n", 1)[1] if "\n" in md else md
@@ -533,7 +533,7 @@ async def execute(run: Run, b: "RunIn") -> None:
                 where = f"{spec}\n" + where
                 await commit(pid, "ТЗ: SPEC.md обновлён")
             await call("projects", "POST", f"/projects/{pid}/touch")
-            await message(pid, "assistant", f"📄 ТЗ готово ({len(md)} символов):\n{where}", {"spec": True})
+            await message(pid, "assistant", f"ТЗ готово ({len(md)} символов):\n{where}", {"spec": True})
     except (ClaudeError, ServiceError) as e:
         try:
             await message(pid, "system", "❌ " + str(e))
@@ -637,7 +637,7 @@ async def oracle_down(pid: str):
         await set_deploy(pid, "oracle", {**od, "running": False})
     except ServiceError:
         pass
-    await activity(pid, "oracle", "info", "⏹ " + msg)
+    await activity(pid, "oracle", "info", "" + msg)
     return {"ok": True, "message": msg}
 
 
@@ -662,7 +662,7 @@ async def hosting_down(pid: str):
             await set_deploy(pid, "docker", {**dk, "running": False})
     except ServiceError:
         pass
-    await activity(pid, "docker", "info", "⏹ хостинг выключен: " + msg)
+    await activity(pid, "docker", "info", "хостинг выключен: " + msg)
     return {"ok": True, "message": msg}
 
 
@@ -721,7 +721,7 @@ async def reject(pid: str):
     p = await project(pid)
     if (p.get("meta") or {}).get("plan"):
         await set_meta(pid, "plan", None)
-        await message(pid, "system", "✖ План отменён")
+        await message(pid, "system", "План отменён")
     return {"ok": True}
 
 
@@ -761,5 +761,5 @@ async def stop(pid: str):
         await asyncio.to_thread(kill_tree, r.proc)
     elif r.task and not r.task.done():
         r.task.cancel()  # ждём вход/установку CLI — процесса нет, отменяем саму задачу
-    await activity(pid, r.kind, "error", "⏹ остановлено пользователем")
+    await activity(pid, r.kind, "error", "остановлено пользователем")
     return {"ok": True, "was": r.kind}
