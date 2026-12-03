@@ -303,13 +303,20 @@ async def endpoint_checks(t: Target, port: int, endpoints: list[dict]) -> list[d
                     "detail": f"среднее {sum(times) / len(times):.0f} мс, самый медленный {slow} мс ({len(times)} запросов)"})
     return out
 
-async def test(t: Target, public: bool = True, endpoints: list[dict] | None = None) -> dict:
-    """Полная проверка: контейнеры, порт, HTTP-проверки, ошибки в логах, память, публичный адрес."""
+async def test(t: Target, public: bool = True, endpoints: list[dict] | None = None, progress=None) -> dict:
+    """Полная проверка: контейнеры, порт, HTTP-проверки, ошибки в логах, память, публичный адрес.
+    progress(kind, data) — живой прогресс: ("phase", {"text", "total"?}) и ("check", {"i", "check"})."""
     checks: list[dict] = []
+    say = progress or (lambda kind, data: None)
+
+    def push(c: dict) -> None:
+        checks.append(c)
+        say("check", {"i": len(checks) - 1, "check": c})
 
     def add(name, ok, detail="", level="fail"):
-        checks.append({"name": name, "ok": bool(ok), "detail": detail, "level": "ok" if ok else level})
+        push({"name": name, "ok": bool(ok), "detail": detail, "level": "ok" if ok else level})
 
+    say("phase", {"text": "смотрю контейнеры…"})
     code, out = await t.compose(None, "ps", "-a", "--format", "json", timeout=90)
     rows = parse_json_lines(out) if code == 0 else []
     if not rows:
@@ -327,6 +334,12 @@ async def test(t: Target, public: bool = True, endpoints: list[dict] | None = No
             add(f"сервис {svc}", False, f"{st}{' · ' + health if health else ''}{f' · код {exit_code}' if st == 'exited' else ''} — {r.get('Status', '')}")
     ports = published_ports(rows)
     port = t.port if t.port in ports else (ports[0] if ports else None)
+    suite = suite_cfg(t.w)
+    cfg0 = checks_cfg(t.w)
+    total = (len(rows) + 2 + len([c for c in (cfg0.get("checks") or [])[:12] if isinstance(c, dict) and c.get("path")])
+             + ((len((endpoints or [])[:60]) + 1) if endpoints else 0) + len((suite.get("tests") or [])[:60]) + 2
+             + (1 if public and t.public_url() else 0))
+    say("phase", {"text": "проверяю входной порт и главную страницу…", "total": total})
     if not ports:
         add("входной порт", False, "наружу не открыт ни один порт — нужен ports: [\"${VRSB_PORT:-18080}:<порт>\"] у входного сервиса")
     else:
@@ -344,19 +357,31 @@ async def test(t: Target, public: bool = True, endpoints: list[dict] | None = No
             ok = st is not None and (st == exp if isinstance(exp, int) else st < 400)
             add(f"HTTP {c['name']} {c['path']}", ok, f"{st} за {ms:.0f} мс" if st else f"нет ответа: {body[:200]}")
     if port and endpoints:
-        checks.extend(await endpoint_checks(t, port, endpoints))
-    suite = suite_cfg(t.w)
+        say("phase", {"text": f"проверяю эндпоинты архитектуры ({len(endpoints[:60])})…"})
+        for c in await endpoint_checks(t, port, endpoints):
+            push(c)
     if suite and port:
         base = suite_base(t, port)
         if base:
-            checks.extend(await run_suite(base, suite))
+            n = len((suite.get("tests") or [])[:60])
+            say("phase", {"text": f"сценарии из tests.json: 0/{n}…"})
+            done = [0]
+
+            def one(row):
+                done[0] += 1
+                push(row)
+                if done[0] < n:
+                    say("phase", {"text": f"сценарии из tests.json: {done[0]}/{n}…"})
+            await run_suite(base, suite, one)
         else:
             add("сценарии", False, "нет публичного адреса для сценарных тестов", "warn")
+    say("phase", {"text": "читаю логи…"})
     code, logs = await t.compose(None, "logs", "--no-color", "--tail", "150", timeout=90)
     bad = [l for l in logs.splitlines() if ERR_RE.search(l) and not NOISE_RE.search(l)]
     oom = any(re.search(r"OOMKilled|out of memory|Killed process", l, re.I) for l in bad)
     add("ошибки в логах", not bad, (f"{len(bad)} строк, например:\n  " + "\n  ".join(b[:220] for b in bad[-4:])) if bad else "чисто",
         "fail" if oom else "warn")
+    say("phase", {"text": "смотрю память…"})
     st = await t.stats()
     if st:
         m = re.search(r"Mem:\s+(\d+)\s+(\d+)\s+(\d+)\s+\d+\s+\d+\s+(\d+)", st)
@@ -364,6 +389,7 @@ async def test(t: Target, public: bool = True, endpoints: list[dict] | None = No
         add("память", not low, st.strip()[:600], "warn")
     url = t.public_url()
     if public and url:
+        say("phase", {"text": "проверяю публичный адрес и HTTPS…"})
         t0 = time.time()
         try:
             async with httpx.AsyncClient(timeout=25, follow_redirects=True) as c:
@@ -739,7 +765,7 @@ def _dig(obj, path: str):
     return obj
 
 
-async def run_suite(base: str, suite: dict) -> list[dict]:
+async def run_suite(base: str, suite: dict, on_result=None) -> list[dict]:
     """Каждый тест — цепочка запросов с общими переменными и куками. Возвращает строки отчёта."""
     import secrets as _s
     out = []
@@ -801,6 +827,8 @@ async def run_suite(base: str, suite: dict) -> list[dict]:
         detail = (f"{len(steps_txt)} шаг(ов) за {total:.0f} мс" if ok else why) + ("\n  " + "\n  ".join(steps_txt) if steps_txt else "")
         out.append({"name": f"сценарий: {name}", "ok": ok, "detail": detail, "level": "ok" if ok else "fail",
                     "mutates": bool(tc.get("mutates"))})
+        if on_result:
+            on_result(out[-1])
     return out
 
 

@@ -247,7 +247,12 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
                 report = out
                 continue
             await say("тестирую: контейнеры, health, адреса, логи, память…")
-            rep = await DT.test(t, public=False)
+            live = LiveTest(pid, target)
+            rep = None
+            try:
+                rep = await DT.test(t, public=False, progress=live)  # без эндпоинтов: их провал не повод пересобирать
+            finally:
+                await live.end(rep)
             await say(DT.report_text(rep).splitlines()[0])
             if rep["ok"]:
                 break
@@ -275,7 +280,12 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
         if url:
             await H.wait_http(url, 150, stopped)
         await say("итоговый тест вместе с публичным адресом…")
-        rep = await DT.test(t, public=bool(url))
+        live = LiveTest(pid, target)
+        rep = None
+        try:
+            rep = await DT.test(t, public=bool(url), endpoints=(p.get("board") or {}).get("endpoints") or [], progress=live)
+        finally:
+            await live.end(rep)
         await DT.graph(t)
         DT.write_docs(p, w)
         services = dj.get("services") or []
@@ -298,6 +308,36 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
         raise ClaudeError(str(e))
 
 
+class LiveTest:
+    """Живой прогресс теста в интерфейс: события по порядку через одну очередь."""
+
+    def __init__(self, pid: str, target: str):
+        self.pid, self.target = pid, target
+        self.q: asyncio.Queue = asyncio.Queue()
+        self.task = asyncio.create_task(self._pump())
+        self("start", {"startedAt": int(time.time() * 1000)})
+
+    def __call__(self, kind: str, data: dict) -> None:
+        self.q.put_nowait({"type": "testprogress", "pid": self.pid, "target": self.target, "kind": kind, **data})
+
+    async def _pump(self) -> None:
+        while True:
+            ev = await self.q.get()
+            try:
+                await publish(ev)
+            except Exception:  # интерфейс — не повод ронять тест
+                pass
+            if ev["kind"] == "end":
+                return
+
+    async def end(self, rep: dict | None) -> None:
+        self("end", {"ok": bool(rep and rep.get("ok")), "counts": (rep or {}).get("counts") or {}})
+        try:
+            await asyncio.wait_for(self.task, 10)
+        except asyncio.TimeoutError:
+            pass
+
+
 async def test_run(run: Run, p: dict, target: str) -> None:
     """Тест того, что уже развёрнуто: без Claude и без токенов. Контейнеры, health, эндпоинты из архитектуры, логи, память, HTTPS."""
     pid = p["id"]
@@ -309,11 +349,16 @@ async def test_run(run: Run, p: dict, target: str) -> None:
     await message(pid, "user", f"Тест на «{where}»")
     eps = (p.get("board") or {}).get("endpoints") or []
     await activity(pid, "test", "info", f"проверяю контейнеры, {len(eps)} эндпоинтов, логи, память и HTTPS…")
+    live = LiveTest(pid, target)
+    rep = None
     try:
-        rep = await DT.test(t, public=True, endpoints=eps)
+        rep = await DT.test(t, public=True, endpoints=eps, progress=live)
+        live("phase", {"text": "обновляю схему сервисов…"})
         await DT.graph(t)
     except O.OracleError as e:
         raise ClaudeError(str(e))
+    finally:
+        await live.end(rep)
     DT.write_docs(p, t.w)
     await set_deploy(pid, "lastTest", {**rep, "target": target})
     await set_deploy(pid, "suite", DT.suite_info(t.w))
@@ -368,7 +413,12 @@ async def tests_write_run(run: Run, p: dict) -> None:
     if not info["count"]:
         raise ClaudeError("Claude не записал .immersa_cache/deploy/tests.json — попробуй ещё раз.")
     await activity(pid, "test", "info", f"тестов: {info['count']} — прогоняю полный тест…")
-    rep = await DT.test(t, public=True, endpoints=(p.get("board") or {}).get("endpoints") or [])
+    live = LiveTest(pid, target)
+    rep = None
+    try:
+        rep = await DT.test(t, public=True, endpoints=(p.get("board") or {}).get("endpoints") or [], progress=live)
+    finally:
+        await live.end(rep)
     await set_deploy(pid, "lastTest", {**rep, "target": target})
     DT.write_docs(p, t.w)
     n = rep.get("counts") or {}

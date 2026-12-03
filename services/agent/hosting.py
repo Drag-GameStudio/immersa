@@ -16,6 +16,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -165,6 +166,9 @@ async def sh(run, args: list[str], cwd: Path, *, env: dict | None = None, timeou
             run.proc = proc
         tail: list[str] = []
         t0 = time.time()
+        killer = threading.Timer(timeout, lambda: proc.poll() is None and proc.kill())  # сторож: убьёт даже «молчащий» процесс
+        killer.daemon = True
+        killer.start()
         try:
             for line in proc.stdout:
                 line = line.rstrip()
@@ -177,8 +181,12 @@ async def sh(run, args: list[str], cwd: Path, *, env: dict | None = None, timeou
                     proc.kill()
                     tail.append(f"(прервано: дольше {int(timeout)} с)")
                     break
-            return proc.wait(), "\n".join(tail)
+            code = proc.wait()
+            if time.time() - t0 >= timeout:
+                tail.append(f"(прервано: дольше {int(timeout)} с — сервер или программа не ответили)")
+            return code, "\n".join(tail)
         finally:
+            killer.cancel()
             if run is not None:
                 run.proc = None
     return await asyncio.to_thread(go)

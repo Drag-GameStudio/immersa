@@ -13,11 +13,13 @@ import importlib
 import io
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 from pathlib import Path
 
@@ -310,11 +312,122 @@ def ssh_base() -> list[str]:
     if not exe:
         raise OracleError("Нет ssh. В Windows: Параметры → Система → Дополнительные компоненты → «Клиент OpenSSH».")
     return [exe, "-i", str(KEY), "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={KNOWN}",
-            "-o", "ConnectTimeout=15", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30"]
+            "-o", "ConnectTimeout=15", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
+
+
+class Session:
+    """ОДНО постоянное SSH-подключение к серверу: внутри — сессия bash, команды идут по очереди с метками конца.
+    Переподключается само, закрывается после IDLE секунд без дела. Отдельные подключения — только для заливки файлов."""
+    IDLE = 600
+
+    def __init__(self):
+        self.proc: subprocess.Popen | None = None
+        self.q: queue.Queue = queue.Queue()
+        self.lock = asyncio.Lock()
+        self.last = 0.0
+        self.ip = ""
+        self.watch: asyncio.Task | None = None
+
+    def alive(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None and self.ip == state().get("ip")
+
+    def close(self) -> None:
+        p, self.proc = self.proc, None
+        if p and p.poll() is None:
+            try:
+                p.stdin.close()
+            except OSError:
+                pass
+            try:
+                p.kill()
+            except OSError:
+                pass
+
+    def _reader(self, proc: subprocess.Popen) -> None:
+        for raw in iter(proc.stdout.readline, b""):
+            self.q.put((proc, raw.decode("utf-8", "replace").rstrip("\r\n")))
+        self.q.put((proc, None))
+
+    async def _start(self) -> tuple[bool, str]:
+        self.close()
+        self.q = queue.Queue()
+        self.ip = state()["ip"]
+        self.proc = subprocess.Popen([*ssh_base(), "-T", f"ubuntu@{self.ip}", "bash --noprofile --norc"], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=NOWIN)
+        threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
+        code, out = await self._exec("echo connected", 25, None)
+        if code != 0:
+            self.close()
+            return False, out
+        if not self.watch or self.watch.done():
+            self.watch = asyncio.get_running_loop().create_task(self._idle())
+        return True, ""
+
+    async def _idle(self) -> None:
+        while self.proc is not None:
+            await asyncio.sleep(30)
+            if not self.lock.locked() and time.time() - self.last > self.IDLE:
+                self.close()
+
+    async def _exec(self, cmd: str, timeout: float, on_line, keep: int = 400) -> tuple[int, str]:
+        proc = self.proc
+        mark = "__VRSB_" + os.urandom(6).hex() + "__"
+        try:  # подоболочка + /dev/null: cd и чтение stdin внутри команды не ломают общую сессию
+            proc.stdin.write(f"( {cmd}\n) < /dev/null 2>&1; printf '\\n{mark} %s\\n' $?\n".encode("utf-8"))
+            proc.stdin.flush()
+        except (OSError, AttributeError):
+            return 255, "соединение с сервером закрыто"
+        lines: list[str] = []
+        t0 = time.time()
+        while True:
+            left = timeout - (time.time() - t0)
+            if left <= 0:
+                self.close()  # команда зависла — рвём соединение, следующее будет новым
+                return 124, "\n".join(lines[-keep:] + [f"(прервано: дольше {int(timeout)} с — сервер не ответил)"])
+            try:
+                src, line = await asyncio.to_thread(self.q.get, True, min(left, 1.0))
+            except queue.Empty:
+                continue
+            if src is not proc:
+                continue  # хвост от старого соединения
+            if line is None:
+                self.close()
+                return 255, "\n".join(lines[-keep:] + ["(соединение с сервером оборвалось)"])
+            if line.startswith(mark):
+                try:
+                    code = int(line.split()[-1])
+                except ValueError:
+                    code = 1
+                if lines and lines[-1] == "":
+                    lines.pop()  # перевод строки перед меткой
+                return code, "\n".join(lines[-keep:])
+            lines.append(line)
+            if on_line and line:
+                on_line(line)
+
+    async def run(self, holder, cmd: str, timeout: float = 300, on_line=None, keep: int = 400) -> tuple[int, str]:
+        async with self.lock:
+            self.last = time.time()
+            if not self.alive():
+                ok, err = await self._start()
+                if not ok:
+                    return 255, "не удалось подключиться к серверу: " + err[-300:]
+            if holder is not None:
+                holder.proc = self.proc  # «Стоп» рвёт соединение — следующая команда переподключится
+            try:
+                return await self._exec(cmd, timeout, on_line, keep)
+            finally:
+                self.last = time.time()
+                if holder is not None:
+                    holder.proc = None
+
+
+SESSION = Session()
 
 
 async def ssh(run, cmd: str, timeout: float = 300, on_line=None, keep: int = 400) -> tuple[int, str]:
-    return await sh(run, [*ssh_base(), f"ubuntu@{state()['ip']}", cmd], OCI_DIR, timeout=timeout, on_line=on_line, keep=keep)
+    """Команда на сервере через общее постоянное подключение."""
+    return await SESSION.run(run, cmd, timeout, on_line, keep)
 
 
 async def wait_ready(say, stopped) -> None:
