@@ -291,6 +291,8 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
             await set_deploy(pid, "oracle", {"ok": True, "running": True, "url": url, "ip": O.state()["ip"], "shape": O.state().get("shape"),
                                              "services": services, "notes": dj.get("notes") or [], "test": rep["ok"]})
             head = f"✅ Работает в Oracle Cloud ({O.state().get('shape')}):\n🌍 {url}"
+        await set_deploy(pid, "lastTest", {**rep, "target": target})
+        await set_deploy(pid, "suite", DT.suite_info(w))
         test_txt = DT.report_text(rep)
         await message(pid, "assistant", (display + "\n\n" if display else "") + head + "\n\n" + test_txt +
                       "\n\n📄 Всё описано в deploy/DEVOPS.md в папке проекта.", {"deploy": target}, run)
@@ -306,7 +308,7 @@ async def test_run(run: Run, p: dict, target: str) -> None:
     deployed = bool((DT.load(t.w).get("targets") or {}).get(target)) or (target == "oracle" and pid in (O.state().get("ports") or {}))
     if not deployed:
         raise ClaudeError(f"На «{where}» этот проект ещё не развёрнут — сначала «Поднять».")
-    await message(pid, "user", f"🧪 Протестируй то, что работает на «{where}»")
+    await message(pid, "user", f"🧪 Тест на «{where}»")
     eps = (p.get("board") or {}).get("endpoints") or []
     await activity(pid, "test", "info", f"проверяю контейнеры, {len(eps)} эндпоинтов, логи, память и HTTPS…")
     try:
@@ -315,13 +317,69 @@ async def test_run(run: Run, p: dict, target: str) -> None:
     except O.OracleError as e:
         raise ClaudeError(str(e))
     DT.write_docs(p, t.w)
-    key = "docker" if target == "local" else "oracle"
-    cur = ((p.get("meta") or {}).get("deploy") or {}).get(key) or {}
-    if cur:
-        await set_deploy(pid, key, {**cur, "test": rep["ok"]})
-    txt = DT.report_text(rep)
-    tail = "" if rep["ok"] else "\n\nЧтобы Claude починил по этому отчёту — нажми «Обновить» на этом сервере в мире DevOps."
-    await message(pid, "assistant", f"🧪 Тест «{where}»\n\n{txt}{tail}\n\n📄 Отчёт сохранён в deploy/DEVOPS.md", {"test": target}, run)
+    await set_deploy(pid, "lastTest", {**rep, "target": target})
+    await set_deploy(pid, "suite", DT.suite_info(t.w))
+    n = rep.get("counts") or {}
+    await message(pid, "assistant", f"🧪 Тест «{where}»: {'пройден ✓' if rep['ok'] else 'НЕ пройден ✗'} — ✓ {n.get('ok', 0)} · ⚠ {n.get('warn', 0)} · "
+                  f"✗ {n.get('fail', 0)}. Полный отчёт — в мире DevOps (блок «Тесты») и в deploy/DEVOPS.md.", {"test": target}, run)
+
+
+def deployed_target(p: dict) -> str | None:
+    w = Path(p["workDir"]) / "deploy"
+    tg = DT.load(w).get("targets") or {}
+    if "oracle" in tg or p["id"] in (O.state().get("ports") or {}):
+        return "oracle"
+    return "local" if "local" in tg else None
+
+
+async def tests_write_run(run: Run, p: dict) -> None:
+    """Claude один раз пишет сценарные тесты в deploy/tests.json и сам их прогоняет; дальше они запускаются кнопкой без него."""
+    pid = p["id"]
+    target = deployed_target(p)
+    if not target:
+        raise ClaudeError("Сначала подними проект (на ПК или в Oracle) — тесты пишутся и проверяются на работающем сайте.")
+    if is_ro(p):
+        raise ClaudeError("Проект открыт только для чтения — включи «Разрешить изменения» в мире «Код»: тесты пишутся в его папку deploy/")
+    t = DT.target_of(p, target)
+    await message(pid, "user", "✍ Напиши сценарные тесты для сайта")
+    eps = "\n".join(f"- {e.get('method')} {e.get('path')}{' (нужен вход)' if e.get('auth') else ''} — {e.get('desc', '')}"
+                    for e in (p.get("board") or {}).get("endpoints") or [])
+    prompt = f"""[VR Stack Builder · Тесты] Отвечай по-русски, коротко. Ты — QA-инженер.
+Проект «{p['title']}» уже работает: {DT.TITLES[target]} ({t.describe()}).
+Текущая папка: {t.w} (deploy/ внутри проекта). Код проекта — в .. : читай, НЕ меняй. Писать можно только в эту папку.
+Задача: написать сценарные HTTP-тесты в файл tests.json, которые потом будут запускаться кнопкой БЕЗ тебя.
+
+{DT.TESTS_HELP}
+
+Эндпоинты из архитектуры:
+{eps or '(нет — найди маршруты в коде)'}
+
+Что покрыть (по коду проекта, а не наугад — сверь пути, поля запросов и ответов):
+1. Главная и /health. 2. Каждую группу эндпоинтов: основной «счастливый» путь (регистрация → вход → действия под токеном).
+3. Защиту: закрытые адреса без входа отвечают 401/403. 4. Валидацию: неверные данные → 4xx, а не 500.
+Правила: тестовые пользователи только с {{{{rand}}}} в почте/имени (каждый запуск — новые); тесты, создающие данные, помечай "mutates": true;
+ничего не удаляй и не трогай чужие данные; админские и платные действия, письма реальным адресам — не делай; 8–25 тестов.
+
+Инструмент (одна команда за вызов Bash): vrsb-devops suite — прогнать tests.json; vrsb-devops http <путь>; vrsb-devops logs api.
+Прогоняй suite и исправляй ТЕСТЫ, пока они не отражают реальное поведение. Если упало из-за настоящей ошибки сайта —
+оставь тест падающим и напиши об этом. Добавь в DEVOPS.md раздел «## Тесты» (что покрыто, как запускать, известные провалы).
+Ответ: 2–4 предложения: сколько тестов, что покрыто, какие падают и почему."""
+    res = await run_claude(run, p, prompt, "tools", model=FAST, session=False, cwd=str(t.w), tools=DT.CLAUDE_TOOLS,
+                           env=DT.tool_env(pid, target))
+    display, _, _, _ = extract_blocks(res)
+    info = DT.suite_info(t.w)
+    await set_deploy(pid, "suite", info)
+    if not info["count"]:
+        raise ClaudeError("Claude не записал deploy/tests.json — попробуй ещё раз.")
+    await activity(pid, "test", "info", f"тестов: {info['count']} — прогоняю полный тест…")
+    rep = await DT.test(t, public=True, endpoints=(p.get("board") or {}).get("endpoints") or [])
+    await set_deploy(pid, "lastTest", {**rep, "target": target})
+    DT.write_docs(p, t.w)
+    n = rep.get("counts") or {}
+    await message(pid, "assistant", (display + "\n\n" if display else "") +
+                  f"✍ Тестов записано: {info['count']} (deploy/tests.json). Теперь они запускаются кнопкой «🧪 Запустить тесты» без Claude.\n"
+                  f"Первый прогон: {'пройден ✓' if rep['ok'] else 'НЕ пройден ✗'} — ✓ {n.get('ok', 0)} · ⚠ {n.get('warn', 0)} · ✗ {n.get('fail', 0)}.",
+                  {"test": target}, run)
 
 
 async def cloud_run(run: Run, p: dict, pl: dict) -> None:
@@ -439,6 +497,8 @@ async def execute(run: Run, b: "RunIn") -> None:
             await docker_run(run, p)
         elif kind == "oracle":
             await oracle_run(run, p)
+        elif kind == "tests":
+            await tests_write_run(run, p)
         elif kind == "test":
             await test_run(run, p, b.text if b.text in ("local", "oracle") else "oracle")
         elif kind == "cloud":
@@ -499,7 +559,7 @@ class RunIn(BaseModel):
 
 TITLES = {"chat": "Claude думает над планом", "approve": "Выполняю план", "spec": "Пишу ТЗ", "implement": "Готовлю план реализации",
           "analyze": "Изучаю импортированный проект", "deploy": "Поднимаю в контейнерах", "docker": "Поднимаю в контейнерах",
-          "cloud": "Подбираю облака под проект", "oracle": "Поднимаю в Oracle Cloud", "test": "Тестирую развёрнутый проект", "logic": "Расписываю логику кода", "devops": "Ищу цены и считаю DevOps"}
+          "cloud": "Подбираю облака под проект", "oracle": "Поднимаю в Oracle Cloud", "test": "Тестирую развёрнутый проект", "tests": "Claude пишет тесты", "logic": "Расписываю логику кода", "devops": "Ищу цены и считаю DevOps"}
 
 
 def deploy_block(p: dict, kind: str = "docker") -> str | None:

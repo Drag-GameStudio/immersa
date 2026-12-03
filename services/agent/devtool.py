@@ -334,6 +334,13 @@ async def test(t: Target, public: bool = True, endpoints: list[dict] | None = No
             add(f"HTTP {c['name']} {c['path']}", ok, f"{st} за {ms:.0f} мс" if st else f"нет ответа: {body[:200]}")
     if port and endpoints:
         checks.extend(await endpoint_checks(t, port, endpoints))
+    suite = suite_cfg(t.w)
+    if suite and port:
+        base = suite_base(t, port)
+        if base:
+            checks.extend(await run_suite(base, suite))
+        else:
+            add("сценарии", False, "нет публичного адреса для сценарных тестов", "warn")
     code, logs = await t.compose(None, "logs", "--no-color", "--tail", "150", timeout=90)
     bad = [l for l in logs.splitlines() if ERR_RE.search(l) and not NOISE_RE.search(l)]
     oom = any(re.search(r"OOMKilled|out of memory|Killed process", l, re.I) for l in bad)
@@ -436,7 +443,8 @@ HELP = """vrsb-devops — управление развёртыванием эт
   restart <сервис>     перезапустить сервис
   exec <сервис> <команда…>   выполнить команду внутри контейнера (например: exec api env)
   http <путь>          запрос к сайту через входной порт (например: http /api/health)
-  test                 полная проверка: контейнеры, health, checks.json, ошибки в логах, память
+  test                 полная проверка: контейнеры, health, эндпоинты, сценарии tests.json, логи, память, HTTPS
+  suite                только сценарные тесты из deploy/tests.json
   graph                схема сервисов и связей
   down                 остановить и удалить контейнеры (тома с данными остаются)"""
 
@@ -488,6 +496,19 @@ async def op(p: dict, target: str, args: list[str], holder=None, on_line=None) -
     if cmd == "test":
         rep = await test(t, endpoints=(p.get("board") or {}).get("endpoints") or [])
         return (0 if rep["ok"] else 1), report_text(rep)
+    if cmd == "suite":
+        suite = suite_cfg(t.w)
+        if not suite:
+            return 1, "deploy/tests.json нет или он не в том формате.\n" + TESTS_HELP
+        rows = parse_json_lines((await t.compose(None, "ps", "-a", "--format", "json", timeout=90))[1])
+        ports = published_ports(rows)
+        base = suite_base(t, t.port if t.port in ports else (ports[0] if ports else None))
+        if not base:
+            return 1, "сайт не запущен или нет публичного адреса"
+        res = await run_suite(base, suite)
+        good = sum(1 for r in res if r["ok"])
+        return (0 if good == len(res) else 1), f"сценарии: {good}/{len(res)} прошли (база {base})\n" + "\n".join(
+            ("✓ " if r["ok"] else "✗ ") + r["name"][10:] + ": " + r["detail"] for r in res)
     if cmd == "graph":
         g = await graph(t)
         if not g["nodes"]:
@@ -661,3 +682,135 @@ async def servers(projects: list[dict]) -> dict:
     data = {"servers": res, "at": int(time.time() * 1000)}
     _srv_cache = (time.time(), data)
     return data
+
+
+# ---------------- сценарные тесты (пишет Claude, запускаются без него) ----------------
+SUITE_FILE = "tests.json"
+VAR_RE = re.compile(r"\{\{\s*([\w.]+)\s*\}\}")
+
+
+def suite_cfg(w: Path) -> dict:
+    try:
+        s = json.loads((w / SUITE_FILE).read_text(encoding="utf-8"))
+        return s if isinstance(s, dict) and isinstance(s.get("tests"), list) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def suite_info(w: Path) -> dict:
+    s = suite_cfg(w)
+    f = w / SUITE_FILE
+    return {"count": len(s.get("tests") or []), "names": [str(x.get("name", "")) for x in (s.get("tests") or [])][:40],
+            "at": int(f.stat().st_mtime * 1000) if f.exists() else None}
+
+
+def _sub(v, env: dict):
+    if isinstance(v, str):
+        full = VAR_RE.fullmatch(v.strip())
+        if full and full.group(1) in env and not isinstance(env[full.group(1)], str):
+            return env[full.group(1)]  # «{{id}}» целиком — подставляем число/объект как есть
+        return VAR_RE.sub(lambda m: str(env.get(m.group(1), m.group(0))), v)
+    if isinstance(v, list):
+        return [_sub(x, env) for x in v]
+    if isinstance(v, dict):
+        return {k: _sub(x, env) for k, x in v.items()}
+    return v
+
+
+def _dig(obj, path: str):
+    for part in str(path).split("."):
+        if isinstance(obj, list) and part.isdigit():
+            obj = obj[int(part)] if int(part) < len(obj) else None
+        elif isinstance(obj, dict):
+            obj = obj.get(part)
+        else:
+            return None
+    return obj
+
+
+async def run_suite(base: str, suite: dict) -> list[dict]:
+    """Каждый тест — цепочка запросов с общими переменными и куками. Возвращает строки отчёта."""
+    import secrets as _s
+    out = []
+    for i, tc in enumerate((suite.get("tests") or [])[:60]):
+        name = str(tc.get("name") or f"тест {i + 1}")
+        env = {"rand": _s.token_hex(4), "ts": str(int(time.time()))}
+        env.update(_sub(suite.get("vars") or {}, env))
+        env.update(_sub(tc.get("vars") or {}, env))
+        steps_txt, ok, why = [], True, ""
+        t0 = time.time()
+        async with httpx.AsyncClient(base_url=base, timeout=20, follow_redirects=False, trust_env=False, verify=True) as c:
+            for st in tc.get("steps") or []:
+                st = _sub(st, env)
+                method = str(st.get("method") or "GET").upper()
+                path = "/" + str(st.get("path") or "/").lstrip("/")
+                headers = dict(st.get("headers") or {})
+                if st.get("auth"):
+                    headers["Authorization"] = str(st["auth"])
+                s0 = time.time()
+                try:
+                    r = await c.request(method, path, params=st.get("query") or None, headers=headers,
+                                        json=st.get("json") if "json" in st else None,
+                                        data=st.get("form") if "form" in st else None)
+                except httpx.HTTPError as e:
+                    ok, why = False, f"{method} {path}: нет ответа ({e.__class__.__name__})"
+                    break
+                ms = (time.time() - s0) * 1000
+                exp = st.get("expect", 200)
+                exp_list = exp if isinstance(exp, list) else [exp]
+                line = f"{method} {path} → {r.status_code} ({ms:.0f} мс)"
+                steps_txt.append(line)
+                try:
+                    body = r.json()
+                except ValueError:
+                    body = None
+                if r.status_code not in [int(x) for x in exp_list if str(x).isdigit()]:
+                    ok, why = False, f"{line}, ждали {exp}: {r.text[:160]}"
+                    break
+                if st.get("contains") and str(st["contains"]) not in r.text:
+                    ok, why = False, f"{line}: в ответе нет «{st['contains']}»"
+                    break
+                bad = next(((k, v) for k, v in (st.get("check") or {}).items()
+                            if (v == "exists" and _dig(body, k) is None) or (v != "exists" and str(_dig(body, k)) != str(v))), None)
+                if bad:
+                    ok, why = False, f"{line}: {bad[0]} = {_dig(body, bad[0])!r}, ждали {bad[1]!r}"
+                    break
+                if st.get("maxMs") and ms > float(st["maxMs"]):
+                    ok, why = False, f"{line}: медленнее {st['maxMs']} мс"
+                    break
+                for var, pth in (st.get("save") or {}).items():
+                    val = r.headers.get(pth[7:]) if str(pth).startswith("header:") else _dig(body, pth)
+                    if val is None:
+                        ok, why = False, f"{line}: не нашёл «{pth}» в ответе, чтобы сохранить в {var}"
+                        break
+                    env[var] = val
+                if not ok:
+                    break
+        total = (time.time() - t0) * 1000
+        detail = (f"{len(steps_txt)} шаг(ов) за {total:.0f} мс" if ok else why) + ("\n  " + "\n  ".join(steps_txt) if steps_txt else "")
+        out.append({"name": f"сценарий: {name}", "ok": ok, "detail": detail, "level": "ok" if ok else "fail",
+                    "mutates": bool(tc.get("mutates"))})
+    return out
+
+
+def suite_base(t: Target, port: int | None) -> str:
+    """ПК — напрямую на входной порт; сервер — через публичный HTTPS (проверяем то, что видят пользователи)."""
+    if t.name == "oracle":
+        return t.public_url()
+    return f"http://127.0.0.1:{port}" if port else ""
+
+
+TESTS_HELP = """Формат deploy/tests.json:
+{"vars": {"email": "vrsb-test-{{rand}}@example.com", "password": "Vrsb-{{rand}}-Pass1"},
+ "tests": [
+  {"name": "Главная открывается", "steps": [{"method": "GET", "path": "/", "expect": 200, "contains": "<html"}]},
+  {"name": "Регистрация → вход → профиль", "mutates": true, "steps": [
+    {"method": "POST", "path": "/api/auth/register", "json": {"email": "{{email}}", "password": "{{password}}"}, "expect": [200, 201]},
+    {"method": "POST", "path": "/api/auth/login", "json": {"email": "{{email}}", "password": "{{password}}"}, "expect": 200,
+     "save": {"token": "access_token"}},
+    {"method": "GET", "path": "/api/profile/me", "auth": "Bearer {{token}}", "expect": 200, "check": {"email": "{{email}}"}}]},
+  {"name": "Без входа профиль закрыт", "steps": [{"method": "GET", "path": "/api/profile/me", "expect": [401, 403]}]}
+ ]}
+Поля шага: method, path, query{}, json{}, form{}, headers{}, auth ("Bearer {{token}}"), expect (код или список),
+contains (подстрока ответа), check {"a.b": значение | "exists"}, save {"переменная": "путь.в.json" | "header:Имя"}, maxMs.
+Переменные: {{rand}} (своё на каждый тест), {{ts}}, vars и всё, что сохранено через save. Куки сохраняются внутри теста сами."""
