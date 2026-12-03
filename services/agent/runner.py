@@ -141,8 +141,16 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
         await activity(pid, kind, k, t)
 
     try:
+        tool = {"name": "", "t": 0.0, "n": 0}
         while open_streams:
-            tag, line = await q.get()
+            try:
+                tag, line = await asyncio.wait_for(q.get(), 20)
+            except asyncio.TimeoutError:  # долгий шаг: пишем в живой ленте, что он ещё идёт (а не «зависло молча»)
+                waited = time.time() - tool["t"]
+                if tool["name"] and waited >= 40:
+                    hint = " — looks stuck; press Stop and ask again" if waited >= 150 and tool["name"] == "Bash" else ""
+                    await act("info", f"⏳ {tool['name']} is still running ({int(waited)} s){hint}")
+                continue
             if line is None:
                 open_streams -= 1
                 continue
@@ -178,10 +186,12 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
                             txt = txt.split("```stack-json")[0].strip() + "\n[architecture update]"
                         await act("text", txt)
                     elif ct == "tool_use":
+                        tool.update(name=c.get("name") or "tool", t=time.time())
                         await act("tool", describe_tool(c, cwd)[:300])
                     elif ct == "thinking":
                         await act("think", "thinking…")
             elif t == "user":
+                tool["name"] = ""
                 for c in (ev.get("message") or {}).get("content") or []:
                     if c.get("type") == "tool_result" and c.get("is_error"):
                         await act("error", "tool: " + _text(c.get("content"))[:300])
@@ -211,10 +221,11 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
     if bad_model and not _retried:  # модель недоступна на этом тарифе — повторяем с моделью по умолчанию
         await activity(pid, kind, "info", f"model “{model}” is unavailable — using the default model")
         return await run_claude(run, project, prompt, edits, model=None, session=session, cwd=cwd, tools=tools, env=env, _retried=True)
-    # переписка разрослась — следующий разговор начнётся с новой сессии (контекст передаётся явно), чтобы не платить за всю историю
-    if session and run.usage.get("in", 0) > SESSION_RESET_TOKENS:
-        await call("projects", "PATCH", f"/projects/{pid}", json={"clearSession": True})
-        await activity(pid, kind, "info", f"context {run.usage['in'] // 1000}k tokens — continuing in a new session")
+    # сколько контекста занято (индикатор в чате) и, если переписка разрослась, — сжатие в выжимку и новая сессия
+    if session and run.usage.get("in"):
+        await set_ctx(pid, run.usage["in"])
+    if session and session_saved and run.usage.get("in", 0) > SESSION_RESET_TOKENS and not run.stopped:
+        await compact_session(run, project, session_saved, model, cwd)
     if code == 0 and not is_err and result is not None:
         return result
     if is_err:
@@ -222,6 +233,57 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
     if result is None:
         raise ClaudeError(f"Claude exited (code {code}) without a reply" + (" — stopped" if run.stopped else " — are you signed in to Claude Code?"))
     raise ClaudeError(f"Claude exited with code {code}")
+
+
+COMPACT_PROMPT = """Write a HANDOFF SUMMARY of this entire conversation so a brand-new session can continue seamlessly without the history.
+Include, tersely and concretely (max ~500 words, plain text, no preamble):
+- the product goal and the user's stated preferences / conventions;
+- decisions already made (stack, architecture, deploy target) and why;
+- what has been built or changed so far (key files, modules, endpoints);
+- known problems, open questions and the next steps.
+Reply with the summary only."""
+
+
+async def set_ctx(pid: str, tokens: int, compacting: bool = False, step: str = "") -> None:
+    try:
+        await call("projects", "PUT", f"/projects/{pid}/meta/ctx", json={"tokens": int(tokens), "limit": SESSION_RESET_TOKENS,
+                                                                        "compacting": compacting, "step": step, "ts": int(time.time() * 1000)})
+    except Exception:  # an indicator must never break a run
+        pass
+
+
+async def compact_session(run: Run, project: dict, sid: str, model: str | None, cwd: str) -> None:
+    """Просим ту же сессию написать выжимку (она хранится в проекте и подставляется в начало новой сессии), затем сбрасываем сессию."""
+    pid, kind = run.pid, run.kind
+    before = run.usage.get("in", 0)
+    await activity(pid, kind, "info", f"context is {before // 1000}k tokens — compacting the conversation…")
+    run.title = "Compacting the conversation"
+    await set_busy(pid, run)
+    await set_ctx(pid, before, True, "Summarizing…")
+    summary = ""
+    try:
+        exe = shutil.which(CLAUDE_CMD) or CLAUDE_CMD
+        args = [exe, "-p", LEAD, "--resume", sid, "--output-format", "json", "--permission-mode", "default",
+                "--allowedTools", "Read", "--disallowedTools", WRITE_TOOLS, *(["--model", model] if model else []), *CLAUDE_EXTRA]
+        r = await asyncio.to_thread(lambda: subprocess.run(
+            args, input=COMPACT_PROMPT.encode("utf-8"), capture_output=True, cwd=cwd, timeout=240,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)))
+        data = json.loads(r.stdout.decode("utf-8", "replace") or "null")
+        if isinstance(data, list):
+            data = next((x for x in reversed(data) if isinstance(x, dict) and x.get("type") == "result"), {})
+        if isinstance(data, dict) and not data.get("is_error") and isinstance(data.get("result"), str):
+            summary = data["result"].strip()
+    except Exception as e:
+        await activity(pid, kind, "info", f"could not write a summary ({str(e)[:120]}) — starting a fresh session with the recent chat")
+    if summary:
+        await set_ctx(pid, before, True, "Saving…")
+        await call("projects", "PUT", f"/projects/{pid}/meta/summary", json={"text": summary[:6000], "ts": int(time.time() * 1000)})
+    await call("projects", "PATCH", f"/projects/{pid}", json={"clearSession": True})
+    await set_ctx(pid, 0, False, "")
+    note = (f"Conversation compacted ({before // 1000}k tokens → short summary). I keep working from the summary." if summary
+            else f"Conversation was long ({before // 1000}k tokens) — continuing in a fresh session.")
+    await call("projects", "POST", f"/projects/{pid}/messages", json={"role": "system", "text": note})
+    await activity(pid, kind, "info", note)
 
 
 async def set_busy(pid: str, run: Run | None) -> None:

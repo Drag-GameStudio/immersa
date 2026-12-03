@@ -249,6 +249,36 @@ async def servers():
     return await call("agent", "GET", "/servers", timeout=90)
 
 
+@app.get("/api/p/{pid}/deploy-arch")
+async def deploy_arch(pid: str, live: int = 0):
+    return await call("agent", "GET", f"/deploy/{pid}/arch", params={"live": live}, timeout=90)
+
+
+@app.post("/api/p/{pid}/deploy-arch/sync")
+async def deploy_arch_sync(pid: str):
+    return await call("agent", "POST", f"/deploy/{pid}/arch/sync")
+
+
+@app.post("/api/p/{pid}/probe")
+async def deploy_probe(pid: str, request: Request):
+    return await call("agent", "POST", f"/deploy/{pid}/probe", json=await request.json(), timeout=60)
+
+
+@app.get("/api/p/{pid}/deploy-logs")
+async def deploy_logs(pid: str, service: str = "", tail: int = 120):
+    return await call("agent", "GET", f"/deploy/{pid}/logs", params={"service": service, "tail": tail}, timeout=90)
+
+
+@app.post("/api/server/cleanup")
+async def server_cleanup(b: dict):
+    return await call("agent", "POST", "/server/cleanup", json=b, timeout=700)
+
+
+@app.get("/api/server/stats")
+async def server_stats():
+    return await call("agent", "GET", "/server/stats", timeout=60)
+
+
 @app.get("/api/server/status")
 async def oracle_status():
     return await call("agent", "GET", "/server/status", timeout=30)
@@ -480,7 +510,7 @@ async def deploy_settings(pid: str):
 
 @app.post("/api/p/{pid}/deploy-settings")
 async def deploy_settings_set(pid: str, b: dict):
-    return await call("agent", "POST", f"/deploy/{pid}/settings", json={"backupBeforeDeploy": bool(b.get("backupBeforeDeploy", True))})
+    return await call("agent", "POST", f"/deploy/{pid}/settings", json={k: bool(b[k]) for k in ("backupBeforeDeploy", "alerts") if k in b})
 
 
 @app.post("/api/p/{pid}/backup")

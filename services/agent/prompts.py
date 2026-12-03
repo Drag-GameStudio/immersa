@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 
-from shared.config import FULL_ACCESS, HOME
+from shared.config import FULL_ACCESS, HOME, IS_WIN
 from shared.schemas import for_ai
 
 from .catalog import prompt_block as _catalog
@@ -98,10 +98,20 @@ def worlds_context(p: dict) -> str:
             f"DevOps (short): {json.dumps(tiers, ensure_ascii=False) if tiers else 'none yet'}")
 
 
+WIN_RULES = ("WINDOWS SPEED RULES (the machine is Windows, files often use CRLF line endings): "
+             "edit files ONLY with the Edit / MultiEdit / Write tools — never rewrite files through Bash with Python, sed or heredocs (<<EOF), "
+             "they are slow here and can hang. For a bulk change write a small script file with Write and run it with `python file.py`. "
+             "Do not touch line endings: keep each file's existing CRLF/LF. Several independent tool calls (reads, searches) go in ONE turn, in parallel. "
+             "Use Grep/Glob instead of find/dir/ls; do not re-read a file right after you edited it; do not run the full build after every small change — once at the end.")
+
+
 def header(p: dict) -> str:
     git = "" if is_ro(p) else "The project is under Git: Immersa commits after each of your steps — do not commit yourself.\n"
-    return (f"[Immersa] You are Claude, an architect and developer. The user talks to you by voice from a VR headset or types on the PC.\n"
+    sm = ((p.get("meta") or {}).get("summary") or {}).get("text") if not p.get("sessionId") else None
+    recap = f"\nSummary of the earlier conversation (the session was compacted — treat it as already-known context):\n{sm}\n" if sm else ""
+    return (f"[Immersa] You are Claude, an architect and developer. The user talks to you by voice from a VR headset or types on the PC.{recap}\n"
             f"Project: “{p['title']}”. Working folder: {p['workDir']}\n{access_line(p)}\n{git}"
+            f"{WIN_RULES + chr(10) if IS_WIN else ''}"
             f"LANGUAGE: reply in the language the user writes in (English if unclear). Be concise unless asked for detail. "
             f"Everything you write into JSON blocks, files and docs is in English.")
 

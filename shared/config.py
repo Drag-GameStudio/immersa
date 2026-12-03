@@ -46,7 +46,7 @@ CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "")
 # Экономия токенов: быстрая модель — для планов, анализа, логики, цен и DevOps; умная — для проектирования и кода.
 CLAUDE_MODEL_FAST = os.getenv("CLAUDE_MODEL_FAST", "sonnet")
 CLAUDE_MODEL_SMART = os.getenv("CLAUDE_MODEL_SMART", CLAUDE_MODEL)  # пусто = модель по умолчанию в Claude Code
-SESSION_RESET_TOKENS = int(os.getenv("SESSION_RESET_TOKENS", "140000"))
+SESSION_RESET_TOKENS = int(os.getenv("SESSION_RESET_TOKENS", "400000"))  # выше — сессия сжимается в краткую выжимку и начинается заново
 CLAUDE_EXTRA = [a for a in os.getenv("CLAUDE_EXTRA_ARGS", "").split(" ") if a]
 FULL_ACCESS = os.getenv("CLAUDE_FULL_ACCESS", "").lower() in ("1", "true", "yes")
 

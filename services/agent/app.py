@@ -24,6 +24,7 @@ from . import deploy as D
 from . import hosting as H
 from . import oracle as O
 from . import release as R
+from . import arch as AR
 from . import devtool as DT
 from . import catalog as CAT
 from . import servers as SV
@@ -39,6 +40,87 @@ async def _diag_watch():
     _tasks.add(t)
     t2 = asyncio.create_task(_devops_watch(LOGS))
     _tasks.add(t2)
+    t3 = asyncio.create_task(_alerts_watch())
+    _tasks.add(t3)
+
+
+# ---------------- alerts: a container stopped, memory or disk almost full ----------------
+_alert_seen: dict[str, bool] = {}
+_alert_first = True
+MEM_ALERT, MEM_OK, DISK_ALERT, DISK_OK = 85.0, 78.0, 90.0, 84.0
+
+
+async def _alert(pid: str, key: str, bad: bool, text: str, ok_text: str) -> None:
+    """Fires once when a condition becomes true, and once more when it is back to normal."""
+    was = _alert_seen.get(key, False)
+    if bad == was:
+        return
+    _alert_seen[key] = bad
+    if _alert_first:  # first look after a restart: just remember the state, do not alarm about old news
+        return
+    msg = text if bad else ok_text
+    try:
+        await call("projects", "POST", f"/projects/{pid}/messages", json={"role": "system", "text": ("⚠ " if bad else "✓ ") + msg})
+        await publish({"type": "alert", "pid": pid, "level": "warn" if bad else "ok", "text": msg})
+    except ServiceError:
+        pass
+
+
+async def _alerts_once() -> None:
+    global _alert_first
+    st = O.state()
+    if not st.get("ip") or not st.get("hostId"):
+        return
+    lst = await call("projects", "GET", "/projects")
+    projects = lst.get("projects", lst) if isinstance(lst, dict) else lst
+    deployed = []
+    for pr in projects or []:
+        try:
+            p = await project(pr["id"])
+        except ServiceError:
+            continue
+        od = (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {})
+        w = DT.target_of(p, "oracle").w
+        if od.get("ok") and not od.get("deleted") and DT.load(w).get("alerts", True) and pr["id"] not in running:
+            deployed.append(p)
+    if not deployed:
+        return
+    for p in deployed:  # containers
+        pid = p["id"]
+        try:
+            lv = await AR.live(pid)
+        except (O.OracleError, ServiceError):
+            continue
+        for sv, x in lv.items():
+            down = x.get("state") not in ("running",) or x.get("health") == "unhealthy"
+            what = f"{x.get('state') or 'not running'}" + (", unhealthy" if x.get("health") == "unhealthy" else "")
+            await _alert(pid, f"{pid}/{sv}", down, f"“{sv}” in “{p.get('title', pid)}” is not healthy ({what}). Open DevOps → Architecture on the server to restart it or read its logs.",
+                         f"“{sv}” in “{p.get('title', pid)}” is running again.")
+    try:  # the server itself — reported in the first project
+        r = await read_stats()
+    except (O.OracleError, ServiceError, AppError):
+        r = None
+    if r:
+        pid = deployed[0]["id"]
+        if r.get("mem"):
+            pct = r["mem"]["used"] / r["mem"]["total"] * 100
+            await _alert(pid, "srv/mem", pct >= MEM_ALERT if not _alert_seen.get("srv/mem") else pct >= MEM_OK,
+                         f"Server memory is {pct:.0f}% full — containers may start being killed. Stop something or move to a bigger server.", "Server memory is back to normal.")
+        if r.get("disk"):
+            pct = r["disk"]["used"] / r["disk"]["total"] * 100
+            await _alert(pid, "srv/disk", pct >= DISK_ALERT if not _alert_seen.get("srv/disk") else pct >= DISK_OK,
+                         f"Server disk is {pct:.0f}% full. Use “Free up space” in DevOps → Server load.", "Server disk space is back to normal.")
+    _alert_first = False
+
+
+async def _alerts_watch() -> None:
+    await asyncio.sleep(40)
+    while True:
+        try:
+            await _alerts_once()
+        except Exception as e:  # watching must never crash the service
+            print("alerts:", e.__class__.__name__, str(e)[:120], flush=True)
+        await asyncio.sleep(90)
 
 
 async def _devops_watch(logs: Path) -> None:
@@ -335,6 +417,15 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
         finally:
             await live.end(rep)
         await DT.graph(t)
+        if not local:  # the Architecture tab must show what really runs: add cards for containers that have none
+            try:
+                nb, added = await AR.sync_cards(pid, p, w)
+                if added:
+                    p["board"] = nb
+                    await message(pid, "assistant", "Architecture updated from the running containers: " + ", ".join(added[:8]) + ".", {"boardChanged": True})
+                    DT.save_target(w, target, release=await asyncio.to_thread(R.manifest, p, w))
+            except Exception as e:  # never fail a finished deploy because of the sync
+                await activity(pid, "oracle", "info", f"architecture sync skipped: {str(e)[:150]}")
         DT.write_docs(p, w)
         services = dj.get("services") or []
         if local:
@@ -1026,7 +1117,8 @@ async def hosts_remove(sid: str):
 
 # ---------------- backups and release settings (selected server) ----------------
 class DeploySettingsIn(BaseModel):
-    backupBeforeDeploy: bool = True
+    backupBeforeDeploy: bool | None = None
+    alerts: bool | None = None
 
 
 def _need_server() -> None:
@@ -1038,7 +1130,8 @@ def _need_server() -> None:
 @app.get("/deploy/{pid}/settings")
 async def deploy_settings(pid: str):
     p = await project(pid)
-    return {"backupBeforeDeploy": bool(DT.load(DT.target_of(p, "oracle").w).get("backupBeforeDeploy", True))}
+    d = DT.load(DT.target_of(p, "oracle").w)
+    return {"backupBeforeDeploy": bool(d.get("backupBeforeDeploy", True)), "alerts": bool(d.get("alerts", True))}
 
 
 @app.post("/deploy/{pid}/settings")
@@ -1046,8 +1139,9 @@ async def deploy_settings_set(pid: str, b: DeploySettingsIn):
     p = await project(pid)
     w = DT.target_of(p, "oracle").w
     w.mkdir(parents=True, exist_ok=True)
-    DT.save(w, backupBeforeDeploy=b.backupBeforeDeploy)
-    return {"backupBeforeDeploy": b.backupBeforeDeploy}
+    kv = {k: v for k, v in (("backupBeforeDeploy", b.backupBeforeDeploy), ("alerts", b.alerts)) if v is not None}
+    d = DT.save(w, **kv)
+    return {"backupBeforeDeploy": bool(d.get("backupBeforeDeploy", True)), "alerts": bool(d.get("alerts", True))}
 
 
 @app.post("/deploy/{pid}/backup")
@@ -1108,6 +1202,162 @@ async def app_action(pid: str, action: str, b: AppActIn):
     msg = {"start": "started", "stop": "stopped", "restart": "restarted"}[action] + f": {what}"
     await activity(pid, "oracle", "info", msg)
     return {"ok": True, "message": msg}
+
+
+STATS_SH = r"""
+echo "up=$(cut -d' ' -f1 /proc/uptime)"
+echo "load=$(cut -d' ' -f1-3 /proc/loadavg)"
+echo "cpus=$(nproc)"
+echo "cpu=$(top -bn2 -d 0.6 2>/dev/null | awk '/^%Cpu/{l=$0} END{print l}')"
+free -b | awk '/^Mem:/{print "mem="$2" "$3" "$7} /^Swap:/{print "swap="$2" "$3}'
+df -B1 / | awk 'NR==2{print "disk="$2" "$3}'
+sudo docker system df --format 'dfs={{.Type}}|{{.Size}}|{{.Reclaimable}}' 2>/dev/null
+sudo docker stats --no-stream --format 'ct={{.Name}}|{{.CPUPerc}}|{{.MemUsage}}|{{.MemPerc}}|{{.NetIO}}' 2>/dev/null
+"""
+
+
+def _num(x: str) -> float:
+    try:
+        return float(x)
+    except ValueError:
+        return 0.0
+
+
+@app.get("/server/stats")
+async def server_stats():
+    """Live numbers of the selected server: CPU, memory, disk, load, Docker disk use and every container's usage."""
+    _need_server()
+    return await read_stats()
+
+
+async def read_stats() -> dict:
+    code, out = await O.ssh(None, STATS_SH, timeout=45)
+    if code != 0 and not out.strip():
+        raise AppError(502, "Could not read the server — is it online?")
+    r: dict = {"containers": [], "docker": []}
+    for line in out.splitlines():
+        k, _, v = line.partition("=")
+        v = v.strip()
+        if k == "up":
+            r["uptime"] = int(_num(v))
+        elif k == "load":
+            r["load"] = [_num(x) for x in v.split()[:3]]
+        elif k == "cpus":
+            r["cpus"] = int(_num(v))
+        elif k == "cpu":
+            m = re.search(r"([\d.,]+)\s*id", v)
+            r["cpuPct"] = round(max(0.0, 100 - _num(m.group(1).replace(",", "."))), 1) if m else None
+        elif k in ("mem", "swap", "disk"):
+            n = [_num(x) for x in v.split()]
+            if k == "mem" and len(n) >= 3:
+                r["mem"] = {"total": n[0], "used": n[1], "avail": n[2]}
+            elif k == "swap" and len(n) >= 2:
+                r["swap"] = {"total": n[0], "used": n[1]}
+            elif k == "disk" and len(n) >= 2:
+                r["disk"] = {"total": n[0], "used": n[1]}
+        elif k == "dfs":
+            a = v.split("|")
+            if len(a) >= 3:
+                r["docker"].append({"type": a[0], "size": a[1], "reclaimable": a[2]})
+        elif k == "ct":
+            a = v.split("|")
+            if len(a) >= 5:
+                r["containers"].append({"name": a[0], "cpu": a[1], "mem": a[2], "memPct": a[3], "net": a[4]})
+    return r
+
+
+class ProbeIn(BaseModel):
+    method: str = "GET"
+    path: str = "/"
+    body: str | None = None
+    headers: dict | None = None
+
+
+@app.get("/deploy/{pid}/arch")
+async def deploy_arch(pid: str, live: int = 0):
+    """Containers of this app matched with the architecture cards. live=1 also reads state and usage from the server."""
+    p = await project(pid)
+    w = DT.target_of(p, "oracle").w
+    a = AR.static(p, w)
+    a["url"] = AR.public_url(pid) if O.state().get("ip") else ""
+    if live and a["nodes"]:
+        _need_server()
+        st = await AR.live(pid)
+        for n in a["nodes"]:
+            n["live"] = st.get(n["id"]) or {"state": "missing"}
+    return a
+
+
+@app.post("/deploy/{pid}/arch/sync")
+async def deploy_arch_sync(pid: str):
+    p = await project(pid)
+    w = DT.target_of(p, "oracle").w
+    nb, added = await AR.sync_cards(pid, p, w)
+    if added:
+        await message(pid, "assistant", "Architecture updated from the containers: " + ", ".join(added[:8]) + ".", {"boardChanged": True})
+    return {"added": added}
+
+
+@app.post("/deploy/{pid}/probe")
+async def deploy_probe(pid: str, b: ProbeIn):
+    m = b.method.upper()
+    if m not in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"):
+        raise AppError(400, "Unknown method")
+    _need_server()
+    return await AR.probe(pid, m, b.path.strip()[:500] or "/", (b.body or "")[:20000] or None, b.headers)
+
+
+@app.get("/deploy/{pid}/logs")
+async def deploy_logs(pid: str, service: str = "", tail: int = 120):
+    _need_server()
+    if service and not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", service):
+        raise AppError(400, "Bad service name")
+    args = ["logs", "--no-color", "--tail", str(max(10, min(500, tail)))] + ([shlex.quote(service)] if service else [])
+    code, out = await O.ssh(None, O.compose_cmd(pid, O.app_port(pid), *args) + " 2>&1", timeout=60, keep=30000)
+    return {"log": out[-20000:]}
+
+
+CLEAN_SH = r"""
+keep=$(cat $HOME/apps/*/.immersa_cache/deploy/prev-images.txt 2>/dev/null | awk '{print $2}' | sort -u)
+used=$(sudo docker ps -aq | xargs -r sudo docker inspect -f '{{.Image}}' | sort -u)
+for id in $(sudo docker images -aq --no-trunc | sort -u); do
+  if echo "$keep $used" | grep -q "$id"; then continue; fi
+  info=$(sudo docker image inspect -f '{{.Size}}|{{if .RepoTags}}{{index .RepoTags 0}}{{else}}(untagged){{end}}' "$id" 2>/dev/null)
+  echo "img=$info"
+  [ "$DRY" = "1" ] || sudo docker rmi -f "$id" >/dev/null 2>&1
+done
+if [ "$DRY" = "1" ]; then
+  echo "cache=$(sudo docker system df --format '{{.Type}}|{{.Reclaimable}}' 2>/dev/null | grep -i '^Build' | head -1)"
+else
+  sudo docker builder prune -af 2>&1 | tail -1 | sed 's/^/cache=/'
+  sudo docker container prune -f >/dev/null 2>&1
+fi
+df -B1 / | awk 'NR==2{print "disk="$2" "$3}'
+"""
+
+
+class CleanIn(BaseModel):
+    dry: bool = True
+
+
+@app.post("/server/cleanup")
+async def server_cleanup(b: CleanIn):
+    """Remove Docker images nothing uses (the running version and the previous one for rollback are kept) and the build cache.
+    dry=true only lists what would go."""
+    _need_server()
+    code, out = await O.ssh(None, f"DRY={'1' if b.dry else '0'}\n{CLEAN_SH}", timeout=600, keep=40000)
+    imgs, cache, disk = [], "", None
+    for line in out.splitlines():
+        k, _, v = line.partition("=")
+        if k == "img":
+            sz, _, nm = v.partition("|")
+            imgs.append({"name": nm.strip(), "size": _num(sz)})
+        elif k == "cache":
+            cache = v.strip()
+        elif k == "disk":
+            n = [_num(x) for x in v.split()]
+            disk = {"total": n[0], "used": n[1]} if len(n) >= 2 else None
+    return {"dry": b.dry, "images": imgs, "total": sum(i["size"] for i in imgs), "cache": cache, "disk": disk}
 
 
 @app.get("/deploy/{pid}/plan")
