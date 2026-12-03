@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from shared.client import activity, call, publish
-from shared.config import CLAUDE_CMD, CLAUDE_EXTRA, CLAUDE_MODEL, FULL_ACCESS, HOME, IS_WIN, LOGS
+from shared.config import CLAUDE_CMD, CLAUDE_EXTRA, FULL_ACCESS, HOME, IS_WIN, LOGS, SESSION_RESET_TOKENS
 from shared.util import stamp
 
 LEAD = "Follow the task given on stdin exactly."
@@ -29,6 +29,9 @@ class Run:
     started: float = field(default_factory=time.time)
     proc: subprocess.Popen | None = None
     stopped: bool = False
+    task: object = None
+    subs: list = field(default_factory=list)  # процессы инструмента vrsb-devops — «Стоп» убивает и их  # asyncio-задача запуска — чтобы «Стоп» работал и без процесса Claude
+    usage: dict = field(default_factory=dict)  # модель, токены и стоимость последнего запуска
 
     def info(self) -> dict:
         return {"kind": self.kind, "title": self.title, "startedAt": int(self.started * 1000)}
@@ -45,7 +48,9 @@ READ_TOOLS = "Read,Glob,Grep,LS,WebSearch,WebFetch,TodoWrite,Task"
 WRITE_TOOLS = "Edit,Write,MultiEdit,NotebookEdit,Bash,KillShell"
 
 
-def perm_args(mode) -> list[str]:
+def perm_args(mode, tools: list[str] | None = None) -> list[str]:
+    if tools is not None:  # точный список разрешённых инструментов (DevOps): всё остальное запрещено без вопросов к пользователю
+        return ["--permission-mode", "default", "--allowedTools", ",".join(tools), "--disallowedTools", "NotebookEdit,KillShell"]
     """mode: "edit" — может менять файлы; "read" — только чтение и веб-поиск (план, анализ, цены, импорт)."""
     if mode is True:
         mode = "edit"
@@ -81,15 +86,18 @@ def kill_tree(proc: subprocess.Popen) -> None:
         proc.terminate()
 
 
-async def run_claude(run: Run, project: dict, prompt: str, edits="read", _retried: bool = False) -> str:
+async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, model: str | None = None, session: bool = True,
+                     cwd: str | None = None, tools: list[str] | None = None, env: dict | None = None, _retried: bool = False) -> str:
+    """model — псевдоним модели Claude Code (sonnet/opus/haiku; пусто — модель по умолчанию).
+    session=False — отдельная короткая сессия (задачам «на чтение» не нужна вся переписка: в разы меньше токенов)."""
     pid, kind, title = run.pid, run.kind, run.title
-    cwd = project["workDir"]
+    cwd = cwd or project["workDir"]
     if not Path(cwd).exists():
         raise ClaudeError(f"Папка проекта не найдена: {cwd}. Если ты её перенёс — выбери на ПК в ⚙ папку, куда перенёс.")
     exe = shutil.which(CLAUDE_CMD) or CLAUDE_CMD
     args = [exe, "-p", LEAD, "--output-format", "stream-json", "--verbose",
-            *(["--resume", project["sessionId"]] if project.get("sessionId") else []),
-            *perm_args(edits), *(["--model", CLAUDE_MODEL] if CLAUDE_MODEL else []), *CLAUDE_EXTRA]
+            *(["--resume", project["sessionId"]] if session and project.get("sessionId") else []),
+            *perm_args(edits, tools), *(["--model", model] if model else []), *CLAUDE_EXTRA]
     log = open(LOGS / f"{stamp()}-{pid}-{kind}.log", "a", encoding="utf-8")
     if not _retried:
         await activity(pid, kind, "start", f"▶ {title}")
@@ -98,7 +106,7 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", _retrie
     q: asyncio.Queue = asyncio.Queue()
     try:
         proc = subprocess.Popen(args, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                                env={**os.environ, "PYTHONIOENCODING": "utf-8", **(env or {})},
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except OSError as e:
         log.close()
@@ -122,7 +130,7 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", _retrie
         threading.Thread(target=target, args=a, daemon=True).start()
 
     result: str | None = None
-    is_err = no_session = False
+    is_err = no_session = bad_model = False
     session_saved = project.get("sessionId")
     open_streams = 2
 
@@ -154,12 +162,13 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", _retrie
                 await act("info", line[:400])
                 continue
             sid = ev.get("session_id")
-            if sid and sid != session_saved:
+            if session and sid and sid != session_saved:
                 session_saved = sid
                 await call("projects", "PATCH", f"/projects/{pid}", json={"sessionId": sid})
             t = ev.get("type")
             if t == "system" and ev.get("subtype") == "init":
-                await act("info", f"Claude подключён · {ev.get('model', '')}{' · полный доступ к ПК' if FULL_ACCESS else ''}")
+                run.usage["model"] = ev.get("model", "")
+                await act("info", f"Claude подключён · {ev.get('model', '')}")
             elif t == "assistant":
                 for c in (ev.get("message") or {}).get("content") or []:
                     ct = c.get("type")
@@ -179,8 +188,13 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", _retrie
             elif t == "result":
                 result = ev.get("result") if isinstance(ev.get("result"), str) else ""
                 is_err = bool(ev.get("is_error")) or (ev.get("subtype") not in (None, "success"))
+                u = ev.get("usage") or {}
+                ctx = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+                run.usage.update({"in": ctx, "out": int(u.get("output_tokens") or 0), "cost": ev.get("total_cost_usd")})
                 if is_err and "no conversation found" in result.lower():
                     no_session = True
+                elif is_err and model and ("model" in result.lower() and ("not" in result.lower() or "invalid" in result.lower())):
+                    bad_model = True
                 elif is_err:
                     await act("error", f"❌ {ev.get('subtype') or 'ошибка'}: {result[:300]}")
                 else:
@@ -193,7 +207,14 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", _retrie
         await call("projects", "PATCH", f"/projects/{pid}", json={"clearSession": True})
         await activity(pid, kind, "info", "старая сессия не найдена — начинаю новую")
         project = {**project, "sessionId": None}
-        return await run_claude(run, project, prompt, edits, _retried=True)
+        return await run_claude(run, project, prompt, edits, model=model, session=session, cwd=cwd, tools=tools, env=env, _retried=True)
+    if bad_model and not _retried:  # модель недоступна на этом тарифе — повторяем с моделью по умолчанию
+        await activity(pid, kind, "info", f"модель «{model}» недоступна — беру модель по умолчанию")
+        return await run_claude(run, project, prompt, edits, model=None, session=session, cwd=cwd, tools=tools, env=env, _retried=True)
+    # переписка разрослась — следующий разговор начнётся с новой сессии (контекст передаётся явно), чтобы не платить за всю историю
+    if session and run.usage.get("in", 0) > SESSION_RESET_TOKENS:
+        await call("projects", "PATCH", f"/projects/{pid}", json={"clearSession": True})
+        await activity(pid, kind, "info", f"контекст {run.usage['in'] // 1000}k токенов — дальше продолжу в новой сессии")
     if code == 0 and not is_err and result is not None:
         return result
     if is_err:

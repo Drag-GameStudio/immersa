@@ -207,6 +207,49 @@ async def import_project(request: Request):
     return p
 
 
+@app.get("/api/deploy/tools")
+async def deploy_tools(force: bool = False):
+    return await call("agent", "GET", "/deploy/tools", params={"force": str(force).lower()}, timeout=90)
+
+
+@app.get("/api/p/{pid}/hosting")
+async def hosting_status(pid: str):
+    return await call("agent", "GET", f"/deploy/{pid}/status", timeout=30)
+
+
+@app.post("/api/p/{pid}/hosting/down")
+async def hosting_down(pid: str):
+    return await call("agent", "POST", f"/deploy/{pid}/down", timeout=240)
+
+
+@app.post("/api/p/{pid}/test/{target}")
+async def test_deployed(pid: str, target: str):
+    if target not in ("local", "oracle"):
+        raise AppError(400, "target: local или oracle")
+    return await call("agent", "POST", "/runs", json={"pid": pid, "kind": "test", "text": target})
+
+
+@app.get("/api/servers")
+async def servers():
+    return await call("agent", "GET", "/servers", timeout=90)
+
+
+@app.get("/api/oracle")
+async def oracle_status():
+    return await call("agent", "GET", "/oracle/status", timeout=30)
+
+
+@app.post("/api/p/{pid}/oracle/down")
+async def oracle_down(pid: str):
+    return await call("agent", "POST", f"/oracle/{pid}/down", timeout=240)
+
+
+@app.post("/api/deploy/tools/{key}/{action}")
+async def deploy_tool_action(key: str, action: str):
+    """Вход в облако/установка CLI открывает окно на ПК — пользователь подтверждает вход в браузере."""
+    return await call("agent", "POST", f"/deploy/tools/{key}/{action}")
+
+
 @app.post("/api/tts")
 async def tts(request: Request):
     return await call("speech", "POST", "/tts", json=await request.json(), timeout=60)
@@ -291,7 +334,7 @@ async def reject(pid: str):
 
 @app.post("/api/p/{pid}/run/{kind}")
 async def run_kind(pid: str, kind: str):
-    if kind not in ("analyze", "logic", "devops", "deploy"):
+    if kind not in ("analyze", "logic", "devops", "deploy", "docker", "cloud", "oracle"):
         raise AppError(400, "Неизвестная задача")
     return await call("agent", "POST", "/runs", json={"pid": pid, "kind": kind})
 

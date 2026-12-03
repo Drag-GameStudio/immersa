@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Обёртка для Bash в Claude Code (Git Bash на Windows)
+exec "${VRSB_PY:-python}" "$(dirname "$0")/vrsb_devops.py" "$@"
