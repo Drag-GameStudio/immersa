@@ -13,7 +13,7 @@ from .util import new_id
 CAT_LAYER = {"platform": 0, "frontend": 0, "assets": 0, "engine": 1, "auth": 1, "backend": 1, "ai": 2, "other": 2,
              "database": 3, "hosting": 3, "tools": 3}
 SETUP_IDS = ["min", "mid", "max"]
-SETUP_TITLES = {"min": "Минимальный", "mid": "Средний", "max": "Максимальный"}
+SETUP_TITLES = {"min": "Free", "mid": "Standard", "max": "Scale"}
 SEVS = ["critical", "high", "medium", "low"]
 
 
@@ -49,7 +49,7 @@ class Setup(BaseModel):
 
 
 class Endpoint(BaseModel):
-    group: str = "Прочее"
+    group: str = "Other"
     method: str = "GET"
     path: str = "/"
     desc: str = ""
@@ -159,7 +159,7 @@ def normalize_board(b: dict | None) -> dict:
         if len(flow) < 2:
             continue
         endpoints.append({
-            "group": str(e.get("group") or "Прочее"), "method": str(e.get("method") or "GET").upper()[:7], "path": str(e.get("path") or "/"),
+            "group": str(e.get("group") or "Other"), "method": str(e.get("method") or "GET").upper()[:7], "path": str(e.get("path") or "/"),
             "desc": str(e.get("desc") or ""), "auth": bool(e.get("auth")), "flow": flow,
         })
     endpoints = endpoints[:40]

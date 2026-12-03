@@ -93,7 +93,7 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
     pid, kind, title = run.pid, run.kind, run.title
     cwd = cwd or project["workDir"]
     if not Path(cwd).exists():
-        raise ClaudeError(f"Папка проекта не найдена: {cwd}. Если ты её перенёс — выбери на ПК в ⚙ папку, куда перенёс.")
+        raise ClaudeError(f"Project folder not found: {cwd}. If you moved it, choose the new location in ⚙ on the PC.")
     exe = shutil.which(CLAUDE_CMD) or CLAUDE_CMD
     args = [exe, "-p", LEAD, "--output-format", "stream-json", "--verbose",
             *(["--resume", project["sessionId"]] if session and project.get("sessionId") else []),
@@ -110,8 +110,8 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except OSError as e:
         log.close()
-        await activity(pid, kind, "error", f"Не удалось запустить «{CLAUDE_CMD}»: {e}. Установлен ли Claude Code и выполнен ли вход?")
-        raise ClaudeError("Claude Code не запустился: " + str(e))
+        await activity(pid, kind, "error", f"Could not start “{CLAUDE_CMD}”: {e}. Is Claude Code installed and signed in?")
+        raise ClaudeError("Claude Code did not start: " + str(e))
     run.proc = proc
 
     def pump(stream, tag):
@@ -168,23 +168,23 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
             t = ev.get("type")
             if t == "system" and ev.get("subtype") == "init":
                 run.usage["model"] = ev.get("model", "")
-                await act("info", f"Claude подключён · {ev.get('model', '')}")
+                await act("info", f"Claude connected · {ev.get('model', '')}")
             elif t == "assistant":
                 for c in (ev.get("message") or {}).get("content") or []:
                     ct = c.get("type")
                     if ct == "text" and c.get("text", "").strip():
                         txt = c["text"].strip()
                         if "```stack-json" in txt:
-                            txt = txt.split("```stack-json")[0].strip() + "\n📦 [обновление архитектуры]"
+                            txt = txt.split("```stack-json")[0].strip() + "\n[architecture update]"
                         await act("text", txt)
                     elif ct == "tool_use":
                         await act("tool", describe_tool(c, cwd)[:300])
                     elif ct == "thinking":
-                        await act("think", "думает…")
+                        await act("think", "thinking…")
             elif t == "user":
                 for c in (ev.get("message") or {}).get("content") or []:
                     if c.get("type") == "tool_result" and c.get("is_error"):
-                        await act("error", "инструмент: " + _text(c.get("content"))[:300])
+                        await act("error", "tool: " + _text(c.get("content"))[:300])
             elif t == "result":
                 result = ev.get("result") if isinstance(ev.get("result"), str) else ""
                 is_err = bool(ev.get("is_error")) or (ev.get("subtype") not in (None, "success"))
@@ -196,32 +196,32 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
                 elif is_err and model and ("model" in result.lower() and ("not" in result.lower() or "invalid" in result.lower())):
                     bad_model = True
                 elif is_err:
-                    await act("error", f"❌ {ev.get('subtype') or 'ошибка'}: {result[:300]}")
+                    await act("error", f"❌ {ev.get('subtype') or 'error'}: {result[:300]}")
                 else:
-                    await act("done", f"✅ {title} — {round((ev.get('duration_ms') or 0) / 1000)} с")
+                    await act("done", f"✓ {title} — {round((ev.get('duration_ms') or 0) / 1000)} s")
         code = await asyncio.to_thread(proc.wait)
     finally:
         log.close()
 
     if no_session and not _retried:
         await call("projects", "PATCH", f"/projects/{pid}", json={"clearSession": True})
-        await activity(pid, kind, "info", "старая сессия не найдена — начинаю новую")
+        await activity(pid, kind, "info", "previous session not found — starting a new one")
         project = {**project, "sessionId": None}
         return await run_claude(run, project, prompt, edits, model=model, session=session, cwd=cwd, tools=tools, env=env, _retried=True)
     if bad_model and not _retried:  # модель недоступна на этом тарифе — повторяем с моделью по умолчанию
-        await activity(pid, kind, "info", f"модель «{model}» недоступна — беру модель по умолчанию")
+        await activity(pid, kind, "info", f"model “{model}” is unavailable — using the default model")
         return await run_claude(run, project, prompt, edits, model=None, session=session, cwd=cwd, tools=tools, env=env, _retried=True)
     # переписка разрослась — следующий разговор начнётся с новой сессии (контекст передаётся явно), чтобы не платить за всю историю
     if session and run.usage.get("in", 0) > SESSION_RESET_TOKENS:
         await call("projects", "PATCH", f"/projects/{pid}", json={"clearSession": True})
-        await activity(pid, kind, "info", f"контекст {run.usage['in'] // 1000}k токенов — дальше продолжу в новой сессии")
+        await activity(pid, kind, "info", f"context {run.usage['in'] // 1000}k tokens — continuing in a new session")
     if code == 0 and not is_err and result is not None:
         return result
     if is_err:
-        raise ClaudeError(str(result or "ошибка")[:300])
+        raise ClaudeError(str(result or "error")[:300])
     if result is None:
-        raise ClaudeError(f"Claude завершился (код {code}) без ответа" + (" — остановлен" if run.stopped else " — выполнен ли вход в Claude Code?"))
-    raise ClaudeError(f"Claude завершился с кодом {code}")
+        raise ClaudeError(f"Claude exited (code {code}) without a reply" + (" — stopped" if run.stopped else " — are you signed in to Claude Code?"))
+    raise ClaudeError(f"Claude exited with code {code}")
 
 
 async def set_busy(pid: str, run: Run | None) -> None:

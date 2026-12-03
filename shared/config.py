@@ -1,4 +1,4 @@
-"""Общий конфиг всех сервисов VR Stack Builder."""
+"""Shared config for all Immersa services."""
 from __future__ import annotations
 
 import os

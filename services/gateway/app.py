@@ -43,7 +43,7 @@ def pin_ok(req: Request) -> bool:
     ip = req.client.host if req.client else "?"
     n, until = _fails.get(ip, [0, 0])
     if until > time.time():
-        raise AppError(429, "Слишком много неверных PIN — подожди 10 минут")
+        raise AppError(429, "Too many wrong PINs — wait 10 minutes")
     pin = req.headers.get("x-pin") or req.query_params.get("pin")
     if pin and secrets.compare_digest(pin, PIN):
         _fails.pop(ip, None)
@@ -74,7 +74,7 @@ async def api_auth(request: Request):
     b = await request.json()
     pin = str(b.get("pin") or "")
     ok = pin_ok(_FakeReq(request, pin))
-    return {"ok": True} if ok else JSONResponse({"error": "Неверный PIN"}, status_code=401)
+    return {"ok": True} if ok else JSONResponse({"error": "Wrong PIN"}, status_code=401)
 
 
 class _FakeReq:
@@ -152,7 +152,7 @@ async def info(request: Request):
                                                  _safe(call("vcs", "GET", "/health/git")))
     return {"engine": "Claude Code", "fullAccess": FULL_ACCESS, "stt": (speech or {}).get("model"), "hasKey": bool((speech or {}).get("ready")),
             "ips": lan_ips(), "httpPort": HTTP_PORT, "pin": PIN if is_local(request) else None, "home": str(HOME),
-            "git": bool((git or {}).get("git")), "architecture": "FastAPI · 5 сервисов", **settings}
+            "git": bool((git or {}).get("git")), "architecture": "FastAPI · 5 services", **settings}
 
 
 async def _safe(coro):
@@ -173,7 +173,7 @@ async def projects():
 @app.post("/api/projects")
 async def create_project(request: Request):
     b = await request.json()
-    p = await call("projects", "POST", "/projects", json={"title": b.get("title") or "Новый проект"})
+    p = await call("projects", "POST", "/projects", json={"title": b.get("title") or "New project"})
     await _safe(call("vcs", "POST", f"/repos/{p['id']}/ensure", timeout=120))
     return {"id": p["id"]}
 
@@ -191,7 +191,7 @@ async def stt(request: Request):
 @app.get("/api/fs/dirs")
 async def fs_dirs(request: Request, path: str | None = None):
     if not is_local(request) and not FULL_ACCESS:  # с полным доступом Claude и так видит весь ПК — выбор папки из шлема не расширяет права
-        raise AppError(403, "Выбор папки доступен только с самого ПК")
+        raise AppError(403, "Folder selection is only available on the PC itself")
     return await call("projects", "GET", "/fs/dirs", params={"path": path} if path else None)
 
 
@@ -200,7 +200,7 @@ async def import_project(request: Request):
     """Импорт готового проекта: папка подключается ТОЛЬКО ДЛЯ ЧТЕНИЯ, Claude сам разбирает архитектуру и логику."""
     b = await request.json()
     if not is_local(request) and not FULL_ACCESS:
-        raise AppError(403, "Импорт доступен только с самого ПК")
+        raise AppError(403, "Import is only available on the PC itself")
     p = await call("projects", "POST", "/projects/import", json={"path": b.get("path") or "", "title": b.get("title")})
     if b.get("analyze", True) and not p.get("restored") and (p.get("created") or not p.get("cards")):
         await _safe(call("agent", "POST", "/runs", json={"pid": p["id"], "kind": "analyze"}))
@@ -225,7 +225,7 @@ async def hosting_down(pid: str):
 @app.post("/api/p/{pid}/test/{target}")
 async def test_deployed(pid: str, target: str):
     if target not in ("local", "oracle"):
-        raise AppError(400, "target: local или oracle")
+        raise AppError(400, "target: local or oracle")
     return await call("agent", "POST", "/runs", json={"pid": pid, "kind": "test", "text": target})
 
 
@@ -258,10 +258,10 @@ async def tts(request: Request):
 @app.post("/api/settings")
 async def settings(request: Request):
     if not is_local(request):
-        raise AppError(403, "Настройки меняются только с самого ПК")
+        raise AppError(403, "Settings can only be changed on the PC itself")
     b = await request.json()
     if not b.get("projectsRoot"):
-        raise AppError(400, "Укажи полный путь к папке")
+        raise AppError(400, "Enter the full folder path")
     r = await call("projects", "POST", "/settings/projects-root",
                    json={"projectsRoot": b["projectsRoot"], "moveExisting": bool(b.get("moveExisting")), "busy": list((await runs()).keys())},
                    timeout=600)
@@ -297,10 +297,10 @@ async def chat(pid: str, request: Request):
     b = await request.json()
     text = str(b.get("text") or "").strip()
     if not text and b.get("audio"):
-        await activity(pid, "stt", "info", "🎤 распознаю речь…")
+        await activity(pid, "stt", "info", "transcribing speech…")
         text = (await call("speech", "POST", "/stt", json={"audio": b["audio"]}, timeout=90))["text"]
     if not text:
-        raise AppError(400, "Пустое сообщение")
+        raise AppError(400, "Empty message")
     await call("agent", "POST", "/runs", json={"pid": pid, "kind": "chat", "text": text, "cardId": b.get("cardId")})
     return {"ok": True, "text": text}
 
@@ -335,7 +335,7 @@ async def reject(pid: str):
 @app.post("/api/p/{pid}/run/{kind}")
 async def run_kind(pid: str, kind: str):
     if kind not in ("analyze", "logic", "devops", "deploy", "docker", "cloud", "oracle", "tests"):
-        raise AppError(400, "Неизвестная задача")
+        raise AppError(400, "Unknown task")
     return await call("agent", "POST", "/runs", json={"pid": pid, "kind": kind})
 
 
@@ -357,7 +357,7 @@ async def project_file(pid: str, path: str):
 @app.put("/api/p/{pid}/readonly")
 async def set_readonly(pid: str, request: Request):
     if not is_local(request):
-        raise AppError(403, "Права на изменение проекта меняются только с самого ПК")
+        raise AppError(403, "Edit permissions can only be changed on the PC itself")
     b = await request.json()
     await call("projects", "PUT", f"/projects/{pid}/meta/readonly", json=bool(b.get("readonly")))
     return {"ok": True}
@@ -381,7 +381,7 @@ async def history(pid: str):
 @app.post("/api/p/{pid}/commit")
 async def commit(pid: str, request: Request):
     b = await request.json()
-    return await call("vcs", "POST", f"/repos/{pid}/commit", json={"message": str(b.get("message") or "Сохранено вручную")[:300]}, timeout=180)
+    return await call("vcs", "POST", f"/repos/{pid}/commit", json={"message": str(b.get("message") or "Saved manually")[:300]}, timeout=180)
 
 
 @app.post("/api/p/{pid}/restore")

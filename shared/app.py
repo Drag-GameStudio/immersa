@@ -20,7 +20,7 @@ class AppError(Exception):
 
 
 def make_app(name: str, *, internal_only: bool = True) -> FastAPI:
-    app = FastAPI(title=f"VR Stack Builder · {name}", version="4.0")
+    app = FastAPI(title=f"Immersa · {name}", version="4.0")
     log = logging.getLogger(name)
 
     if internal_only:
@@ -45,11 +45,11 @@ def make_app(name: str, *, internal_only: bool = True) -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, e: RequestValidationError):
-        return JSONResponse({"error": "некорректный запрос: " + "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors()[:3])}, status_code=422)
+        return JSONResponse({"error": "bad request: " + "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors()[:3])}, status_code=422)
 
     @app.exception_handler(Exception)
     async def _any(_: Request, e: Exception):
-        log.exception("необработанная ошибка")
+        log.exception("unhandled error")
         return JSONResponse({"error": f"{e.__class__.__name__}: {e}"}, status_code=500)
 
     @app.get("/health")

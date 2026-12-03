@@ -54,65 +54,65 @@ def project_name(pid: str) -> str:
 
 # ---------------- Claude пишет файлы ----------------
 def compose_prompt(p: dict, w: Path, report: str = "", target: str = "") -> str:
-    """Промпт DevOps. Учтено всё, на чём уже спотыкались: блокировка сложных Bash-команд, ARM и 1 ГБ на Oracle,
-    один внешний порт, свой TLS не нужен, относительные адреса API, именованные тома, секреты через __GEN__."""
+    """DevOps prompt. Lessons learned: compound Bash commands get blocked, ARM and 1 GB on Oracle, a single published port,
+    no TLS inside the project, relative API URLs, named volumes, secrets via __GEN__."""
     cards = ", ".join(f"{c['id']} ({c['name']})" for c in p["board"]["cards"])
     again = f"""
-ПРОШЛАЯ ПОПЫТКА НЕ ПРОШЛА ФИНАЛЬНУЮ ПРОВЕРКУ ПРИЛОЖЕНИЯ:
+THE PREVIOUS ATTEMPT FAILED IMMERSA'S FINAL CHECK:
 ```
 {report[-6000:]}
 ```
-Начни с `vrsb-devops logs`, найди причину, исправь и доведи до зелёного `vrsb-devops test`.
+Start with `immersa-devops logs`, find the cause, fix it and get `immersa-devops test` green.
 """ if report else ""
-    return f"""[VR Stack Builder · DevOps] Отвечай по-русски, коротко. Модель — ты, DevOps-инженер.
-Задача: поднять проект «{p['title']}» в контейнерах и довести до зелёного теста. Компоненты: {cards}
-Куда: {target}
-Текущая папка: {w} — это .immersa_cache/deploy внутри проекта. Код проекта — в корне проекта (../..): читай, но НЕ меняй.
-Писать можно только в эту папку. Всё прочее делает инструмент.
+    return f"""[Immersa · DevOps] Reply in English, briefly. You are the DevOps engineer.
+Task: run the project “{p['title']}” in containers and get the test green. Components: {cards}
+Target: {target}
+Current folder: {w} — this is .immersa_cache/deploy inside the project. The project code is in the project root (../..): read it, do NOT change it.
+You may only write in this folder. The tool does everything else.
 {again}
-ИНСТРУМЕНТ — команда `vrsb-devops` (Bash). Правило: ОДНА команда за вызов, без &&, ;, |, перенаправлений и переменных перед командой.
-  vrsb-devops info     — куда разворачиваем, порт, память
-  vrsb-devops config   — проверить docker-compose.yml
-  vrsb-devops up       — собрать и запустить (может идти 10–30 минут — это нормально, просто жди)
-  vrsb-devops ps | logs [сервис] [--tail N] | restart <сервис> | exec <сервис> <команда> | http <путь> | graph | down
-  vrsb-devops test     — полная проверка: контейнеры и health, HTTP по checks.json, ошибки в логах, память
-Docker и docker compose напрямую не запускай — только через vrsb-devops.
+TOOL — the `immersa-devops` command (Bash). Rule: ONE command per call — no &&, ;, |, redirects or env vars before the command.
+  immersa-devops info     — where it deploys, port, memory
+  immersa-devops config   — validate docker-compose.yml
+  immersa-devops up       — build and start (can take 10–30 minutes — that is normal, just wait)
+  immersa-devops ps | logs [service] [--tail N] | restart <service> | exec <service> <command> | http <path> | graph | down
+  immersa-devops test     — full check: containers and health, HTTP via checks.json, errors in logs, memory
+Never run docker or docker compose directly — only through immersa-devops.
 
-ПОРЯДОК
-1. Изучи код (../..): сервисы, порты, переменные окружения, команды сборки и запуска, миграции, куда фронт ходит за API.
-2. Напиши файлы (ниже). 3. vrsb-devops config → up → test. 4. Пока test не зелёный: logs → исправь файлы → up → test (до 6 циклов).
-5. Обнови раздел «## Тонкости» в DEVOPS.md (блок между <!-- AUTO:START --> и <!-- AUTO:END --> не трогай).
+ORDER
+1. Study the code (../..): services, ports, env vars, build and run commands, migrations, how the frontend reaches the API.
+2. Write the files (below). 3. immersa-devops config → up → test. 4. Until test is green: logs → fix the files → up → test (up to 6 rounds).
+5. Update the “## Notes” section in DEVOPS.md (do not touch the block between <!-- AUTO:START --> and <!-- AUTO:END -->).
 
-ФАЙЛЫ (все — в текущей папке)
-- Dockerfile.<сервис>; в compose: build: {{context: ../.., dockerfile: .immersa_cache/deploy/Dockerfile.<сервис>}}.
-  Рядом Dockerfile.<сервис>.dockerignore: исключи .immersa_cache, .git, node_modules, .venv, .env*, тесты, мусор.
-  Многоступенчатая сборка, маленькие образы, запуск не от root, если это просто.
+FILES (all in the current folder)
+- Dockerfile.<service>; in compose: build: {{context: ../.., dockerfile: .immersa_cache/deploy/Dockerfile.<service>}}.
+  Next to it Dockerfile.<service>.dockerignore: exclude .immersa_cache, .git, node_modules, .venv, .env*, tests, junk.
+  Multi-stage builds, small images, non-root user when easy.
 - docker-compose.yml:
-  • наружу РОВНО ОДИН порт: у входного сервиса ports: ["${{VRSB_PORT:-18080}}:<порт контейнера>"], у остальных ports нет;
-  • если наружу смотрят несколько сервисов (фронт + API и т.п.) — входной сервис caddy:2-alpine с Caddyfile, слушающим
-    ТОЛЬКО http на :80 (адрес сайта `:80 {{ … }}`, без своего TLS и без доменов): /api/* → api, остальное → web;
-  • фронт ходит на API по ОТНОСИТЕЛЬНОМУ пути (/api): адрес сайта заранее неизвестен. Для Next.js/Vite переменные вида
-    NEXT_PUBLIC_*/VITE_* зашиваются при сборке — передай их через build args (пустые или "/api"), код не меняй;
-  • всё нужное — внутри compose и бесплатно: postgres, redis, minio, mailpit вместо платных облаков; тяжёлое и
-    необязательное (ML-модели на гигабайты, отдельные эмбеддеры) — выключи переменными, если сайт работает без них;
-  • healthcheck у баз и API, depends_on с condition: service_healthy, restart: unless-stopped;
-  • данные — только в именованных томах (volumes:), без папок с диска; миграции — при старте API или отдельной разовой задачей;
-  • админки (mailpit UI, minio console, pgadmin) наружу не открывай.
-- .env — ВСЕ переменные с рабочими значениями; секреты (пароли, JWT, ключи) пиши как __GEN__ — подставятся случайные и
-  запомнятся. Внутренние адреса — по именам сервисов (postgres:5432). Секретов в Dockerfile и compose не пиши.
-- checks.json — что проверять после запуска: {{"health":"/","checks":[{{"name":"API","path":"/api/health","expect":200}}]}}
-  (главная страница + здоровье API + 1–3 важных GET-адреса, которые отвечают без входа).
-- DEVOPS.md — раздел «## Тонкости»: как устроен запуск, что пришлось обойти и почему, переменные, известные проблемы.
+  • EXACTLY ONE published port: the entry service gets ports: ["${{VRSB_PORT:-18080}}:<container port>"], no other service has ports;
+  • if several services face the outside (frontend + API, etc.), the entry service is caddy:2-alpine with a Caddyfile that listens
+    ONLY on plain http :80 (site address `:80 {{ … }}`, no TLS, no domains): /api/* → api, everything else → web;
+  • the frontend calls the API by a RELATIVE path (/api): the site address is not known in advance. For Next.js/Vite, NEXT_PUBLIC_*/VITE_*
+    variables are baked in at build time — pass them as build args (empty or "/api"), do not change the code;
+  • everything the project needs lives inside compose and is free: postgres, redis, minio, mailpit instead of paid clouds; turn off heavy
+    optional parts (multi-GB ML models, separate embedders) via env vars if the site works without them;
+  • healthchecks for databases and the API, depends_on with condition: service_healthy, restart: unless-stopped;
+  • data only in named volumes (volumes:), no host folders; migrations run on API start or as a one-off job;
+  • never expose admin UIs (mailpit UI, minio console, pgadmin).
+- .env — ALL variables with working values; write secrets (passwords, JWT, keys) as __GEN__ — they are replaced with random values and
+  remembered. Internal addresses use service names (postgres:5432). No secrets in Dockerfiles or compose.
+- checks.json — what to check after start: {{"health":"/","checks":[{{"name":"API","path":"/api/health","expect":200}}]}}
+  (home page + API health + 1–3 important GET endpoints that work without sign-in).
+- DEVOPS.md — the “## Notes” section: how the deployment works, what had to be worked around and why, variables, known issues.
 
-ОСОБЕННОСТИ ЦЕЛИ
-- Архитектура образов должна совпадать с целью (на ARM — только образы с linux/arm64, без amd64-only бинарников).
-- Если памяти мало (1 ГБ): никаких лишних сервисов, NODE_OPTIONS=--max-old-space-size=512 для сборки Node, без dev-режимов,
-  prod-сборки, по одному воркеру (uvicorn/gunicorn --workers 1).
-- Порты 80/443 и HTTPS на сервере, публичную ссылку на ПК делает приложение — тебе это настраивать не нужно.
+TARGET SPECIFICS
+- Image architecture must match the target (on ARM only images with linux/arm64, no amd64-only binaries).
+- If memory is small (1 GB): no extra services, NODE_OPTIONS=--max-old-space-size=512 for Node builds, no dev modes,
+  production builds, one worker (uvicorn/gunicorn --workers 1).
+- Ports 80/443 and HTTPS on the server, and the public link on the PC, are handled by Immersa — you do not configure them.
 
-ОТВЕТ: 2–4 предложения (что поднято, что выключено и почему) и блок:
+ANSWER: 2–4 sentences (what is running, what was turned off and why) and the block:
 ```deploy-json
-{{"entry":"caddy","entryPort":80,"health":"/","services":[{{"name":"api","card":"id карточки","port":8000}}],"notes":["…"]}}
+{{"entry":"caddy","entryPort":80,"health":"/","services":[{{"name":"api","card":"card id","port":8000}}],"notes":["…"]}}
 ```"""
 
 
@@ -145,7 +145,7 @@ def free_port(start: int = 18080) -> int:
                 return port
             except OSError:
                 continue
-    raise RuntimeError("Нет свободного порта")
+    raise RuntimeError("No free port")
 
 
 # ---------------- команды ----------------
@@ -179,11 +179,11 @@ async def sh(run, args: list[str], cwd: Path, *, env: dict | None = None, timeou
                         on_line(line)
                 if time.time() - t0 > timeout:
                     proc.kill()
-                    tail.append(f"(прервано: дольше {int(timeout)} с)")
+                    tail.append(f"(aborted: longer than {int(timeout)} s)")
                     break
             code = proc.wait()
             if time.time() - t0 >= timeout:
-                tail.append(f"(прервано: дольше {int(timeout)} с — сервер или программа не ответили)")
+                tail.append(f"(aborted: longer than {int(timeout)} s — no response)")
             return code, "\n".join(tail)
         finally:
             killer.cancel()
@@ -206,25 +206,25 @@ async def docker_ready() -> bool:
 
 async def ensure_docker(say, stopped) -> None:
     if not docker_exe():
-        raise RuntimeError("Docker Desktop не установлен. Поставь его один раз: https://www.docker.com/products/docker-desktop/ "
-                           "(или в терминале: winget install -e --id Docker.DockerDesktop), потом нажми «Поднять» ещё раз.")
+        raise RuntimeError("Docker Desktop is not installed. Install it once: https://www.docker.com/products/docker-desktop/ "
+                           "(or in a terminal: winget install -e --id Docker.DockerDesktop), then press Deploy again.")
     if await docker_ready():
         return
     exe = next((x for x in DOCKER_DESKTOP if x.exists()), None)
     if IS_WIN and exe:
-        await say("Запускаю Docker Desktop…")
+        await say("Starting Docker Desktop…")
         subprocess.Popen([str(exe)], creationflags=NOWIN)
     else:
-        await say("Docker не запущен — запусти Docker Desktop, я подожду")
+        await say("Docker is not running — start Docker Desktop, I’ll wait")
     t0 = time.time()
     while time.time() - t0 < 240:
         if stopped():
-            raise RuntimeError("Остановлено")
+            raise RuntimeError("Stopped")
         await asyncio.sleep(5)
         if await docker_ready():
-            await say("Docker запущен ✓")
+            await say("Docker is running ✓")
             return
-    raise RuntimeError("Docker Desktop не запустился за 4 минуты. Открой его вручную и нажми «Поднять» ещё раз.")
+    raise RuntimeError("Docker Desktop did not start within 4 minutes. Open it manually and press Deploy again.")
 
 
 def compose_args(w: Path, pid: str, *rest: str) -> list[str]:
@@ -256,7 +256,7 @@ async def ensure_cloudflared(say) -> str:
     local = BIN / ("cloudflared.exe" if IS_WIN else "cloudflared")
     if local.exists() and local.stat().st_size > 1_000_000:
         return str(local)
-    await say("Скачиваю cloudflared (один раз, ~60 МБ)…")
+    await say("Downloading cloudflared (once, ~60 MB)…")
     tmp = local.with_suffix(".part")
     async with httpx.AsyncClient(timeout=httpx.Timeout(30, read=120), follow_redirects=True) as c:
         async with c.stream("GET", CF_URL) as r:
@@ -327,12 +327,12 @@ async def start_tunnel(exe: str, port: int, w: Path) -> str:
             m = None
         if m:
             return m.group(0)
-    raise RuntimeError("cloudflared не выдал ссылку за минуту — посмотри .immersa_cache/deploy/tunnel.log в проекте")
+    raise RuntimeError("cloudflared gave no link within a minute — see .immersa_cache/deploy/tunnel.log in the project")
 
 
 async def down(w: Path, pid: str) -> str:
     stop_tunnel(w)
     if docker_exe() and (w / "docker-compose.yml").exists() and await docker_ready():
         code, out = await sh(None, compose_args(w, pid, "down"), w, timeout=180)
-        return "контейнеры остановлены" if code == 0 else out[-300:]
-    return "ссылка выключена"
+        return "containers stopped" if code == 0 else out[-300:]
+    return "link closed"

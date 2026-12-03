@@ -103,11 +103,11 @@ def sdk_ok() -> bool:
 async def ensure_cli(run, say) -> None:
     if cli_exe() and sdk_ok():
         return
-    await say("Ставлю Oracle CLI (oci-cli, один раз, ~1–2 мин)…")
+    await say("Installing Oracle CLI (oci-cli, once, ~1–2 min)…")
     code, out = await sh(run, [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-q", "oci-cli"], HOME,
                          timeout=900, clean=True)
     if code != 0 or not cli_exe() or not sdk_ok():
-        raise OracleError("Не удалось установить oci-cli:\n" + out[-500:])
+        raise OracleError("Could not install oci-cli:\n" + out[-500:])
 
 
 def _profile() -> dict:
@@ -148,7 +148,7 @@ async def ensure_login(run, say, stopped, console) -> None:
         code, _ = await sh(run, [exe, "session", "refresh", "--profile", PROFILE], HOME, timeout=60, clean=True)
         if code == 0 and session_ok(600):
             return
-    await say("Открываю вход в Oracle Cloud — войди в браузере (аккаунт должен быть: " + SIGNUP + ")")
+    await say("Opening Oracle Cloud sign-in — sign in in the browser (you need an account: " + SIGNUP + ")")
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}  # иначе oci находит нашу папку services вместо своей
     args = [exe, "session", "authenticate", "--profile-name", PROFILE, "--region", REGION]
     if IS_WIN:
@@ -158,12 +158,12 @@ async def ensure_login(run, say, stopped, console) -> None:
     t0 = time.time()
     while time.time() - t0 < 900:
         if stopped():
-            raise OracleError("Остановлено")
+            raise OracleError("Stopped")
         await asyncio.sleep(4)
         if session_ok(600):
-            await say("Вход в Oracle выполнен ✓")
+            await say("Signed in to Oracle ✓")
             return
-    raise OracleError("Вход в Oracle не выполнен за 15 минут. Нажми «Поднять в Oracle» ещё раз.")
+    raise OracleError("Oracle sign-in did not complete within 15 minutes. Press Deploy to Oracle again.")
 
 
 # ---------------- ресурсы (SDK, в отдельном потоке) ----------------
@@ -172,7 +172,7 @@ def _sdk():
     try:
         import oci  # ставится вместе с oci-cli
     except ImportError as e:
-        raise OracleError("Не найдена библиотека oci (должна была поставиться с oci-cli)") from e
+        raise OracleError("The oci library was not found (it should come with oci-cli)") from e
     cfg = _profile()
     tok = Path(os.path.expanduser(cfg["security_token_file"])).read_text().strip()
     key = oci.signer.load_private_key_from_file(os.path.expanduser(cfg["key_file"]))
@@ -185,7 +185,7 @@ def ensure_key() -> str:
     if not KEY.exists():
         exe = shutil.which("ssh-keygen")
         if not exe:
-            raise OracleError("Нет ssh-keygen. В Windows: Параметры → Система → Дополнительные компоненты → «Клиент OpenSSH».")
+            raise OracleError("ssh-keygen not found. On Windows: Settings → System → Optional features → “OpenSSH Client”.")
         subprocess.run([exe, "-t", "ed25519", "-N", "", "-q", "-C", "vrsb", "-f", str(KEY)], check=True, creationflags=NOWIN,
                        capture_output=True)
         if IS_WIN:  # OpenSSH в Windows отказывается от ключа, если к нему есть доступ у других
@@ -201,9 +201,9 @@ def _wait(get, ok_states: set, timeout: float = 600, fail_states: set = frozense
         if st in ok_states:
             return
         if st in fail_states:
-            raise OracleError(f"Ресурс в состоянии {st}")
+            raise OracleError(f"Resource is in state {st}")
         time.sleep(5)
-    raise OracleError("Oracle слишком долго создаёт ресурс")
+    raise OracleError("Oracle is taking too long to create the resource")
 
 
 def provision(say) -> dict:
@@ -223,7 +223,7 @@ def provision(say) -> dict:
         return [x for x in items if getattr(x, "lifecycle_state", "") not in ("TERMINATED", "TERMINATING", "DELETED")]
 
     # сеть
-    say(f"Регион {home}. Готовлю сеть…")
+    say(f"Region {home}. Preparing the network…")
     vcn = next(iter(alive(net.list_vcns(tenancy, display_name="vrsb-vcn").data)), None)
     if not vcn:
         vcn = net.create_vcn(M.CreateVcnDetails(cidr_blocks=["10.0.0.0/16"], compartment_id=tenancy, display_name="vrsb-vcn",
@@ -269,7 +269,7 @@ def provision(say) -> dict:
             if not imgs:
                 continue
             for ad in ads:
-                say(f"Создаю ВМ {shape}{f' ({ocpus} CPU, {mem} ГБ)' if ocpus else ''} в {ad.split(':')[-1]}…")
+                say(f"Creating VM {shape}{f' ({ocpus} CPU, {mem} GB)' if ocpus else ''} in {ad.split(':')[-1]}…")
                 det = M.LaunchInstanceDetails(
                     availability_domain=ad, compartment_id=tenancy, display_name="vrsb-vm", shape=shape,
                     shape_config=M.LaunchInstanceShapeConfigDetails(ocpus=ocpus, memory_in_gbs=mem) if ocpus else None,
@@ -283,14 +283,14 @@ def provision(say) -> dict:
                 except oci.exceptions.ServiceError as e:
                     last = f"{e.code}: {e.message}"
                     if e.status in (400, 404) and "capacity" not in (e.message or "").lower() and "limit" not in (e.code or "").lower():
-                        raise OracleError("Oracle отказал: " + last)
+                        raise OracleError("Oracle refused: " + last)
                     continue  # нет мест / лимит — следующая зона или форма
             if inst:
                 break
         if not inst:
-            raise OracleError("Сейчас у Oracle нет свободных бесплатных машин в твоём регионе (" + last + "). "
-                              "Так бывает — попробуй через час, повторный запуск продолжит с этого места.")
-    say("Жду, пока ВМ запустится…")
+            raise OracleError("Oracle has no free machines available in your region right now (" + last + "). "
+                              "This happens — try again in an hour; the next run continues from here.")
+    say("Waiting for the VM to start…")
     _wait(lambda: comp.get_instance(inst.id), {"RUNNING"}, timeout=900)
     ip = None
     for _ in range(30):
@@ -301,7 +301,7 @@ def provision(say) -> dict:
             break
         time.sleep(5)
     if not ip:
-        raise OracleError("У ВМ нет публичного IP")
+        raise OracleError("The VM has no public IP")
     shape = comp.get_instance(inst.id).data.shape
     return save_state(instance=inst.id, ip=ip, shape=shape, arch="arm64" if "A1" in shape else "amd64")
 
@@ -310,7 +310,7 @@ def provision(say) -> dict:
 def ssh_base() -> list[str]:
     exe = shutil.which("ssh")
     if not exe:
-        raise OracleError("Нет ssh. В Windows: Параметры → Система → Дополнительные компоненты → «Клиент OpenSSH».")
+        raise OracleError("ssh not found. On Windows: Settings → System → Optional features → “OpenSSH Client”.")
     return [exe, "-i", str(KEY), "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={KNOWN}",
             "-o", "ConnectTimeout=15", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
 
@@ -376,14 +376,14 @@ class Session:
             proc.stdin.write(f"( {cmd}\n) < /dev/null 2>&1; printf '\\n{mark} %s\\n' $?\n".encode("utf-8"))
             proc.stdin.flush()
         except (OSError, AttributeError):
-            return 255, "соединение с сервером закрыто"
+            return 255, "connection to the server is closed"
         lines: list[str] = []
         t0 = time.time()
         while True:
             left = timeout - (time.time() - t0)
             if left <= 0:
                 self.close()  # команда зависла — рвём соединение, следующее будет новым
-                return 124, "\n".join(lines[-keep:] + [f"(прервано: дольше {int(timeout)} с — сервер не ответил)"])
+                return 124, "\n".join(lines[-keep:] + [f"(aborted: longer than {int(timeout)} s — the server did not answer)"])
             try:
                 src, line = await asyncio.to_thread(self.q.get, True, min(left, 1.0))
             except queue.Empty:
@@ -392,7 +392,7 @@ class Session:
                 continue  # хвост от старого соединения
             if line is None:
                 self.close()
-                return 255, "\n".join(lines[-keep:] + ["(соединение с сервером оборвалось)"])
+                return 255, "\n".join(lines[-keep:] + ["(connection to the server dropped)"])
             if line.startswith(mark):
                 try:
                     code = int(line.split()[-1])
@@ -411,7 +411,7 @@ class Session:
             if not self.alive():
                 ok, err = await self._start()
                 if not ok:
-                    return 255, "не удалось подключиться к серверу: " + err[-300:]
+                    return 255, "could not connect to the server: " + err[-300:]
             if holder is not None:
                 holder.proc = self.proc  # «Стоп» рвёт соединение — следующая команда переподключится
             try:
@@ -435,17 +435,17 @@ async def wait_ready(say, stopped) -> None:
     t0 = time.time()
     while time.time() - t0 < 900:
         if stopped():
-            raise OracleError("Остановлено")
+            raise OracleError("Stopped")
         code, _ = await ssh(None, "test -f /var/lib/vrsb-ready && sudo docker info >/dev/null && echo ok", timeout=40)
         if code == 0:
             if await ensure_firewall() == "opened":
-                await say("открыл порты 80/443 в файрволе ВМ")
+                await say("opened ports 80/443 in the VM firewall")
             return
         if time.time() - say_t > 60:
-            await say("ВМ ставит Docker (первый раз 3–6 минут)…")
+            await say("The VM is installing Docker (3–6 minutes the first time)…")
             say_t = time.time()
         await asyncio.sleep(10)
-    raise OracleError("ВМ не ответила по SSH за 15 минут")
+    raise OracleError("The VM did not answer over SSH within 15 minutes")
 
 
 FIREWALL = ("sudo iptables -C INPUT -p tcp -m multiport --dports 80,443 -m state --state NEW -j ACCEPT 2>/dev/null || "
@@ -457,7 +457,7 @@ async def ensure_firewall() -> str:
     """В образе Ubuntu от Oracle стоит REJECT для всего, кроме 22: открываем 80/443 ДО него (правило первым)."""
     code, out = await ssh(None, FIREWALL, timeout=90)
     if code != 0:
-        raise OracleError("Не удалось открыть порты 80/443 на ВМ:\n" + out[-300:])
+        raise OracleError("Could not open ports 80/443 on the VM:\n" + out[-300:])
     return out.strip()
 
 
@@ -486,7 +486,7 @@ def pack(root: Path) -> bytes:
         def keep(ti):
             name = Path(ti.name).name
             if ti.isfile() and ti.size > MAX_FILE:  # тяжёлые файлы (модели, дампы, видео) для сборки не нужны
-                skipped.append(f"{ti.name} ({ti.size // 1048576} МБ)")
+                skipped.append(f"{ti.name} ({ti.size // 1048576} MB)")
                 return None
             if name in SKIP_UP or ti.name in ("./.immersa_cache/chat.json", "./.immersa_cache/project.json"):
                 return None  # переписка и личные данные проекта на сервер не нужны
@@ -512,7 +512,7 @@ async def upload_dir(run, src: Path, dest: str) -> None:
     code, out = await asyncio.to_thread(go)
     tmp.unlink(missing_ok=True)
     if code != 0:
-        raise OracleError("Не удалось загрузить файлы запуска:\n" + out[-300:])
+        raise OracleError("Could not upload the deploy files:\n" + out[-300:])
 
 
 async def upload(run, root: Path, pid: str) -> None:
@@ -523,7 +523,7 @@ async def upload(run, root: Path, pid: str) -> None:
     code, out = await _pipe(run, tmp, d)
     tmp.unlink(missing_ok=True)
     if code != 0:
-        raise OracleError("Не удалось загрузить файлы на ВМ:\n" + out[-400:])
+        raise OracleError("Could not upload files to the VM:\n" + out[-400:])
 
 
 async def _pipe(run, tgz: Path, d: str) -> tuple[int, str]:
@@ -553,18 +553,18 @@ async def publish_site(run, pid: str, port: int) -> str:
     code, out = await ssh(run, f"printf '{site}' > /home/ubuntu/vrsb-edge/sites/{pid}.caddy && "
                                "sudo docker exec vrsb-edge caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile", timeout=90)
     if code != 0:
-        raise OracleError("Не удалось настроить HTTPS (Caddy):\n" + out[-400:])
+        raise OracleError("Could not configure HTTPS (Caddy):\n" + out[-400:])
     return "https://" + host
 
 
 async def take_down(pid: str) -> str:
     s = state()
     if not s.get("ip") or pid not in (s.get("ports") or {}):
-        return "на Oracle этот проект не запущен"
+        return "this project is not running on Oracle"
     code, out = await ssh(None, compose_cmd(pid, s["ports"][pid], "down") +
                           f" ; rm -f /home/ubuntu/vrsb-edge/sites/{pid}.caddy ; sudo docker exec vrsb-edge caddy reload "
                           "--config /etc/caddy/Caddyfile --adapter caddyfile", timeout=180)
-    return "остановлено на Oracle" if code == 0 else out[-300:]
+    return "stopped on Oracle" if code == 0 else out[-300:]
 
 
 # ---------------- диагностика (только чтение) ----------------
@@ -577,34 +577,34 @@ async def diagnose() -> str:
     import httpx
     s = state()
     if not s.get("ip"):
-        return "ВМ ещё не создана"
-    out = [f"ВМ {s.get('shape')} {s['ip']} · {time.strftime('%Y-%m-%d %H:%M:%S')}"]
+        return "The VM has not been created yet"
+    out = [f"VM {s.get('shape')} {s['ip']} · {time.strftime('%Y-%m-%d %H:%M:%S')}"]
     for pid, port in (s.get("ports") or {}).items():
         host = site_host(pid)
         d = f"/home/ubuntu/apps/{pid}/.immersa_cache/deploy"
         cmds = {
-            "память и нагрузка": "free -m; uptime",
-            "контейнеры": "sudo docker ps -a --format '{{.Names}}\\t{{.Status}}\\t{{.Ports}}'",
+            "memory and load": "free -m; uptime",
+            "containers": "sudo docker ps -a --format '{{.Names}}\\t{{.Status}}\\t{{.Ports}}'",
             "edge caddy (HTTPS)": "sudo docker logs --tail 40 vrsb-edge 2>&1",
-            "сайт на edge": "ls /home/ubuntu/vrsb-edge /home/ubuntu/vrsb-edge/sites; cat /home/ubuntu/vrsb-edge/Caddyfile /home/ubuntu/vrsb-edge/sites/*.caddy",
-            "проект изнутри ВМ": f"curl -s -m 15 -o /dev/null -w 'http {port}: %{{http_code}}\\n' http://127.0.0.1:{port}/; "
+            "site on the edge": "ls /home/ubuntu/vrsb-edge /home/ubuntu/vrsb-edge/sites; cat /home/ubuntu/vrsb-edge/Caddyfile /home/ubuntu/vrsb-edge/sites/*.caddy",
+            "project from inside the VM": f"curl -s -m 15 -o /dev/null -w 'http {port}: %{{http_code}}\\n' http://127.0.0.1:{port}/; "
                                  f"curl -sk -m 20 -o /dev/null -w 'https edge: %{{http_code}}\\n' --resolve {host}:443:127.0.0.1 https://{host}/; "
                                  f"curl -s -m 15 -o /dev/null -w 'http edge: %{{http_code}}\\n' -H 'Host: {host}' http://127.0.0.1/",
             "compose ps": f"cd {d} && sudo docker compose -p {project_name(pid)} --env-file .env ps -a",
             "compose logs": f"cd {d} && sudo docker compose -p {project_name(pid)} --env-file .env logs --tail 25 2>&1",
-            "порты (iptables, слушают)": "sudo iptables -L INPUT -n --line-numbers | head -15; sudo ss -ltnp | head -20",
+            "ports (iptables, listening)": "sudo iptables -L INPUT -n --line-numbers | head -15; sudo ss -ltnp | head -20",
             "cloud-init": "sudo tail -15 /var/log/cloud-init-output.log",
         }
         for title, cmd in cmds.items():
             code, o = await ssh(None, cmd + " 2>&1", timeout=90)
-            out.append(f"\n===== {title} (код {code})\n{o[-3000:]}")
+            out.append(f"\n===== {title} (exit {code})\n{o[-3000:]}")
         async with httpx.AsyncClient(timeout=20, verify=False, follow_redirects=False) as c:
             for url in (f"http://{s['ip']}/", f"https://{host}/"):
                 try:
                     r = await c.get(url)
-                    out.append(f"\n===== с ПК: {url} → {r.status_code}")
+                    out.append(f"\n===== from PC: {url} → {r.status_code}")
                 except Exception as e:
-                    out.append(f"\n===== с ПК: {url} → ошибка {e.__class__.__name__}: {e}")
+                    out.append(f"\n===== from PC: {url} → error {e.__class__.__name__}: {e}")
     return "\n".join(out)
 
 
@@ -619,9 +619,9 @@ async def diag_watch(logs_dir: Path) -> None:
                 REPAIR_REQ.unlink(missing_ok=True)
                 text = ""
                 if repair:  # починка файрвола на уже созданной ВМ, потом диагностика
-                    text = "починка: " + (await ensure_firewall() or "правило уже было") + "\n"
+                    text = "repair: " + (await ensure_firewall() or "rule already present") + "\n"
                     await asyncio.sleep(45)  # Caddy после перезапуска сразу пробует получить сертификат
                 text += await diagnose()
             except Exception as e:  # диагностика не должна ронять сервис
-                text = f"ошибка диагностики: {e.__class__.__name__}: {e}"
+                text = f"diagnostics error: {e.__class__.__name__}: {e}"
             (logs_dir / "oracle-diag.txt").write_text(text, encoding="utf-8")

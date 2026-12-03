@@ -10,7 +10,7 @@ from shared.config import GEMINI_API_KEY, STT_MODELS, TTS_MODELS, TTS_VOICE
 
 app = make_app("speech")
 _http = httpx.AsyncClient(timeout=60.0)  # отдельный клиент: внутренний токен наружу не уходит
-PROMPT = "Дословно транскрибируй речь из аудио (русский, украинский или английский). Верни только распознанный текст."
+PROMPT = "Transcribe the speech in this audio verbatim, in whatever language is spoken. Return only the transcribed text."
 
 
 class SttIn(BaseModel):
@@ -25,8 +25,8 @@ async def info():
 @app.post("/stt")
 async def stt(b: SttIn):
     if not GEMINI_API_KEY:
-        raise AppError(400, "Для голоса нужен GEMINI_API_KEY в .env (или пиши текстом с ПК)")
-    last = "STT недоступен"
+        raise AppError(400, "Voice needs GEMINI_API_KEY in .env (or type on the PC)")
+    last = "Speech-to-text unavailable"
     for model in STT_MODELS:
         try:
             r = await _http.post(
@@ -43,7 +43,7 @@ async def stt(b: SttIn):
             text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
             if text:
                 return {"text": text, "model": model}
-            last = "Речь не распознана"
+            last = "Speech not recognized"
         except Exception as e:  # сеть, таймаут, неверный JSON
             last = f"STT {model}: {e.__class__.__name__}"
     raise AppError(502, last)
@@ -71,13 +71,13 @@ def wav(pcm: bytes, rate: int = 24000) -> bytes:
 async def tts(b: TtsIn):
     text = " ".join(b.text.split())[:600]
     if not text:
-        raise AppError(400, "Пустой текст")
+        raise AppError(400, "Empty text")
     if not GEMINI_API_KEY:
-        raise AppError(400, "Нет GEMINI_API_KEY")
+        raise AppError(400, "No GEMINI_API_KEY")
     key = hashlib.sha1(text.encode()).hexdigest()
     if key in _tts_cache:
         return {"audio": _tts_cache[key], "cached": True}
-    last = "TTS недоступен"
+    last = "Text-to-speech unavailable"
     for model in TTS_MODELS:
         if model in _tts_dead:
             continue
@@ -85,7 +85,7 @@ async def tts(b: TtsIn):
             r = await _http.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                 headers={"x-goog-api-key": GEMINI_API_KEY},
-                json={"contents": [{"role": "user", "parts": [{"text": f"Скажи спокойно и дружелюбно, по-русски: {text}"}]}],
+                json={"contents": [{"role": "user", "parts": [{"text": f"Say this calmly and warmly, in the language it is written in: {text}"}]}],
                       "generationConfig": {"responseModalities": ["AUDIO"],
                                            "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": TTS_VOICE}}}}},
                 timeout=45.0)
@@ -98,7 +98,7 @@ async def tts(b: TtsIn):
             parts = ((j.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
             data = next((p["inlineData"] for p in parts if p.get("inlineData")), None)
             if not data:
-                last = f"TTS {model}: нет аудио"
+                last = f"TTS {model}: no audio"
                 continue
             rate = 24000
             for kv in str(data.get("mimeType", "")).split(";"):

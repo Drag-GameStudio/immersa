@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# immersa-devops — команда для Claude (Git Bash на Windows)
+exec "${VRSB_PY:-python}" "$(dirname "$0")/immersa_devops.py" "$@"

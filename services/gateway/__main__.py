@@ -32,7 +32,7 @@ def ensure_cert() -> bool:
         cert.write_bytes(c.public_bytes(serialization.Encoding.PEM))
         return True
     except Exception as e:  # noqa: BLE001
-        print("  HTTPS выключен:", e, flush=True)
+        print("  HTTPS disabled:", e, flush=True)
         return False
 
 

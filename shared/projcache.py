@@ -23,12 +23,12 @@ FORMAT = 1
 GITIGNORE = "deploy/.env\ndeploy/secrets.json\ndeploy/tunnel.log\ndeploy/tunnel.pid\n*.tmp\n"
 README = """# .immersa_cache
 
-Здесь хранится всё, что программа знает об этом проекте: архитектура, логика кода, цены и DevOps,
-промпт сборки, план, переписка с Claude, файлы развёртывания (deploy/) и тесты.
+Everything Immersa knows about this project lives here: architecture, code logic, pricing and DevOps,
+the build prompt, the plan, the chat with Claude, deploy files (deploy/) and tests.
 
-- Не удаляй папку: при следующем импорте проекта всё восстановится отсюда, без повторного анализа.
-- Папку можно переносить вместе с проектом и класть в git — секреты (deploy/.env) исключены через .gitignore.
-- project.json и chat.json перезаписываются программой автоматически.
+- Don't delete this folder: the next time you import the project, everything is restored from here — no re-analysis.
+- You can move it with the project and commit it to git — secrets (deploy/.env) are excluded via .gitignore.
+- project.json and chat.json are rewritten by Immersa automatically.
 """
 
 
@@ -96,7 +96,7 @@ def export(p: dict, chat: list[dict]) -> bool:
     d = ensure(p["workDir"])
     if not d:
         return False
-    _write_json(d / "project.json", {"format": FORMAT, "app": "VR Stack Builder", "id": p["id"], "title": p["title"],
+    _write_json(d / "project.json", {"format": FORMAT, "app": "Immersa", "id": p["id"], "title": p["title"],
                                      "createdAt": p.get("createdAt"), "updatedAt": p.get("updatedAt"), "savedAt": int(time.time() * 1000),
                                      "sessionId": p.get("sessionId"), "board": p.get("board") or {}, "meta": p.get("meta") or {}})
     _write_json(d / "chat.json", chat)

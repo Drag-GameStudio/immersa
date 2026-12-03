@@ -9,7 +9,7 @@ import urllib.request
 def main() -> int:
     pid = os.environ.get("VRSB_PID")
     if not pid:
-        print("vrsb-devops: запускается только из VR Stack Builder (нет VRSB_PID)")
+        print("immersa-devops: only runs from Immersa (no VRSB_PID)")
         return 2
     url = os.environ.get("VRSB_AGENT", "http://127.0.0.1:8102") + f"/devops/{pid}/run"
     body = json.dumps({"target": os.environ.get("VRSB_TARGET", "local"), "args": sys.argv[1:]}).encode()
@@ -20,10 +20,10 @@ def main() -> int:
         with opener.open(req, timeout=3600) as r:
             res = json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
-        print(f"vrsb-devops: ошибка агента {e.code}: {e.read().decode('utf-8', 'replace')[:2000]}")
+        print(f"immersa-devops: agent error {e.code}: {e.read().decode('utf-8', 'replace')[:2000]}")
         return 2
     except OSError as e:
-        print(f"vrsb-devops: агент недоступен: {e}")
+        print(f"immersa-devops: agent unavailable: {e}")
         return 2
     sys.stdout.buffer.write((res.get("text") or "").encode("utf-8") + b"\n")
     return int(res.get("code") or 0)

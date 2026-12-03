@@ -169,7 +169,7 @@ def tier_of(p: dict) -> dict:
 
 def docker_prompt(p: dict, w: Path) -> str:
     cards = ", ".join(f"{c['id']} ({c['name']})" for c in p["board"]["cards"])
-    return f"""[VR Stack Builder · DevOps, шаг 1 — Docker] Отвечай по-русски, коротко.
+    return f"""[Immersa · DevOps, шаг 1 — Docker] Reply in English, briefly.
 Задача: упаковать проект «{p['title']}» в Docker, НЕ ИЗМЕНЯЯ сам проект.
 Текущая папка: {w}. В ./src — копия проекта: только читай её, ничего в ней не меняй.
 Компоненты архитектуры: {cards}
@@ -309,7 +309,7 @@ async def ensure_provider(pv: dict, say, stopped) -> str:
 
 def cloud_plan_prompt(p: dict, w: Path, docker: dict) -> str:
     t = tier_of(p)
-    return f"""[VR Stack Builder · DevOps, шаг 2 — выбор облаков] Отвечай по-русски, коротко. Ничего не устанавливай и не разворачивай — только план.
+    return f"""[Immersa · DevOps, шаг 2 — выбор облаков] Reply in English, briefly. Ничего не устанавливай и не разворачивай — только план.
 Проект «{p['title']}». Папка: {w} (в ./src — копия проекта, рядом Dockerfile'ы и docker-compose.yml из шага 1).
 Сервисы из Docker: {docker}
 Бюджет (уровень из цен): {t or 'не посчитан — цель $0, только бесплатные тарифы'}
@@ -344,7 +344,7 @@ def plan_text(display: str, providers: list[dict]) -> str:
 
 def cloud_prompt(p: dict, w: Path, plan: str, docker: dict, providers: list[dict]) -> str:
     clis = ", ".join(f"{pv['cli']} ({pv['title']})" for pv in providers)
-    return f"""[VR Stack Builder · DevOps, шаг 2 — облако] Отвечай по-русски, коротко.
+    return f"""[Immersa · DevOps, шаг 2 — облако] Reply in English, briefly.
 Пользователь ПОДТВЕРДИЛ план развёртывания:
 {plan}
 

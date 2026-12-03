@@ -1,4 +1,4 @@
-"""Лаунчер VR Stack Builder: поднимает 5 сервисов, перезапускает упавшие, пишет общий лог.
+"""Immersa launcher: поднимает 5 сервисов, перезапускает упавшие, пишет общий лог.
 
     python launcher.py            — запустить всё
 Окно можно закрыть или нажать Ctrl+C — все сервисы остановятся.
@@ -116,18 +116,18 @@ def banner() -> None:
         with urllib.request.urlopen(f"http://127.0.0.1:{PORTS['gateway']}/api/info", timeout=5) as r:
             i = json.loads(r.read().decode("utf-8"))
     except OSError as e:
-        out("launcher", f"не получил /api/info: {e}")
+        out("launcher", f"could not get /api/info: {e}")
         return
     lines = [
         "",
-        f"VR Stack Builder 4 · FastAPI · {len(ORDER)} сервисов · движок Claude Code{' (ПОЛНЫЙ ДОСТУП К ПК)' if i.get('fullAccess') else ''}",
-        f"Речь: {i.get('stt') or '—'}{'' if i.get('hasKey') else '  (!) нет GEMINI_API_KEY — голос не работает'}",
-        f"Git: {'есть — версии сохраняются автоматически' if i.get('git') else 'НЕ НАЙДЕН — история версий отключена'}",
+        f"Immersa · FastAPI · {len(ORDER)} services · Claude Code engine{' (FULL PC ACCESS)' if i.get('fullAccess') else ''}",
+        f"Speech: {i.get('stt') or '—'}{'' if i.get('hasKey') else '  (!) no GEMINI_API_KEY — voice is off'}",
+        f"Git: {'found — versions are saved automatically' if i.get('git') else 'NOT FOUND — version history is off'}",
         "",
-        f"На ПК:    http://localhost:{i['httpPort']}/pc",
-        *[f"В шлеме:  http://{ip}:{i['httpPort']}" for ip in i.get("ips", [])],
-        f"PIN для шлема: {i.get('pin')}",
-        f"Папка проектов: {i.get('projectsRoot')}{'' if i.get('rootChosen') else '  (не выбрана — выбери в ⚙ на ПК)'}",
+        f"On PC:     http://localhost:{i['httpPort']}/pc",
+        *[f"Headset:   http://{ip}:{i['httpPort']}" for ip in i.get("ips", [])],
+        f"Headset PIN: {i.get('pin')}",
+        f"Projects:  {i.get('projectsRoot')}{'' if i.get('rootChosen') else '  (not chosen — pick it in ⚙ on the PC)'}",
         "",
     ]
     for l in lines:
@@ -144,25 +144,25 @@ def port_busy(port: int) -> bool:
 def main() -> None:
     services = {n: Service(n) for n in ORDER}
     if services["gateway"].healthy():
-        out("launcher", "VR Stack Builder УЖЕ ЗАПУЩЕН в другом окне — второй раз запускать не нужно.")
+        out("launcher", "Immersa is ALREADY RUNNING in another window — no need to start it twice.")
         banner()
-        out("launcher", "Чтобы перезапустить — закрой то окно и запусти start.bat снова.")
+        out("launcher", "To restart, close that window and run start.bat again.")
         return
     busy = [f"{n}:{PORTS[n]}" for n in ORDER if port_busy(PORTS[n])]
     if busy:
-        out("launcher", "ПОРТЫ ЗАНЯТЫ другой программой: " + ", ".join(busy))
-        out("launcher", "Закрой старое окно сервера (или перезагрузи ПК) и запусти start.bat снова.")
+        out("launcher", "PORTS ARE BUSY (another program): " + ", ".join(busy))
+        out("launcher", "Close the old server window (or restart the PC) and run start.bat again.")
         return
-    out("launcher", "запускаю сервисы: " + ", ".join(f"{n}:{PORTS[n]}" for n in ORDER))
+    out("launcher", "starting services: " + ", ".join(f"{n}:{PORTS[n]}" for n in ORDER))
     for n in ORDER:
         services[n].start()
         for _ in range(40):  # ждём готовности, чтобы следующие сервисы могли к нему обращаться
             if services[n].proc.poll() is not None or services[n].healthy():
                 break
             time.sleep(0.25)
-        out("launcher", f"{n}: {'готов' if services[n].healthy() else 'НЕ ОТВЕЧАЕТ — смотри ошибки выше'}")
+        out("launcher", f"{n}: {'ready' if services[n].healthy() else 'NOT RESPONDING — see errors above'}")
     banner()
-    out("launcher", "перезапуск без закрытия окна: создай файл data/restart.request (внутри — имена сервисов или all)")
+    out("launcher", "restart without closing this window: create data/restart.request (service names or all)")
     req = ROOT / "data" / "restart.request"
     try:
         while True:
@@ -175,7 +175,7 @@ def main() -> None:
                     names = []
                 targets = ORDER if "all" in names else [n for n in ORDER if n in names]
                 if targets:
-                    out("launcher", "перезапускаю по запросу: " + ", ".join(targets))
+                    out("launcher", "restarting on request: " + ", ".join(targets))
                     for n in reversed(targets):
                         services[n].stop()
                     for n in targets:
@@ -184,21 +184,21 @@ def main() -> None:
                             if services[n].healthy():
                                 break
                             time.sleep(0.25)
-                    out("launcher", "готово: " + ", ".join(f"{n} {'✓' if services[n].healthy() else '✗'}" for n in targets))
+                    out("launcher", "done: " + ", ".join(f"{n} {'✓' if services[n].healthy() else '✗'}" for n in targets))
                 continue
             for s in services.values():
                 if s.proc.poll() is not None:
                     now = time.time()
                     s.restarts = [t for t in s.restarts if now - t < 60] + [now]
                     if len(s.restarts) > 5:
-                        out("launcher", f"{s.name} падает слишком часто — жду минуту")
+                        out("launcher", f"{s.name} crashes too often — waiting a minute")
                         time.sleep(60)
                         s.restarts = []
-                    out("launcher", f"{s.name} остановился (код {s.proc.returncode}) — перезапускаю")
+                    out("launcher", f"{s.name} stopped (exit {s.proc.returncode}) — restarting")
                     time.sleep(1)
                     s.start()
     except KeyboardInterrupt:
-        out("launcher", "останавливаю…")
+        out("launcher", "stopping…")
     finally:
         for n in reversed(ORDER):
             services[n].stop()

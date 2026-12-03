@@ -31,7 +31,7 @@ async def call(service: str, method: str, path: str, *, json: Any = None, params
     try:
         r = await client().request(method, service_url(service) + path, json=json, params=params, timeout=timeout)
     except httpx.HTTPError as e:
-        raise ServiceError(503, f"сервис {service} недоступен: {e.__class__.__name__}") from e
+        raise ServiceError(503, f"service {service} unavailable: {e.__class__.__name__}") from e
     if r.status_code >= 400:
         msg = r.text
         try:

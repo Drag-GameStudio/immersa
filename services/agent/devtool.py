@@ -23,11 +23,11 @@ from . import hosting as H
 from . import oracle as O
 
 TOOLS_DIR = ROOT / "tools"
-CLAUDE_TOOLS = [*H.WRITE_TOOLS, "Bash(vrsb-devops:*)", "Bash(vrsb-devops *)"]
+CLAUDE_TOOLS = [*H.WRITE_TOOLS, "Bash(immersa-devops:*)", "Bash(immersa-devops *)", "Bash(vrsb-devops:*)"]
 ERR_RE = re.compile(r"Traceback|\bFATAL\b|panic:|OOMKilled|out of memory|Killed process|ECONNREFUSED|EADDRINUSE|"
                     r"\bERROR\b|Error:|exited with code [1-9]|unhealthy|permission denied", re.I)
 NOISE_RE = re.compile(r"healthcheck|GET /health|level=warning|DeprecationWarning|\"level\":\"(warn|info|debug)\"", re.I)
-TITLES = {"local": "Этот ПК", "oracle": "Oracle Cloud"}
+TITLES = {"local": "This PC", "oracle": "Oracle Cloud"}
 
 
 class Holder:
@@ -121,7 +121,7 @@ class Local(Target):
         return int(t["port"])
 
     def describe(self) -> str:
-        return "этот ПК: Windows + Docker Desktop, linux/amd64; публичная ссылка — Cloudflare Quick Tunnel на входной порт"
+        return "this PC: Windows + Docker Desktop, linux/amd64; public link via Cloudflare Quick Tunnel to the entry port"
 
     async def compose(self, holder, *args, timeout=600, on_line=None, keep=400):
         (self.w / ".env").touch(exist_ok=True)
@@ -162,9 +162,9 @@ class Oracle(Target):
     def describe(self) -> str:
         s = O.state()
         small = "E2.1.Micro" in (s.get("shape") or "")
-        return (f"сервер Oracle Cloud Always Free: {s.get('shape')} ({s.get('arch', 'arm64')}, "
-                + ("1 ГБ памяти + 4 ГБ swap — очень мало" if small else f"{s.get('ocpus') or '?'} CPU, {s.get('memory') or '?'} ГБ")
-                + f"), Ubuntu 24.04, IP {s.get('ip')}. Снаружи HTTPS делает общий Caddy на ВМ (vrsb-edge) → входной порт проекта.")
+        return (f"Oracle Cloud Always Free server: {s.get('shape')} ({s.get('arch', 'arm64')}, "
+                + ("1 GB RAM + 4 GB swap — very little" if small else f"{s.get('ocpus') or '?'} CPU, {s.get('memory') or '?'} GB")
+                + f"), Ubuntu 24.04, IP {s.get('ip')}. Outside HTTPS is handled by the shared Caddy on the VM (vrsb-edge) → the project entry port.")
 
     async def compose(self, holder, *args, timeout=600, on_line=None, keep=400):
         if self.pid not in _REMOTE_OK:  # после переезда в .immersa_cache на сервере может быть старая раскладка
@@ -261,46 +261,46 @@ async def endpoint_checks(t: Target, port: int, endpoints: list[dict]) -> list[d
         auth, has_param = bool(e.get("auth")), bool(PARAM_RE.search(path))
         name = f"{method} {path}"
         if method != "GET" and not auth:
-            out.append({"name": f"эндпоинт {name}", "ok": True, "detail": "пропущен: открытый изменяющий запрос, тест данные не трогает",
+            out.append({"name": f"endpoint {name}", "ok": True, "detail": "skipped: public write request — tests never change data",
                         "level": "skip"})
             continue
         if has_param and not auth:
-            out.append({"name": f"эндпоинт {name}", "ok": True, "detail": "пропущен: нужен id/параметр", "level": "skip"})
+            out.append({"name": f"endpoint {name}", "ok": True, "detail": "skipped: needs an id/parameter", "level": "skip"})
             continue
         plan.append((method, PARAM_RE.sub("1", path), auth, name))
     if not plan:
         return out
     results = await t.http_many(port, [(m, pth) for m, pth, _, _ in plan])
     for (method, _, auth, name), (st, ms) in zip(plan, results):
-        tm = f" за {ms:.0f} мс" if st else ""
+        tm = f" in {ms:.0f} ms" if st else ""
         if st is None:
-            ok, lvl, det = False, "fail", "нет ответа"
+            ok, lvl, det = False, "fail", "no response"
         elif auth:
             if st in (401, 403):
-                ok, lvl, det = True, "ok", f"{st}{tm} — защищён, без входа не пускает"
+                ok, lvl, det = True, "ok", f"{st}{tm} — protected, refuses without sign-in"
             elif st < 300:
-                ok, lvl, det = False, "fail", f"{st}{tm} — ОТВЕЧАЕТ БЕЗ ВХОДА, хотя должен требовать авторизацию"
+                ok, lvl, det = False, "fail", f"{st}{tm} — RESPONDS WITHOUT SIGN-IN, but should require auth"
             elif st in (404, 405):
-                ok, lvl, det = False, "fail", f"{st} — маршрута нет на сервере"
+                ok, lvl, det = False, "fail", f"{st} — route does not exist on the server"
             elif st == 422:
-                ok, lvl, det = False, "warn", f"422{tm} — проверка данных раньше авторизации (не ошибка, но странно)"
+                ok, lvl, det = False, "warn", f"422{tm} — validation runs before auth (not a bug, but odd)"
             else:
                 ok, lvl, det = st < 500, ("warn" if st < 500 else "fail"), f"{st}{tm}"
         else:
             if st < 400:
                 ok, lvl, det = True, "ok", f"{st}{tm}"
             elif st in (401, 403):
-                ok, lvl, det = False, "warn", f"{st}{tm} — требует вход, хотя в архитектуре открыт"
+                ok, lvl, det = False, "warn", f"{st}{tm} — requires sign-in, but is public in the architecture"
             elif st == 422:
-                ok, lvl, det = False, "warn", f"422{tm} — нужны параметры запроса"
+                ok, lvl, det = False, "warn", f"422{tm} — needs query parameters"
             else:
-                ok, lvl, det = False, "fail", f"{st}{tm}" + (" — маршрута нет" if st in (404, 405) else "")
-        out.append({"name": f"эндпоинт {name}", "ok": ok, "detail": det, "level": lvl, "ms": round(ms) if st else None})
+                ok, lvl, det = False, "fail", f"{st}{tm}" + (" — route missing" if st in (404, 405) else "")
+        out.append({"name": f"endpoint {name}", "ok": ok, "detail": det, "level": lvl, "ms": round(ms) if st else None})
     times = [c["ms"] for c in out if c.get("ms")]
     if times:
         slow = max(times)
-        out.append({"name": "скорость API", "ok": slow < 2000, "level": "ok" if slow < 2000 else "warn",
-                    "detail": f"среднее {sum(times) / len(times):.0f} мс, самый медленный {slow} мс ({len(times)} запросов)"})
+        out.append({"name": "API speed", "ok": slow < 2000, "level": "ok" if slow < 2000 else "warn",
+                    "detail": f"average {sum(times) / len(times):.0f} ms, slowest {slow} ms ({len(times)} requests)"})
     return out
 
 async def test(t: Target, public: bool = True, endpoints: list[dict] | None = None, progress=None) -> dict:
@@ -316,22 +316,22 @@ async def test(t: Target, public: bool = True, endpoints: list[dict] | None = No
     def add(name, ok, detail="", level="fail"):
         push({"name": name, "ok": bool(ok), "detail": detail, "level": "ok" if ok else level})
 
-    say("phase", {"text": "смотрю контейнеры…"})
+    say("phase", {"text": "checking containers…"})
     code, out = await t.compose(None, "ps", "-a", "--format", "json", timeout=90)
     rows = parse_json_lines(out) if code == 0 else []
     if not rows:
-        add("контейнеры", False, "не запущены" + (f": {out[-300:]}" if code else ""))
+        add("containers", False, "not running" + (f": {out[-300:]}" if code else ""))
         return finish(t, checks)
     for r in rows:
         svc, st, health, exit_code = r.get("Service") or r.get("Name"), r.get("State"), r.get("Health") or "", r.get("ExitCode", 0)
         if st == "running" and health in ("", "healthy"):
-            add(f"сервис {svc}", True, "работает" + (" · healthy" if health else ""))
+            add(f"service {svc}", True, "running" + (" · healthy" if health else ""))
         elif st == "running" and health == "starting":
-            add(f"сервис {svc}", False, "ещё запускается (health: starting)", "warn")
+            add(f"service {svc}", False, "still starting (health: starting)", "warn")
         elif st == "exited" and exit_code == 0:
-            add(f"сервис {svc}", True, "разовая задача, завершилась успешно")
+            add(f"service {svc}", True, "one-off job, finished successfully")
         else:
-            add(f"сервис {svc}", False, f"{st}{' · ' + health if health else ''}{f' · код {exit_code}' if st == 'exited' else ''} — {r.get('Status', '')}")
+            add(f"service {svc}", False, f"{st}{' · ' + health if health else ''}{f' · exit {exit_code}' if st == 'exited' else ''} — {r.get('Status', '')}")
     ports = published_ports(rows)
     port = t.port if t.port in ports else (ports[0] if ports else None)
     suite = suite_cfg(t.w)
@@ -339,14 +339,14 @@ async def test(t: Target, public: bool = True, endpoints: list[dict] | None = No
     total = (len(rows) + 2 + len([c for c in (cfg0.get("checks") or [])[:12] if isinstance(c, dict) and c.get("path")])
              + ((len((endpoints or [])[:60]) + 1) if endpoints else 0) + len((suite.get("tests") or [])[:60]) + 2
              + (1 if public and t.public_url() else 0))
-    say("phase", {"text": "проверяю входной порт и главную страницу…", "total": total})
+    say("phase", {"text": "checking the entry port and home page…", "total": total})
     if not ports:
-        add("входной порт", False, "наружу не открыт ни один порт — нужен ports: [\"${VRSB_PORT:-18080}:<порт>\"] у входного сервиса")
+        add("entry port", False, "no port is published — the entry service needs ports: [\"${VRSB_PORT:-18080}:<port>\"]")
     else:
-        add("входной порт", len(ports) == 1, f"{port}" + ("" if len(ports) == 1 else f" — открыто несколько: {ports}, нужен ровно один"),
+        add("entry port", len(ports) == 1, f"{port}" + ("" if len(ports) == 1 else f" — several are open: {ports}, exactly one is needed"),
             "warn")
     cfg = checks_cfg(t.w)
-    paths = [{"name": "главная", "path": "/" + str(cfg.get("health") or "/").lstrip("/")}]
+    paths = [{"name": "home", "path": "/" + str(cfg.get("health") or "/").lstrip("/")}]
     for c in (cfg.get("checks") or [])[:12]:
         if isinstance(c, dict) and c.get("path"):
             paths.append({"name": str(c.get("name") or c["path"]), "path": "/" + str(c["path"]).lstrip("/"), "expect": c.get("expect")})
@@ -355,50 +355,50 @@ async def test(t: Target, public: bool = True, endpoints: list[dict] | None = No
             st, ms, body = await t.http(port, c["path"])
             exp = c.get("expect")
             ok = st is not None and (st == exp if isinstance(exp, int) else st < 400)
-            add(f"HTTP {c['name']} {c['path']}", ok, f"{st} за {ms:.0f} мс" if st else f"нет ответа: {body[:200]}")
+            add(f"HTTP {c['name']} {c['path']}", ok, f"{st} in {ms:.0f} ms" if st else f"no response: {body[:200]}")
     if port and endpoints:
-        say("phase", {"text": f"проверяю эндпоинты архитектуры ({len(endpoints[:60])})…"})
+        say("phase", {"text": f"checking architecture endpoints ({len(endpoints[:60])})…"})
         for c in await endpoint_checks(t, port, endpoints):
             push(c)
     if suite and port:
         base = suite_base(t, port)
         if base:
             n = len((suite.get("tests") or [])[:60])
-            say("phase", {"text": f"сценарии из tests.json: 0/{n}…"})
+            say("phase", {"text": f"scenarios from tests.json: 0/{n}…"})
             done = [0]
 
             def one(row):
                 done[0] += 1
                 push(row)
                 if done[0] < n:
-                    say("phase", {"text": f"сценарии из tests.json: {done[0]}/{n}…"})
+                    say("phase", {"text": f"scenarios from tests.json: {done[0]}/{n}…"})
             await run_suite(base, suite, one)
         else:
-            add("сценарии", False, "нет публичного адреса для сценарных тестов", "warn")
-    say("phase", {"text": "читаю логи…"})
+            add("scenarios", False, "no public address for scenario tests", "warn")
+    say("phase", {"text": "reading logs…"})
     code, logs = await t.compose(None, "logs", "--no-color", "--tail", "150", timeout=90)
     bad = [l for l in logs.splitlines() if ERR_RE.search(l) and not NOISE_RE.search(l)]
     oom = any(re.search(r"OOMKilled|out of memory|Killed process", l, re.I) for l in bad)
-    add("ошибки в логах", not bad, (f"{len(bad)} строк, например:\n  " + "\n  ".join(b[:220] for b in bad[-4:])) if bad else "чисто",
+    add("errors in logs", not bad, (f"{len(bad)} lines, e.g.:\n  " + "\n  ".join(b[:220] for b in bad[-4:])) if bad else "clean",
         "fail" if oom else "warn")
-    say("phase", {"text": "смотрю память…"})
+    say("phase", {"text": "checking memory…"})
     st = await t.stats()
     if st:
         m = re.search(r"Mem:\s+(\d+)\s+(\d+)\s+(\d+)\s+\d+\s+\d+\s+(\d+)", st)
         low = m and int(m.group(4)) < 80
-        add("память", not low, st.strip()[:600], "warn")
+        add("memory", not low, st.strip()[:600], "warn")
     url = t.public_url()
     if public and url:
-        say("phase", {"text": "проверяю публичный адрес и HTTPS…"})
+        say("phase", {"text": "checking the public address and HTTPS…"})
         t0 = time.time()
         try:
             async with httpx.AsyncClient(timeout=25, follow_redirects=True) as c:
                 r = await c.get(url)
-            add("публичный адрес", r.status_code < 500, f"{url} → {r.status_code} за {(time.time() - t0) * 1000:.0f} мс, HTTPS-сертификат в порядке")
+            add("public address", r.status_code < 500, f"{url} → {r.status_code} in {(time.time() - t0) * 1000:.0f} ms, HTTPS certificate OK")
         except httpx.ConnectError as e:
-            add("публичный адрес", False, f"{url} — нет соединения или сертификат не выдан: {e}")
+            add("public address", False, f"{url} — no connection or no certificate yet: {e}")
         except httpx.HTTPError as e:
-            add("публичный адрес", False, f"{url} — {e.__class__.__name__}: {e}")
+            add("public address", False, f"{url} — {e.__class__.__name__}: {e}")
     return finish(t, checks, port)
 
 
@@ -413,8 +413,8 @@ def report_text(rep: dict) -> str:
     icon = {"ok": "✓", "warn": "⚠", "fail": "✗", "skip": "·"}
     lines = [f"{icon[c['level']]} {c['name']}: {c['detail']}" for c in rep["checks"]]
     n = rep.get("counts") or {}
-    head = ("ТЕСТ ПРОЙДЕН" if rep["ok"] else "ТЕСТ НЕ ПРОЙДЕН") + (
-        f" · ✓ {n.get('ok', 0)} · ⚠ {n.get('warn', 0)} · ✗ {n.get('fail', 0)}" + (f" · пропущено {n['skip']}" if n.get("skip") else "") if n else "")
+    head = ("TEST PASSED" if rep["ok"] else "TEST FAILED") + (
+        f" · ✓ {n.get('ok', 0)} · ⚠ {n.get('warn', 0)} · ✗ {n.get('fail', 0)}" + (f" · skipped {n['skip']}" if n.get("skip") else "") if n else "")
     return head + "\n" + "\n".join(lines)
 
 
@@ -443,22 +443,22 @@ async def graph(t: Target) -> dict:
             pass
     for n, s in svcs.items():
         ports = [p.get("published") for p in s.get("ports") or [] if isinstance(p, dict) and p.get("published")]
-        img = s.get("image") or ("сборка: " + str((s.get("build") or {}).get("dockerfile", "Dockerfile")).split("/")[-1] if s.get("build") else "")
+        img = s.get("image") or ("build: " + str((s.get("build") or {}).get("dockerfile", "Dockerfile")).split("/")[-1] if s.get("build") else "")
         nodes.append({"id": n, "image": img, "public": bool(ports), "ports": ports,
                       "volumes": [v.get("source") for v in s.get("volumes") or [] if isinstance(v, dict) and v.get("type") == "volume"]})
         dep = s.get("depends_on") or {}
         for d in (dep if isinstance(dep, (dict, list)) else []):
-            edges.append({"from": n, "to": d, "kind": "зависит"})
+            edges.append({"from": n, "to": d, "kind": "depends"})
         env = s.get("environment") or {}
         text = " ".join(f"{v}" for v in (env.values() if isinstance(env, dict) else env))
         for other in names:
             if other != n and re.search(rf"(//|@|^|\s|=){re.escape(other)}(:\d+|/|\s|$)", text) and \
                     not any(e["from"] == n and e["to"] == other for e in edges):
-                edges.append({"from": n, "to": other, "kind": "адрес в env"})
+                edges.append({"from": n, "to": other, "kind": "env"})
     entry = next((x["id"] for x in nodes if x["public"]), names[0] if names else None)
     for other in names:
         if entry and other != entry and re.search(rf"reverse_proxy[^\n]*\b{re.escape(other)}:\d+|proxy_pass\s+https?://{re.escape(other)}\b", proxy_text):
-            edges.append({"from": entry, "to": other, "kind": "прокси"})
+            edges.append({"from": entry, "to": other, "kind": "proxy"})
     seen, uniq = set(), []
     for e in edges:
         k = (e["from"], e["to"])
@@ -471,19 +471,19 @@ async def graph(t: Target) -> dict:
 
 
 # ---------------- операции для модели ----------------
-HELP = """vrsb-devops — управление развёртыванием этого проекта (одна команда за вызов).
-  info                 куда разворачиваем, порт, архитектура, память, адрес
-  config               проверить docker-compose.yml (ошибки синтаксиса и переменных)
-  up [сервис…]         собрать и запустить (на сервере сначала загрузит файлы); может идти до 20–30 минут
-  ps                   состояние контейнеров
-  logs [сервис] [--tail N]   логи (по умолчанию 120 строк)
-  restart <сервис>     перезапустить сервис
-  exec <сервис> <команда…>   выполнить команду внутри контейнера (например: exec api env)
-  http <путь>          запрос к сайту через входной порт (например: http /api/health)
-  test                 полная проверка: контейнеры, health, эндпоинты, сценарии tests.json, логи, память, HTTPS
-  suite                только сценарные тесты из .immersa_cache/deploy/tests.json
-  graph                схема сервисов и связей
-  down                 остановить и удалить контейнеры (тома с данными остаются)"""
+HELP = """immersa-devops — manage this project's deployment (one command per call).
+  info                 where it deploys, port, architecture, memory, address
+  config               validate docker-compose.yml (syntax and variables)
+  up [service…]        build and start (on the server it uploads the files first); can take 20–30 minutes
+  ps                   container status
+  logs [service] [--tail N]   logs (120 lines by default)
+  restart <service>    restart a service
+  exec <service> <command…>   run a command inside a container (e.g. exec api env)
+  http <path>          request the site through the entry port (e.g. http /api/health)
+  test                 full check: containers, health, endpoints, tests.json scenarios, logs, memory, HTTPS
+  suite                only the scenario tests from .immersa_cache/deploy/tests.json
+  graph                service map and connections
+  down                 stop and remove containers (data volumes are kept)"""
 
 
 async def op(p: dict, target: str, args: list[str], holder=None, on_line=None) -> tuple[int, str]:
@@ -493,22 +493,22 @@ async def op(p: dict, target: str, args: list[str], holder=None, on_line=None) -
         return 0, HELP
     if cmd == "info":
         s = load(t.w)
-        return 0, (f"цель: {TITLES[t.name]} — {t.describe()}\nвходной порт на хосте: {t.port} (переменная VRSB_PORT)\n"
-                   f"папка: {t.w}\nкод проекта: {Path(p['workDir'])}\nпубличный адрес: {t.public_url() or 'ещё нет'}\n"
-                   f"последний тест: {'пройден' if ((s.get('targets') or {}).get(t.name) or {}).get('lastTest', {}).get('ok') else 'нет/не пройден'}")
+        return 0, (f"target: {TITLES[t.name]} — {t.describe()}\nentry port on the host: {t.port} (VRSB_PORT)\n"
+                   f"folder: {t.w}\nproject code: {Path(p['workDir'])}\npublic address: {t.public_url() or 'not yet'}\n"
+                   f"last test: {'passed' if ((s.get('targets') or {}).get(t.name) or {}).get('lastTest', {}).get('ok') else 'none/failed'}")
     if cmd == "config":
         H.fill_secrets(t.w)
         if t.name == "oracle":
             await t.sync(holder)
         code, out = await t.compose(holder, "config", "--quiet", timeout=120)
-        return code, "docker-compose.yml в порядке" if code == 0 else out
+        return code, "docker-compose.yml is valid" if code == 0 else out
     if cmd == "up":
         H.fill_secrets(t.w)
         if t.name == "oracle":
             await t.sync(holder)
             await O.ensure_firewall()
         code, out = await t.compose(holder, "up", "-d", "--build", "--remove-orphans", *rest, timeout=2400, on_line=on_line)
-        return code, ("✓ запущено\n" if code == 0 else "✗ не запустилось\n") + "\n".join(out.splitlines()[-80:])
+        return code, ("✓ started\n" if code == 0 else "✗ failed to start\n") + "\n".join(out.splitlines()[-80:])
     if cmd == "ps":
         return await t.compose(holder, "ps", "-a", timeout=90)
     if cmd == "logs":
@@ -529,32 +529,32 @@ async def op(p: dict, target: str, args: list[str], holder=None, on_line=None) -
         ports = published_ports(rows)
         port = t.port if t.port in ports else (ports[0] if ports else t.port)
         st, ms, body = await t.http(port, "/" + rest[0].lstrip("/"))
-        return (0 if st and st < 500 else 1), (f"{st} за {ms:.0f} мс\n{body}" if st else f"нет ответа: {body}")
+        return (0 if st and st < 500 else 1), (f"{st} in {ms:.0f} ms\n{body}" if st else f"no response: {body}")
     if cmd == "test":
         rep = await test(t, endpoints=(p.get("board") or {}).get("endpoints") or [])
         return (0 if rep["ok"] else 1), report_text(rep)
     if cmd == "suite":
         suite = suite_cfg(t.w)
         if not suite:
-            return 1, ".immersa_cache/deploy/tests.json нет или он не в том формате.\n" + TESTS_HELP
+            return 1, ".immersa_cache/deploy/tests.json is missing or malformed.\n" + TESTS_HELP
         rows = parse_json_lines((await t.compose(None, "ps", "-a", "--format", "json", timeout=90))[1])
         ports = published_ports(rows)
         base = suite_base(t, t.port if t.port in ports else (ports[0] if ports else None))
         if not base:
-            return 1, "сайт не запущен или нет публичного адреса"
+            return 1, "the site is not running or has no public address"
         res = await run_suite(base, suite)
         good = sum(1 for r in res if r["ok"])
-        return (0 if good == len(res) else 1), f"сценарии: {good}/{len(res)} прошли (база {base})\n" + "\n".join(
+        return (0 if good == len(res) else 1), f"scenarios: {good}/{len(res)} passed (base {base})\n" + "\n".join(
             ("✓ " if r["ok"] else "✗ ") + r["name"][10:] + ": " + r["detail"] for r in res)
     if cmd == "graph":
         g = await graph(t)
         if not g["nodes"]:
-            return 1, "схему не удалось получить из docker compose config:\n" + (load(t.w).get("graphError") or "")
-        return 0, "\n".join([f"вход: {g['entry']}"] + [f"{n['id']}: {n['image']}{' · наружу ' + str(n['ports']) if n['ports'] else ''}" for n in g["nodes"]]
+            return 1, "could not read the service map from docker compose config:\n" + (load(t.w).get("graphError") or "")
+        return 0, "\n".join([f"entry: {g['entry']}"] + [f"{n['id']}: {n['image']}{' · published ' + str(n['ports']) if n['ports'] else ''}" for n in g["nodes"]]
                             + [f"{e['from']} → {e['to']} ({e['kind']})" for e in g["edges"]])
     if cmd == "down":
         return await t.compose(holder, "down", timeout=300)
-    return 2, "Неизвестная команда.\n" + HELP
+    return 2, "Unknown command.\n" + HELP
 
 
 def tool_env(pid: str, target: str) -> dict:
@@ -574,16 +574,16 @@ def ensure_docs(p: dict, w: Path) -> Path:
     if not f.exists():
         f.write_text(f"""# DevOps — {p['title']}
 
-Эту папку ведёт VR Stack Builder. Блок «Авто» ниже переписывается после каждого развёртывания;
-раздел «Тонкости» пишут Claude и ты — его не перезаписывают.
+This folder is maintained by Immersa. The “auto” block below is rewritten after every deploy;
+the “Notes” section is written by Claude and you — it is never overwritten.
 
 {AUTO_A}
-_ещё не разворачивалось_
+_not deployed yet_
 {AUTO_B}
 
-## Тонкости
+## Notes
 
-_Пока пусто — Claude заполнит при первом развёртывании._
+_Empty for now — Claude fills this in on the first deploy._
 """, encoding="utf-8")
     return f
 
@@ -597,42 +597,42 @@ def write_docs(p: dict, w: Path) -> None:
     s = load(w)
     g = s.get("graph") or {}
     targets = s.get("targets") or {}
-    L = ["## Где запущено", "", "| Сервер | Адрес | Последний тест | Обновлено |", "|---|---|---|---|"]
+    L = ["## Where it runs", "", "| Server | Address | Last test | Updated |", "|---|---|---|---|"]
     for name, t in targets.items():
         lt = t.get("lastTest") or {}
         where = t.get("url") or (f"http://localhost:{t.get('port')}" if name == "local" and t.get("port") else "—")
         srv = TITLES.get(name, name) + (f" · {t.get('server')}" if t.get("server") else "")
-        L.append(f"| {srv} | {where} | {'✓ пройден' if lt.get('ok') else ('✗ не пройден' if lt else '—')} | {_fmt_time(t.get('deployedAt'))} |")
+        L.append(f"| {srv} | {where} | {'✓ passed' if lt.get('ok') else ('✗ failed' if lt else '—')} | {_fmt_time(t.get('deployedAt'))} |")
     if not targets:
         L.append("| — | — | — | — |")
-    L += ["", "## Сервисы и связи", ""]
+    L += ["", "## Services and connections", ""]
     if g.get("nodes"):
-        L += ["| Сервис | Образ / сборка | Наружу | Тома |", "|---|---|---|---|"]
+        L += ["| Service | Image / build | Published | Volumes |", "|---|---|---|---|"]
         for n in g["nodes"]:
-            L.append(f"| {n['id']}{' (вход)' if n['id'] == g.get('entry') else ''} | {n.get('image') or '—'} | "
+            L.append(f"| {n['id']}{' (entry)' if n['id'] == g.get('entry') else ''} | {n.get('image') or '—'} | "
                      f"{', '.join(map(str, n.get('ports') or [])) or '—'} | {', '.join(filter(None, n.get('volumes') or [])) or '—'} |")
-        L += ["", "```mermaid", "flowchart LR", "  internet((Интернет)) --> edge[HTTPS / туннель]", f"  edge --> {g.get('entry')}"]
+        L += ["", "```mermaid", "flowchart LR", "  internet((Internet)) --> edge[HTTPS / tunnel]", f"  edge --> {g.get('entry')}"]
         L += [f"  {e['from']} -->|{e['kind']}| {e['to']}" for e in g.get("edges") or []]
         L += ["```"]
     else:
-        L.append("_схема появится после первого запуска_")
+        L.append("_the map appears after the first deploy_")
     env_names = []
     try:
         env_names = [l.split("=", 1)[0].strip() for l in (w / ".env").read_text(encoding="utf-8").splitlines() if "=" in l and not l.startswith("#")]
     except OSError:
         pass
-    L += ["", "## Переменные окружения", "",
-          "Значения — в `.immersa_cache/deploy/.env` (в git не попадает; сгенерированные секреты — в `.immersa_cache/deploy/secrets.json`).", ""]
-    L.append(", ".join(f"`{n}`" for n in env_names) if env_names else "_нет_")
-    L += ["", "## Как управлять", "",
-          "- Из VR Stack Builder: мир «DevOps» → «Хостинг» (поднять / обновить / выключить) и «Серверы» (что где запущено).",
-          "- Claude управляет через команду `vrsb-devops` (up, ps, logs, restart, exec, http, test, graph, down).",
-          f"- Вручную на ПК, из папки `.immersa_cache/deploy`: `docker compose -p {H.project_name(p['id'])} --env-file .env up -d --build`",
-          f"- На сервере Oracle: `ssh ubuntu@<ip>`, папка `~/apps/{p['id']}/.immersa_cache/deploy`, те же команды через `sudo`.", ""]
+    L += ["", "## Environment variables", "",
+          "Values live in `.immersa_cache/deploy/.env` (never committed to git; generated secrets are in `.immersa_cache/deploy/secrets.json`).", ""]
+    L.append(", ".join(f"`{n}`" for n in env_names) if env_names else "_none_")
+    L += ["", "## How to manage it", "",
+          "- In Immersa: DevOps world → Hosting (deploy / update / stop), Tests and Servers (what runs where).",
+          "- Claude manages it with the `immersa-devops` command (up, ps, logs, restart, exec, http, test, suite, graph, down).",
+          f"- Manually on the PC, from `.immersa_cache/deploy`: `docker compose -p {H.project_name(p['id'])} --env-file .env up -d --build`",
+          f"- On the Oracle server: `ssh ubuntu@<ip>`, folder `~/apps/{p['id']}/.immersa_cache/deploy`, same commands with `sudo`.", ""]
     for name, t in targets.items():
         lt = t.get("lastTest")
         if lt:
-            L += [f"## Последний тест — {TITLES.get(name, name)} ({_fmt_time(lt.get('at'))})", "", "```", report_text(lt), "```", ""]
+            L += [f"## Last test — {TITLES.get(name, name)} ({_fmt_time(lt.get('at'))})", "", "```", report_text(lt), "```", ""]
     auto = "\n".join(L).rstrip()
     text = f.read_text(encoding="utf-8", errors="replace")
     if AUTO_A in text and AUTO_B in text:
@@ -682,8 +682,8 @@ async def servers(projects: list[dict]) -> dict:
     if online:
         code, out = await H.sh(None, ["docker", "ps", "-a", "--format", "json"], ROOT, timeout=30)
         local_rows = _containers(out) if code == 0 else []
-    res = [{"id": "local", "title": "Этот ПК", "kind": "pc", "online": online,
-            "detail": "Docker Desktop" + ("" if online else " не запущен"), "edge": "Cloudflare Quick Tunnel", "projects": []}]
+    res = [{"id": "local", "title": "This PC", "kind": "pc", "online": online,
+            "detail": "Docker Desktop" + ("" if online else " is not running"), "edge": "Cloudflare Quick Tunnel", "projects": []}]
     # Oracle
     st = O.state()
     ora_rows, ora_mem, ora_online = [], "", False
@@ -693,11 +693,11 @@ async def servers(projects: list[dict]) -> dict:
         part, _, mem = out.partition("===MEM===")
         ora_rows = _containers(part) if ora_online else []
         m = re.search(r"Mem:\s+(\d+)\s+(\d+)\s+\d+\s+\d+\s+\d+\s+(\d+)", mem)
-        ora_mem = f"память {m.group(2)}/{m.group(1)} МБ, свободно {m.group(3)} МБ" if m else ""
+        ora_mem = f"memory {m.group(2)}/{m.group(1)} MB, {m.group(3)} MB free" if m else ""
         edge = next((r for r in ora_rows if r["name"] == "vrsb-edge"), None)
         res.append({"id": "oracle", "title": "Oracle Cloud", "kind": "vm", "online": ora_online,
                     "detail": " · ".join(filter(None, [st.get("shape"), st.get("region"), st.get("ip"), ora_mem])) if ora_online
-                    else f"{st.get('shape')} · {st.get('ip')} — не отвечает по SSH",
+                    else f"{st.get('shape')} · {st.get('ip')} — not answering over SSH",
                     "edge": "Caddy HTTPS (vrsb-edge)" + ("" if not edge else f" · {edge['state']}"), "projects": []})
     for pp, w, s in deployed:
         for srv in res:
@@ -770,7 +770,7 @@ async def run_suite(base: str, suite: dict, on_result=None) -> list[dict]:
     import secrets as _s
     out = []
     for i, tc in enumerate((suite.get("tests") or [])[:60]):
-        name = str(tc.get("name") or f"тест {i + 1}")
+        name = str(tc.get("name") or f"test {i + 1}")
         env = {"rand": _s.token_hex(4), "ts": str(int(time.time()))}
         env.update(_sub(suite.get("vars") or {}, env))
         env.update(_sub(tc.get("vars") or {}, env))
@@ -790,42 +790,42 @@ async def run_suite(base: str, suite: dict, on_result=None) -> list[dict]:
                                         json=st.get("json") if "json" in st else None,
                                         data=st.get("form") if "form" in st else None)
                 except httpx.HTTPError as e:
-                    ok, why = False, f"{method} {path}: нет ответа ({e.__class__.__name__})"
+                    ok, why = False, f"{method} {path}: no response ({e.__class__.__name__})"
                     break
                 ms = (time.time() - s0) * 1000
                 exp = st.get("expect", 200)
                 exp_list = exp if isinstance(exp, list) else [exp]
-                line = f"{method} {path} → {r.status_code} ({ms:.0f} мс)"
+                line = f"{method} {path} → {r.status_code} ({ms:.0f} ms)"
                 steps_txt.append(line)
                 try:
                     body = r.json()
                 except ValueError:
                     body = None
                 if r.status_code not in [int(x) for x in exp_list if str(x).isdigit()]:
-                    ok, why = False, f"{line}, ждали {exp}: {r.text[:160]}"
+                    ok, why = False, f"{line}, expected {exp}: {r.text[:160]}"
                     break
                 if st.get("contains") and str(st["contains"]) not in r.text:
-                    ok, why = False, f"{line}: в ответе нет «{st['contains']}»"
+                    ok, why = False, f"{line}: response does not contain “{st['contains']}”"
                     break
                 bad = next(((k, v) for k, v in (st.get("check") or {}).items()
                             if (v == "exists" and _dig(body, k) is None) or (v != "exists" and str(_dig(body, k)) != str(v))), None)
                 if bad:
-                    ok, why = False, f"{line}: {bad[0]} = {_dig(body, bad[0])!r}, ждали {bad[1]!r}"
+                    ok, why = False, f"{line}: {bad[0]} = {_dig(body, bad[0])!r}, expected {bad[1]!r}"
                     break
                 if st.get("maxMs") and ms > float(st["maxMs"]):
-                    ok, why = False, f"{line}: медленнее {st['maxMs']} мс"
+                    ok, why = False, f"{line}: slower than {st['maxMs']} ms"
                     break
                 for var, pth in (st.get("save") or {}).items():
                     val = r.headers.get(pth[7:]) if str(pth).startswith("header:") else _dig(body, pth)
                     if val is None:
-                        ok, why = False, f"{line}: не нашёл «{pth}» в ответе, чтобы сохранить в {var}"
+                        ok, why = False, f"{line}: could not find “{pth}” in the response to save as {var}"
                         break
                     env[var] = val
                 if not ok:
                     break
         total = (time.time() - t0) * 1000
-        detail = (f"{len(steps_txt)} шаг(ов) за {total:.0f} мс" if ok else why) + ("\n  " + "\n  ".join(steps_txt) if steps_txt else "")
-        out.append({"name": f"сценарий: {name}", "ok": ok, "detail": detail, "level": "ok" if ok else "fail",
+        detail = (f"{len(steps_txt)} step(s) in {total:.0f} ms" if ok else why) + ("\n  " + "\n  ".join(steps_txt) if steps_txt else "")
+        out.append({"name": f"scenario: {name}", "ok": ok, "detail": detail, "level": "ok" if ok else "fail",
                     "mutates": bool(tc.get("mutates"))})
         if on_result:
             on_result(out[-1])
@@ -839,17 +839,17 @@ def suite_base(t: Target, port: int | None) -> str:
     return f"http://127.0.0.1:{port}" if port else ""
 
 
-TESTS_HELP = """Формат .immersa_cache/deploy/tests.json:
-{"vars": {"email": "vrsb-test-{{rand}}@example.com", "password": "Vrsb-{{rand}}-Pass1"},
+TESTS_HELP = """Format of .immersa_cache/deploy/tests.json:
+{"vars": {"email": "immersa-test-{{rand}}@example.com", "password": "Immersa-{{rand}}-Pass1"},
  "tests": [
-  {"name": "Главная открывается", "steps": [{"method": "GET", "path": "/", "expect": 200, "contains": "<html"}]},
-  {"name": "Регистрация → вход → профиль", "mutates": true, "steps": [
+  {"name": "Home page opens", "steps": [{"method": "GET", "path": "/", "expect": 200, "contains": "<html"}]},
+  {"name": "Sign up → sign in → profile", "mutates": true, "steps": [
     {"method": "POST", "path": "/api/auth/register", "json": {"email": "{{email}}", "password": "{{password}}"}, "expect": [200, 201]},
     {"method": "POST", "path": "/api/auth/login", "json": {"email": "{{email}}", "password": "{{password}}"}, "expect": 200,
      "save": {"token": "access_token"}},
     {"method": "GET", "path": "/api/profile/me", "auth": "Bearer {{token}}", "expect": 200, "check": {"email": "{{email}}"}}]},
-  {"name": "Без входа профиль закрыт", "steps": [{"method": "GET", "path": "/api/profile/me", "expect": [401, 403]}]}
+  {"name": "Profile is private without sign-in", "steps": [{"method": "GET", "path": "/api/profile/me", "expect": [401, 403]}]}
  ]}
-Поля шага: method, path, query{}, json{}, form{}, headers{}, auth ("Bearer {{token}}"), expect (код или список),
-contains (подстрока ответа), check {"a.b": значение | "exists"}, save {"переменная": "путь.в.json" | "header:Имя"}, maxMs.
-Переменные: {{rand}} (своё на каждый тест), {{ts}}, vars и всё, что сохранено через save. Куки сохраняются внутри теста сами."""
+Step fields: method, path, query{}, json{}, form{}, headers{}, auth ("Bearer {{token}}"), expect (code or list),
+contains (substring of the response), check {"a.b": value | "exists"}, save {"variable": "json.path" | "header:Name"}, maxMs.
+Variables: {{rand}} (unique per test), {{ts}}, vars and anything stored via save. Cookies are kept within a test automatically."""

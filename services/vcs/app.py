@@ -42,20 +42,20 @@ async def project(pid: str) -> dict:
 
 async def ensure(p: dict) -> str:
     if not GIT:
-        raise AppError(501, "Git не установлен")
+        raise AppError(501, "Git is not installed")
     if (p.get("meta") or {}).get("readonly"):
-        raise AppError(409, "Проект открыт только для чтения — VR Stack Builder не пишет в его Git")
+        raise AppError(409, "The project is read-only — Immersa does not write to its Git")
     cwd = p["workDir"]
     if not Path(cwd).exists():
-        raise AppError(409, f"Папка проекта не найдена: {cwd}")
+        raise AppError(409, f"Project folder not found: {cwd}")
     if not (Path(cwd) / ".git").exists():
         await git(cwd, "init", "-q")
-        await git(cwd, "config", "user.name", "VR Stack Builder")
+        await git(cwd, "config", "user.name", "Immersa")
         await git(cwd, "config", "user.email", "vrsb@localhost")
         gi = Path(cwd) / ".gitignore"
         if not gi.exists():
             gi.write_text(GITIGNORE, encoding="utf-8")
-        await snapshot_now(p, "Начало истории проекта")
+        await snapshot_now(p, "History start")
     return cwd
 
 
@@ -80,7 +80,7 @@ async def snapshot_now(p: dict, message: str) -> str | None:
         return None
     _, h, _ = await git(cwd, "rev-parse", "--short", "HEAD")
     h = h.strip()
-    await activity(p["id"], "git", "done", f"🕘 версия {h}: {message.splitlines()[0][:120]}")
+    await activity(p["id"], "git", "done", f"version {h}: {message.splitlines()[0][:120]}")
     await publish({"type": "history", "pid": p["id"]})
     return h
 
@@ -98,7 +98,7 @@ async def ensure_repo(pid: str):
 
 
 class CommitIn(BaseModel):
-    message: str = "Сохранено вручную"
+    message: str = "Saved manually"
 
 
 @app.post("/repos/{pid}/commit")
@@ -106,7 +106,7 @@ async def commit(pid: str, b: CommitIn):
     async with lock(pid):
         p = await project(pid)
         await ensure(p)
-        h = await snapshot_now(p, b.message.strip() or "Сохранено вручную")
+        h = await snapshot_now(p, b.message.strip() or "Saved manually")
     return {"hash": h, "nothing": not h}
 
 
@@ -139,7 +139,7 @@ async def history(pid: str):
 @app.get("/repos/{pid}/show")
 async def show(pid: str, hash: str):
     if not HASH_RE.match(hash):
-        raise AppError(400, "Неверная версия")
+        raise AppError(400, "Invalid version")
     p = await project(pid)
     _, out, err = await git(p["workDir"], "show", "--stat", "--format=%h  %ci%n%n%B", hash)
     from fastapi.responses import PlainTextResponse
@@ -153,14 +153,14 @@ class RestoreIn(BaseModel):
 @app.post("/repos/{pid}/restore")
 async def restore(pid: str, b: RestoreIn):
     if not HASH_RE.match(b.hash):
-        raise AppError(400, "Неверная версия")
+        raise AppError(400, "Invalid version")
     runs = await call("agent", "GET", "/runs")
     if pid in runs:
-        raise AppError(409, "Claude сейчас работает — дождись или останови")
+        raise AppError(409, "Claude is working — wait or stop it")
     async with lock(pid):
         p = await project(pid)
         cwd = await ensure(p)
-        await snapshot_now(p, "Автосохранение перед откатом")
+        await snapshot_now(p, "Autosave before restore")
         _, info, _ = await git(cwd, "log", "-1", "--pretty=format:%h|%s", b.hash)
         short, _, subj = info.partition("|")
         code, _, err = await git(cwd, "restore", f"--source={b.hash}", "--staged", "--worktree", "--", ".")
@@ -173,6 +173,6 @@ async def restore(pid: str, b: RestoreIn):
             except (ValueError, OSError):
                 pass
         await call("projects", "POST", f"/projects/{pid}/messages",
-                   json={"role": "system", "text": f"⏪ Проект откатан к версии {short}: {subj}"})
-        h = await snapshot_now(await project(pid), f"Откат к {short}: {subj}")
+                   json={"role": "system", "text": f"⏪ Project restored to version {short}: {subj}"})
+        h = await snapshot_now(await project(pid), f"Restore to {short}: {subj}")
     return {"hash": h}
