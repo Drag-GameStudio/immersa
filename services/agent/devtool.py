@@ -1,4 +1,4 @@
-"""DevOps-инструмент: одни и те же операции для «этого ПК» и сервера Oracle.
+"""DevOps-инструмент: одни и те же операции для «этого ПК» и выбранного сервера (модуль Servers).
 
 Им пользуются и само приложение, и модель (Claude) — через команду `vrsb-devops` (tools/vrsb-devops),
 которая ходит в агент по HTTP. Модель не получает доступа к shell: только эти операции, только с этим проектом.
@@ -21,13 +21,14 @@ from shared.config import ROOT
 
 from . import hosting as H
 from . import oracle as O
+from . import release as R
 
 TOOLS_DIR = ROOT / "tools"
 CLAUDE_TOOLS = [*H.WRITE_TOOLS, "Bash(immersa-devops:*)", "Bash(immersa-devops *)", "Bash(vrsb-devops:*)"]
 ERR_RE = re.compile(r"Traceback|\bFATAL\b|panic:|OOMKilled|out of memory|Killed process|ECONNREFUSED|EADDRINUSE|"
                     r"\bERROR\b|Error:|exited with code [1-9]|unhealthy|permission denied", re.I)
 NOISE_RE = re.compile(r"healthcheck|GET /health|level=warning|DeprecationWarning|\"level\":\"(warn|info|debug)\"", re.I)
-TITLES = {"local": "This PC", "oracle": "Oracle Cloud"}
+TITLES = {"local": "This PC", "oracle": "Your server"}  # internal target key "oracle" = the active registered server
 
 
 class Holder:
@@ -161,16 +162,14 @@ class Oracle(Target):
 
     def describe(self) -> str:
         s = O.state()
-        small = "E2.1.Micro" in (s.get("shape") or "")
-        return (f"Oracle Cloud Always Free server: {s.get('shape')} ({s.get('arch', 'arm64')}, "
-                + ("1 GB RAM + 4 GB swap — very little" if small else f"{s.get('ocpus') or '?'} CPU, {s.get('memory') or '?'} GB")
-                + f"), Ubuntu 24.04, IP {s.get('ip')}. Outside HTTPS is handled by the shared Caddy on the VM (vrsb-edge) → the project entry port.")
+        return (f"Remote server \"{s.get('shape')}\" ({s.get('arch', 'amd64')}), IP {s.get('ip')}, Docker + swap installed by Immersa, "
+                f"memory is limited — keep containers lean. Outside HTTPS is handled by the shared Caddy on the server (vrsb-edge) → the project entry port.")
 
     async def compose(self, holder, *args, timeout=600, on_line=None, keep=400):
         if self.pid not in _REMOTE_OK:  # после переезда в .immersa_cache на сервере может быть старая раскладка
-            code, out = await O.ssh(None, f"test -f /home/ubuntu/apps/{self.pid}/.immersa_cache/deploy/docker-compose.yml && echo ok", timeout=40)
+            code, out = await O.ssh(None, f"test -f {O.home()}/apps/{self.pid}/.immersa_cache/deploy/docker-compose.yml && echo ok", timeout=40)
             if "ok" not in out:  # старая раскладка: переносим папку на сервере и докладываем только файлы запуска
-                base = f"/home/ubuntu/apps/{self.pid}"
+                base = f"{O.home()}/apps/{self.pid}"
                 await O.ssh(None, f"mkdir -p {base}/.immersa_cache && if [ -d {base}/deploy ] && [ ! -d {base}/.immersa_cache/deploy ]; "
                                   f"then mv {base}/deploy {base}/.immersa_cache/deploy; fi", timeout=60)
                 await O.upload_dir(holder, self.w, f"{base}/.immersa_cache/deploy")
@@ -474,7 +473,7 @@ async def graph(t: Target) -> dict:
 HELP = """immersa-devops — manage this project's deployment (one command per call).
   info                 where it deploys, port, architecture, memory, address
   config               validate docker-compose.yml (syntax and variables)
-  up [service…]        build and start (on the server it uploads the files first); can take 20–30 minutes
+  up [service…]        build and start. On the server: build on this PC → ship images → start → 60 s health check → automatic rollback
   ps                   container status
   logs [service] [--tail N]   logs (120 lines by default)
   restart <service>    restart a service
@@ -484,6 +483,46 @@ HELP = """immersa-devops — manage this project's deployment (one command per c
   suite                only the scenario tests from .immersa_cache/deploy/tests.json
   graph                service map and connections
   down                 stop and remove containers (data volumes are kept)"""
+
+
+async def oracle_up(p: dict, t: "Target", rest: list[str], holder, on_line) -> tuple[int, str]:
+    """Release on the selected server: snapshot of the running version → upload files → BUILD ON THIS PC → ship changed images
+    over SSH → start without building → wait up to 60 s for health → on failure roll back to the previous version."""
+    pid = t.pid
+    say = lambda m: on_line(m) if on_line else None
+
+    async def asay(m: str) -> None:
+        say(m)
+    snap = await R.snapshot(pid)
+    await t.sync(holder)
+    await O.ensure_firewall()
+    up = ["up", "-d", "--no-build", "--remove-orphans", *rest]
+    if await H.docker_ready():
+        say("building the images on this PC…")
+        code, out, imgs = await R.local_build(t.w, pid, t.port, holder, on_line)
+        if code != 0:
+            return code, "✗ local build failed (the running version is untouched)\n" + "\n".join(out.splitlines()[-60:])
+        code, out = await R.push_changed(imgs, holder, asay)
+        if code != 0:
+            return code, "✗ could not deliver the images to the server (the running version is untouched)\n" + out
+    else:
+        say("Docker Desktop is not running on this PC — building on the server instead (slower)")
+        up = ["up", "-d", "--build", "--remove-orphans", *rest]
+    code, out = await t.compose(holder, *up, timeout=1500, on_line=on_line)
+    why, tail = "", "\n".join(out.splitlines()[-40:])
+    if code != 0:
+        why = "docker compose failed to start the containers"
+    else:
+        say("waiting for the containers to become healthy (up to 60 s)…")
+        ok, why = await R.wait_healthy(pid, t.port, 60, on_line)
+        if ok:
+            return 0, "✓ started, all containers are healthy\n" + tail
+        tail = (await t.compose(holder, "logs", "--no-color", "--tail", "40", timeout=120))[1][-3000:]
+    if snap:
+        say("the new version is not healthy — rolling back to the previous one…")
+        ok, msg = await R.rollback(pid, t.port, holder)
+        return 1, f"✗ {why}\nROLLED BACK to the previous version: {'yes, it is running again' if ok else 'failed: ' + msg}\n\nLogs of the new version:\n{tail}"
+    return 1, f"✗ {why}\n(first release: nothing to roll back to)\n\n{tail}"
 
 
 async def op(p: dict, target: str, args: list[str], holder=None, on_line=None) -> tuple[int, str]:
@@ -505,8 +544,7 @@ async def op(p: dict, target: str, args: list[str], holder=None, on_line=None) -
     if cmd == "up":
         H.fill_secrets(t.w)
         if t.name == "oracle":
-            await t.sync(holder)
-            await O.ensure_firewall()
+            return await oracle_up(p, t, rest, holder, on_line)
         code, out = await t.compose(holder, "up", "-d", "--build", "--remove-orphans", *rest, timeout=2400, on_line=on_line)
         return code, ("✓ started\n" if code == 0 else "✗ failed to start\n") + "\n".join(out.splitlines()[-80:])
     if cmd == "ps":
@@ -628,7 +666,7 @@ def write_docs(p: dict, w: Path) -> None:
           "- In Immersa: DevOps world → Hosting (deploy / update / stop), Tests and Servers (what runs where).",
           "- Claude manages it with the `immersa-devops` command (up, ps, logs, restart, exec, http, test, suite, graph, down).",
           f"- Manually on the PC, from `.immersa_cache/deploy`: `docker compose -p {H.project_name(p['id'])} --env-file .env up -d --build`",
-          f"- On the Oracle server: `ssh ubuntu@<ip>`, folder `~/apps/{p['id']}/.immersa_cache/deploy`, same commands with `sudo`.", ""]
+          f"- On the server: `ssh {O.user()}@<ip>`, folder `~/apps/{p['id']}/.immersa_cache/deploy`, same commands with `sudo`.", ""]
     for name, t in targets.items():
         lt = t.get("lastTest")
         if lt:
@@ -667,7 +705,7 @@ def _containers(out: str) -> list[dict]:
 
 
 async def servers(projects: list[dict]) -> dict:
-    """Что где запущено и как связано: этот ПК и сервер Oracle, проекты на них, живые статусы контейнеров."""
+    """Что где запущено и как связано: этот ПК и выбранный сервер, проекты на них, живые статусы контейнеров."""
     global _srv_cache
     if _srv_cache and time.time() - _srv_cache[0] < 8:
         return _srv_cache[1]
@@ -684,7 +722,7 @@ async def servers(projects: list[dict]) -> dict:
         local_rows = _containers(out) if code == 0 else []
     res = [{"id": "local", "title": "This PC", "kind": "pc", "online": online,
             "detail": "Docker Desktop" + ("" if online else " is not running"), "edge": "Cloudflare Quick Tunnel", "projects": []}]
-    # Oracle
+    # выбранный сервер
     st = O.state()
     ora_rows, ora_mem, ora_online = [], "", False
     if st.get("ip"):
@@ -695,7 +733,7 @@ async def servers(projects: list[dict]) -> dict:
         m = re.search(r"Mem:\s+(\d+)\s+(\d+)\s+\d+\s+\d+\s+\d+\s+(\d+)", mem)
         ora_mem = f"memory {m.group(2)}/{m.group(1)} MB, {m.group(3)} MB free" if m else ""
         edge = next((r for r in ora_rows if r["name"] == "vrsb-edge"), None)
-        res.append({"id": "oracle", "title": "Oracle Cloud", "kind": "vm", "online": ora_online,
+        res.append({"id": "oracle", "title": st.get("shape") or "Your server", "kind": "vm", "online": ora_online,
                     "detail": " · ".join(filter(None, [st.get("shape"), st.get("region"), st.get("ip"), ora_mem])) if ora_online
                     else f"{st.get('shape')} · {st.get('ip')} — not answering over SSH",
                     "edge": "Caddy HTTPS (vrsb-edge)" + ("" if not edge else f" · {edge['state']}"), "projects": []})

@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import shlex
 import time
 from pathlib import Path
 
@@ -22,8 +23,10 @@ from .prompts import (analyze_prompt, build_prompt, devops_prompt, exec_prompt, 
 from . import deploy as D
 from . import hosting as H
 from . import oracle as O
+from . import release as R
 from . import devtool as DT
 from . import catalog as CAT
+from . import servers as SV
 from .runner import ClaudeError, Run, kill_tree, run_claude, running, set_busy
 
 app = make_app("agent")
@@ -130,8 +133,9 @@ def norm_devops(dv: dict) -> dict:
     order = {"min": 0, "mid": 1, "max": 2}
     tiers.sort(key=lambda t: order.get(t.get("id"), 9))
     for t in tiers:
-        host = next((s for s in t["services"] if s.get("target") in ("local", "oracle")), None)
-        t["target"] = (host or {}).get("target") or ("oracle" if any("oracle" in (s.get("provider") or "").lower() for s in t["services"]) else None)
+        host = next((s for s in t["services"] if s.get("target") in ("local", "server", "oracle")), None)
+        tg = (host or {}).get("target")
+        t["target"] = "oracle" if tg in ("server", "oracle") else tg  # internal key of the server target stays "oracle"
         t["unverified"] = [s.get("provider") for s in t["services"] if not s["verified"]]
     return {**dv, "tiers": tiers[:3], "catalog": CAT.CHECKED, "updatedAt": int(time.time() * 1000)}
 
@@ -192,13 +196,13 @@ async def oracle_run(run: Run, p: dict) -> None:
 
 async def deploy_run(run: Run, p: dict, target: str) -> None:
     """DevOps = поднять контейнеры и доказать тестом, что всё работает.
-    1) подготовка цели (Docker Desktop / Oracle: вход, ВМ, файрвол) — делает приложение;
+    1) подготовка цели (Docker Desktop / сервер: проверка, файрвол) — делает приложение;
     2) Claude (Sonnet) пишет файлы в <проект>/.immersa_cache/deploy и сам гоняет vrsb-devops up/test/logs, пока тест не зелёный;
     3) приложение независимо пересобирает и тестирует; не прошло — вторая сессия Claude с отчётом;
     4) публичный адрес (туннель на ПК / HTTPS на сервере), итоговый тест, схема сервисов, .immersa_cache/deploy/DEVOPS.md."""
     pid, local = p["id"], target == "local"
     job = "docker" if local else "oracle"
-    await message(pid, "user", "Deploy the project on this PC" if local else "Deploy the project to Oracle Cloud")
+    await message(pid, "user", "Deploy the project on this PC" if local else f"Deploy the project to your server ({O.state().get('shape') or 'selected server'})")
     loop = asyncio.get_running_loop()
     say = lambda t: activity(pid, job, "info", t)
     say_sync = lambda t: asyncio.run_coroutine_threadsafe(say(t), loop)
@@ -220,17 +224,23 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
             except RuntimeError as e:
                 raise ClaudeError(str(e))
         else:
-            if not O.state().get("ip"):
-                await O.ensure_cli(run, say)
-                await O.ensure_login(run, say, stopped, D._console)
-                st = await asyncio.to_thread(O.provision, say_sync)
-                await say(f"VM ready: {st['shape']} · {st['ip']}")
+            ost = O.state()
+            if not ost.get("ip"):
+                raise ClaudeError("No server is set up yet. Open Servers → Add server, run Check, then Set up. Deploy works only on a server in the Ready state.")
+            if ost.get("hostId") and (SV._all().get(ost["hostId"]) or {}).get("status") != "ready":
+                raise ClaudeError("The selected server is not Ready. Open Servers, run Check and Set up first.")
             await say("checking the VM, Docker and firewall…")
             await O.wait_ready(say, stopped)
         t = DT.target_of(p, target)
         w = t.w
         DT.ensure_docs(p, w)
         await say(f"deploy files go to the project folder: {w}")
+        if not local and DT.load(w).get("backupBeforeDeploy", True) and (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}).get("ok"):
+            await say("backing up the app's data before the update…")
+            okb, msgb = await R.backup(pid, "predeploy")
+            if not okb:
+                raise ClaudeError(msgb + "\n\nNothing was changed. Fix the problem or switch off “Back up before deploy” to continue without a backup.")
+            await say(msgb)
         env = DT.tool_env(pid, target)
         report, display, dj, rep = "", "", {}, None
         for attempt in (1, 2):
@@ -305,7 +315,7 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
         else:
             await set_deploy(pid, "oracle", {"ok": True, "running": True, "url": url, "ip": O.state()["ip"], "shape": O.state().get("shape"),
                                              "services": services, "notes": dj.get("notes") or [], "test": rep["ok"]})
-            head = f"Running on Oracle Cloud ({O.state().get('shape')}):\n{url}"
+            head = f"Running on your server ({O.state().get('shape')}):\n{url}"
         await set_deploy(pid, "lastTest", {**rep, "target": target})
         await set_deploy(pid, "suite", DT.suite_info(w))
         test_txt = DT.report_text(rep)
@@ -387,7 +397,7 @@ async def tests_write_run(run: Run, p: dict) -> None:
     pid = p["id"]
     target = deployed_target(p)
     if not target:
-        raise ClaudeError("Deploy the project first (PC or Oracle) — tests are written and checked against the running site.")
+        raise ClaudeError("Deploy the project first (PC or your server) — tests are written and checked against the running site.")
     t = DT.target_of(p, target)
     await message(pid, "user", "Write scenario tests for the site")
     eps = "\n".join(f"- {e.get('method')} {e.get('path')}{' (requires sign-in)' if e.get('auth') else ''} — {e.get('desc', '')}"
@@ -612,7 +622,7 @@ class RunIn(BaseModel):
 
 TITLES = {"chat": "Claude is planning", "approve": "Running the plan", "spec": "Writing the spec", "implement": "Preparing an implementation plan",
           "analyze": "Analyzing the imported project", "deploy": "Deploying containers", "docker": "Deploying containers",
-          "cloud": "Choosing clouds", "oracle": "Deploying to Oracle Cloud", "test": "Testing the deployment", "tests": "Claude is writing tests", "logic": "Mapping the code logic", "devops": "Pricing hosting"}
+          "cloud": "Choosing clouds", "oracle": "Deploying to your server", "test": "Testing the deployment", "tests": "Claude is writing tests", "logic": "Mapping the code logic", "devops": "Pricing hosting"}
 
 
 def deploy_block(p: dict, kind: str = "docker") -> str | None:
@@ -671,7 +681,7 @@ async def servers():
     return await DT.servers(lst.get("projects", lst) if isinstance(lst, dict) else lst)
 
 
-@app.get("/oracle/status")
+@app.get("/server/status")
 async def oracle_status():
     return await asyncio.to_thread(O.public_status)
 
@@ -782,28 +792,6 @@ async def servers_prune(b: PruneIn):
         raise AppError(400, str(e))
 
 
-@app.post("/oracle/vm/delete")
-async def oracle_vm_delete():
-    if running:
-        raise AppError(409, "Claude is working — press Stop first")
-    try:
-        msg = await asyncio.to_thread(O.delete_vm)
-    except O.OracleError as e:
-        raise AppError(400, str(e))
-    except Exception as e:  # oci SDK errors (expired sign-in etc.)
-        raise AppError(400, f"Oracle refused: {str(e)[:300]}. Sign in again with Go live → Oracle, then retry.")
-    lst = await call("projects", "GET", "/projects")
-    for pr in lst.get("projects", lst) if isinstance(lst, dict) else lst:
-        try:
-            full = await project(pr["id"])
-            od = ((full.get("meta") or {}).get("deploy") or {}).get("oracle")
-            if od:
-                await set_deploy(pr["id"], "oracle", {**od, "running": False, "url": "", "deleted": True})
-        except (ServiceError, KeyError):
-            pass
-    return {"ok": True, "message": msg}
-
-
 @app.get("/deploy/tools")
 async def deploy_tools(force: bool = False):
     return {"tools": await D.tools_status(force)}
@@ -831,7 +819,7 @@ async def start_run(b: RunIn):
         raise AppError(409, f"Project folder not found: {p['workDir']}. If you moved it, choose the new location in ⚙ on the PC.")
     if b.kind == "chat" and not (b.text or "").strip():
         raise AppError(400, "Empty message")
-    if b.kind == "cloud":  # old multi-cloud flow used unverified providers — Oracle is the verified always-on host
+    if b.kind == "cloud":  # old multi-cloud flow used unverified providers — only your own server is launchable
         b.kind = "oracle"
     if b.kind in ("docker", "deploy", "cloud", "oracle"):
         reason = deploy_block(p, b.kind)
@@ -903,3 +891,153 @@ async def stop(pid: str):
         r.task.cancel()  # ждём вход/установку CLI — процесса нет, отменяем саму задачу
     await activity(pid, r.kind, "error", "stopped by the user")
     return {"ok": True, "was": r.kind}
+
+
+# ---------------- Servers: add → check → set up → ready ----------------
+class HostIn(BaseModel):
+    name: str = ""
+    host: str
+    port: int = 22
+    user: str = "root"
+    keyPath: str = ""
+
+
+class HostCheckIn(BaseModel):
+    password: str = ""
+
+
+def _sv(fn):
+    async def inner(*a, **k):
+        try:
+            r = fn(*a, **k)
+            return await r if asyncio.iscoroutine(r) else r
+        except SV.ServerError as e:
+            raise AppError(400, str(e))
+    return inner
+
+
+@app.get("/hosts")
+async def hosts_list():
+    return {"hosts": SV.listing()}
+
+
+@app.post("/hosts")
+async def hosts_add(b: HostIn):
+    return await _sv(SV.add)(b.name, b.host, b.port, b.user, b.keyPath)
+
+
+@app.post("/hosts/{sid}/trust")
+async def hosts_trust(sid: str):
+    return await _sv(SV.trust)(sid)
+
+
+@app.post("/hosts/{sid}/check")
+async def hosts_check(sid: str, b: HostCheckIn):
+    return await _sv(SV.check)(sid, b.password)
+
+
+@app.post("/hosts/{sid}/setup")
+async def hosts_setup(sid: str):
+    return await _sv(SV.start_setup)(sid)
+
+
+@app.post("/hosts/{sid}/harden")
+async def hosts_harden(sid: str):
+    return await _sv(SV.harden)(sid)
+
+
+@app.post("/hosts/{sid}/activate")
+async def hosts_activate(sid: str):
+    return await _sv(SV.activate)(sid)
+
+
+@app.delete("/hosts/{sid}")
+async def hosts_remove(sid: str):
+    await _sv(SV.remove)(sid)
+    return {"ok": True}
+
+
+# ---------------- backups and release settings (selected server) ----------------
+class DeploySettingsIn(BaseModel):
+    backupBeforeDeploy: bool = True
+
+
+def _need_server() -> None:
+    st = O.state()
+    if not st.get("ip") or not st.get("hostId"):
+        raise AppError(400, "No server is selected. Set one up in DevOps first.")
+
+
+@app.get("/deploy/{pid}/settings")
+async def deploy_settings(pid: str):
+    p = await project(pid)
+    return {"backupBeforeDeploy": bool(DT.load(DT.target_of(p, "oracle").w).get("backupBeforeDeploy", True))}
+
+
+@app.post("/deploy/{pid}/settings")
+async def deploy_settings_set(pid: str, b: DeploySettingsIn):
+    p = await project(pid)
+    w = DT.target_of(p, "oracle").w
+    w.mkdir(parents=True, exist_ok=True)
+    DT.save(w, backupBeforeDeploy=b.backupBeforeDeploy)
+    return {"backupBeforeDeploy": b.backupBeforeDeploy}
+
+
+@app.post("/deploy/{pid}/backup")
+async def deploy_backup(pid: str):
+    _need_server()
+    if pid in running:
+        raise AppError(409, "A deploy is running — wait until it finishes")
+    ok, msg = await R.backup(pid, "manual")
+    if not ok:
+        raise AppError(400, msg)
+    await activity(pid, "oracle", "info", msg)
+    return {"ok": True, "message": msg}
+
+
+@app.get("/deploy/{pid}/backups")
+async def deploy_backups(pid: str):
+    _need_server()
+    return {"backups": await R.backups(pid), "where": f"{O.home()}/backups/{pid} on the server"}
+
+
+# ---------------- control of ONE app on the server: status, start / stop / restart (whole app or one service) ----------------
+class AppActIn(BaseModel):
+    service: str = ""
+
+
+@app.get("/deploy/{pid}/app")
+async def app_state(pid: str):
+    _need_server()
+    code, out = await O.ssh(None, O.compose_cmd(pid, O.app_port(pid), "ps", "-a", "--format", "json") + " 2>/dev/null", timeout=60)
+    rows = DT.parse_json_lines(out) if code == 0 else []
+    return {"services": [{"service": r.get("Service") or r.get("Name"), "state": (r.get("State") or "").lower(),
+                          "health": (r.get("Health") or "").lower(), "status": r.get("Status") or "", "image": r.get("Image") or ""}
+                         for r in rows]}
+
+
+@app.post("/deploy/{pid}/app/{action}")
+async def app_action(pid: str, action: str, b: AppActIn):
+    if action not in ("start", "stop", "restart"):
+        raise AppError(400, "Unknown action")
+    _need_server()
+    if pid in running:
+        raise AppError(409, "A deploy is running — wait until it finishes or press Stop")
+    if b.service and not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", b.service):
+        raise AppError(400, "Bad service name")
+    args = [action] + ([shlex.quote(b.service)] if b.service else [])
+    code, out = await O.ssh(None, O.compose_cmd(pid, O.app_port(pid), *args) + " 2>&1", timeout=300)
+    if code != 0:
+        raise AppError(400, (out or "failed")[-300:])
+    what = b.service or "the app"
+    if not b.service:
+        try:
+            p = await project(pid)
+            od = ((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}
+            if od:
+                await set_deploy(pid, "oracle", {**od, "running": action != "stop"})
+        except ServiceError:
+            pass
+    msg = {"start": "started", "stop": "stopped", "restart": "restarted"}[action] + f": {what}"
+    await activity(pid, "oracle", "info", msg)
+    return {"ok": True, "message": msg}

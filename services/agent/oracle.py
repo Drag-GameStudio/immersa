@@ -1,10 +1,6 @@
-"""Oracle Cloud Always Free: своя бесплатная ВМ, на которой поднимаются контейнеры проектов.
-
-От пользователя — только регистрация в Oracle (её ИИ не делает) и один вход в браузере.
-Дальше само: CLI → вход (session token) → сеть + ВМ (только Always Free формы) → Docker на ВМ →
-для каждого проекта: файлы по SSH → docker compose up на ВМ → HTTPS-адрес <проект>.<ip>.sslip.io (Caddy, Let's Encrypt).
-Повторный запуск продолжает с того места, где остановился: всё ищется по именам vrsb-*.
-"""
+"""Remote server transport: SSH/SFTP-like session, upload, docker compose and Caddy sites on the ACTIVE server
+(registered and set up in the Servers module, see servers.py). Per-project: files over SSH → docker compose up on the server →
+HTTPS address <project>.<ip>.sslip.io through the shared Caddy (vrsb-edge). Everything is found by vrsb-* names, so reruns continue."""
 from __future__ import annotations
 
 import asyncio
@@ -31,27 +27,9 @@ OCI_DIR = DATA / "oracle"
 STATE = OCI_DIR / "state.json"
 KEY = OCI_DIR / "id_ed25519"
 KNOWN = OCI_DIR / "known_hosts"
-PROFILE = "vrsb"
-REGION = os.environ.get("ORACLE_REGION", "eu-frankfurt-1")
-OCI_CONFIG = Path.home() / ".oci" / "config"
-SIGNUP = "https://signup.cloud.oracle.com/"
-# Только Always Free: сначала Ampere A1 (ARM), если мест нет — маленькая AMD E2.1.Micro
-SHAPES = [("VM.Standard.A1.Flex", 2, 12), ("VM.Standard.A1.Flex", 1, 6), ("VM.Standard.E2.1.Micro", None, None)]
 SKIP_UP = {"tunnel.log", "tunnel.pid", "secrets.json", ".git", "node_modules", ".venv", "venv", "__pycache__", ".next", "dist",
            "build", ".cache", ".pytest_cache", ".mypy_cache", ".turbo", ".idea", ".vscode", "coverage", ".vrsb", "backups"}
 
-CLOUD_INIT = """#cloud-config
-package_update: true
-packages: [curl, ca-certificates]
-runcmd:
-  - [sh, -c, "curl -fsSL https://get.docker.com | sh || apt-get install -y docker.io docker-compose-v2 docker-buildx"]
-  - [sh, -c, "fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile && echo '/swapfile none swap sw 0 0' >> /etc/fstab"]
-  - [sh, -c, "usermod -aG docker ubuntu; systemctl enable --now docker"]
-  - [sh, -c, "iptables -I INPUT 1 -p tcp -m multiport --dports 80,443 -m state --state NEW -j ACCEPT; netfilter-persistent save || true"]
-  - [sh, -c, "mkdir -p /home/ubuntu/vrsb-edge/sites /home/ubuntu/apps && printf 'import sites/*\\n' > /home/ubuntu/vrsb-edge/Caddyfile && chown -R ubuntu:ubuntu /home/ubuntu/vrsb-edge /home/ubuntu/apps"]
-  - [sh, -c, "docker run -d --name vrsb-edge --restart unless-stopped --network host -v /home/ubuntu/vrsb-edge:/etc/caddy -v caddy_data:/data caddy:2-alpine"]
-  - [touch, /var/lib/vrsb-ready]
-"""
 
 
 class OracleError(RuntimeError):
@@ -73,237 +51,45 @@ def save_state(**kv) -> dict:
     return s
 
 
+def user() -> str:
+    """SSH login on the server: the deploy user of the registered server."""
+    return state().get("user") or "ubuntu"
+
+
+def home() -> str:
+    return f"/home/{user()}"
+
+
 def public_status() -> dict:
     s = state()
-    return {"vm": bool(s.get("ip")), "ip": s.get("ip"), "shape": s.get("shape"), "region": s.get("region"),
-            "logged": session_ok(), "cli": bool(cli_exe())}
+    return {"server": bool(s.get("hostId")), "ip": s.get("ip"), "name": s.get("shape"), "hostId": s.get("hostId")}
 
 
 # ---------------- CLI и вход ----------------
 HOME = Path.home()
 
 
-def cli_exe() -> str | None:
-    """Только oci из окружения самой программы: его же библиотеку oci использует сервис (системный может быть другой версии)."""
-    venv = Path(sys.executable).parent / ("oci.exe" if IS_WIN else "oci")
-    if venv.exists():
-        return str(venv)
-    return None if IS_WIN else shutil.which("oci")
 
 
-def sdk_ok() -> bool:
-    importlib.invalidate_caches()
-    try:
-        import oci  # noqa: F401
-        return True
-    except ImportError:
-        return False
 
 
-async def ensure_cli(run, say) -> None:
-    if cli_exe() and sdk_ok():
-        return
-    await say("Installing Oracle CLI (oci-cli, once, ~1–2 min)…")
-    code, out = await sh(run, [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-q", "oci-cli"], HOME,
-                         timeout=900, clean=True)
-    if code != 0 or not cli_exe() or not sdk_ok():
-        raise OracleError("Could not install oci-cli:\n" + out[-500:])
 
 
-def _profile() -> dict:
-    """Секция [vrsb] из ~/.oci/config."""
-    cfg, cur = {}, None
-    try:
-        for line in OCI_CONFIG.read_text(encoding="utf-8", errors="replace").splitlines():
-            line = line.strip()
-            if line.startswith("[") and line.endswith("]"):
-                cur = line[1:-1]
-            elif cur == PROFILE and "=" in line:
-                k, v = line.split("=", 1)
-                cfg[k.strip()] = v.strip()
-    except OSError:
-        pass
-    return cfg
 
 
-def _token_exp() -> float:
-    cfg = _profile()
-    try:
-        tok = Path(os.path.expanduser(cfg["security_token_file"])).read_text().strip()
-        part = tok.split(".")[1]
-        return float(json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))["exp"])
-    except (KeyError, OSError, ValueError, IndexError):
-        return 0.0
 
 
-def session_ok(margin: float = 300) -> bool:
-    return _token_exp() - time.time() > margin
 
 
-async def ensure_login(run, say, stopped, console) -> None:
-    if session_ok(600):
-        return
-    exe = cli_exe()
-    if _token_exp():  # токен был — пробуем продлить без браузера (до 24 ч)
-        code, _ = await sh(run, [exe, "session", "refresh", "--profile", PROFILE], HOME, timeout=60, clean=True)
-        if code == 0 and session_ok(600):
-            return
-    await say("Opening Oracle Cloud sign-in — sign in in the browser (you need an account: " + SIGNUP + ")")
-    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}  # иначе oci находит нашу папку services вместо своей
-    args = [exe, "session", "authenticate", "--profile-name", PROFILE, "--region", REGION]
-    if IS_WIN:
-        subprocess.Popen(args, cwd=str(HOME), env=env, creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10))
-    else:
-        subprocess.Popen(args, cwd=str(HOME), env=env, start_new_session=True)
-    t0 = time.time()
-    while time.time() - t0 < 900:
-        if stopped():
-            raise OracleError("Stopped")
-        await asyncio.sleep(4)
-        if session_ok(600):
-            await say("Signed in to Oracle ✓")
-            return
-    raise OracleError("Oracle sign-in did not complete within 15 minutes. Press Deploy to Oracle again.")
 
 
 # ---------------- ресурсы (SDK, в отдельном потоке) ----------------
-def _sdk():
-    importlib.invalidate_caches()
-    try:
-        import oci  # ставится вместе с oci-cli
-    except ImportError as e:
-        raise OracleError("The oci library was not found (it should come with oci-cli)") from e
-    cfg = _profile()
-    tok = Path(os.path.expanduser(cfg["security_token_file"])).read_text().strip()
-    key = oci.signer.load_private_key_from_file(os.path.expanduser(cfg["key_file"]))
-    signer = oci.auth.signers.SecurityTokenSigner(tok, key)
-    return oci, cfg, signer
 
 
-def ensure_key() -> str:
-    OCI_DIR.mkdir(parents=True, exist_ok=True)
-    if not KEY.exists():
-        exe = shutil.which("ssh-keygen")
-        if not exe:
-            raise OracleError("ssh-keygen not found. On Windows: Settings → System → Optional features → “OpenSSH Client”.")
-        subprocess.run([exe, "-t", "ed25519", "-N", "", "-q", "-C", "vrsb", "-f", str(KEY)], check=True, creationflags=NOWIN,
-                       capture_output=True)
-        if IS_WIN:  # OpenSSH в Windows отказывается от ключа, если к нему есть доступ у других
-            user = os.environ.get("USERNAME", "")
-            subprocess.run(["icacls", str(KEY), "/inheritance:r", "/grant:r", f"{user}:F"], capture_output=True, creationflags=NOWIN)
-    return Path(str(KEY) + ".pub").read_text().strip()
 
 
-def _wait(get, ok_states: set, timeout: float = 600, fail_states: set = frozenset({"TERMINATED", "TERMINATING", "FAILED"})):
-    t0 = time.time()
-    while time.time() - t0 < timeout:
-        st = get().data.lifecycle_state
-        if st in ok_states:
-            return
-        if st in fail_states:
-            raise OracleError(f"Resource is in state {st}")
-        time.sleep(5)
-    raise OracleError("Oracle is taking too long to create the resource")
 
 
-def provision(say) -> dict:
-    """Сеть + ВМ. Синхронно (вызывать через to_thread). say — потокобезопасная функция сообщений."""
-    oci, cfg, signer = _sdk()
-    M = oci.core.models
-    tenancy = cfg["tenancy"]
-    idc = oci.identity.IdentityClient({"region": cfg.get("region", REGION)}, signer=signer)
-    home = next((r.region_name for r in idc.list_region_subscriptions(tenancy).data if r.is_home_region), cfg.get("region", REGION))
-    conf = {"region": home}
-    idc = oci.identity.IdentityClient(conf, signer=signer)
-    net = oci.core.VirtualNetworkClient(conf, signer=signer)
-    comp = oci.core.ComputeClient(conf, signer=signer)
-    save_state(region=home, tenancy=tenancy)
-
-    def alive(items):
-        return [x for x in items if getattr(x, "lifecycle_state", "") not in ("TERMINATED", "TERMINATING", "DELETED")]
-
-    # сеть
-    say(f"Region {home}. Preparing the network…")
-    vcn = next(iter(alive(net.list_vcns(tenancy, display_name="vrsb-vcn").data)), None)
-    if not vcn:
-        vcn = net.create_vcn(M.CreateVcnDetails(cidr_blocks=["10.0.0.0/16"], compartment_id=tenancy, display_name="vrsb-vcn",
-                                                dns_label="vrsb")).data
-        _wait(lambda: net.get_vcn(vcn.id), {"AVAILABLE"})
-    igw = next(iter(alive(net.list_internet_gateways(tenancy, vcn_id=vcn.id).data)), None)
-    if not igw:
-        igw = net.create_internet_gateway(M.CreateInternetGatewayDetails(compartment_id=tenancy, vcn_id=vcn.id, is_enabled=True,
-                                                                         display_name="vrsb-igw")).data
-        _wait(lambda: net.get_internet_gateway(igw.id), {"AVAILABLE"})
-    rt = net.get_route_table(vcn.default_route_table_id).data
-    if not any(r.destination == "0.0.0.0/0" for r in rt.route_rules or []):
-        rules = list(rt.route_rules or []) + [M.RouteRule(destination="0.0.0.0/0", destination_type="CIDR_BLOCK", network_entity_id=igw.id)]
-        net.update_route_table(rt.id, M.UpdateRouteTableDetails(route_rules=rules))
-    sl = net.get_security_list(vcn.default_security_list_id).data
-    ingress = list(sl.ingress_security_rules or [])
-    have = {(r.tcp_options.destination_port_range.min if r.tcp_options and r.tcp_options.destination_port_range else None) for r in ingress}
-    add = [p for p in (22, 80, 443) if p not in have]
-    if add:
-        ingress += [M.IngressSecurityRule(protocol="6", source="0.0.0.0/0", source_type="CIDR_BLOCK",
-                                          tcp_options=M.TcpOptions(destination_port_range=M.PortRange(min=p, max=p))) for p in add]
-        net.update_security_list(sl.id, M.UpdateSecurityListDetails(ingress_security_rules=ingress,
-                                                                     egress_security_rules=sl.egress_security_rules))
-    sub = next(iter(alive(net.list_subnets(tenancy, vcn_id=vcn.id).data)), None)
-    if not sub:
-        sub = net.create_subnet(M.CreateSubnetDetails(compartment_id=tenancy, vcn_id=vcn.id, cidr_block="10.0.0.0/24",
-                                                      display_name="vrsb-subnet", dns_label="pub")).data
-        _wait(lambda: net.get_subnet(sub.id), {"AVAILABLE"})
-
-    # ВМ
-    inst = next(iter(alive(comp.list_instances(tenancy, display_name="vrsb-vm").data)), None)
-    if inst and inst.lifecycle_state == "STOPPED":
-        comp.instance_action(inst.id, "START")
-    if not inst:
-        pub = ensure_key()
-        ads = [a.name for a in idc.list_availability_domains(tenancy).data]
-        user_data = base64.b64encode(CLOUD_INIT.encode()).decode()
-        last = ""
-        for shape, ocpus, mem in SHAPES:
-            imgs = comp.list_images(tenancy, operating_system="Canonical Ubuntu", operating_system_version="24.04", shape=shape,
-                                    sort_by="TIMECREATED", sort_order="DESC").data
-            imgs = [i for i in imgs if "minimal" not in (i.display_name or "").lower()] or imgs
-            if not imgs:
-                continue
-            for ad in ads:
-                say(f"Creating VM {shape}{f' ({ocpus} CPU, {mem} GB)' if ocpus else ''} in {ad.split(':')[-1]}…")
-                det = M.LaunchInstanceDetails(
-                    availability_domain=ad, compartment_id=tenancy, display_name="vrsb-vm", shape=shape,
-                    shape_config=M.LaunchInstanceShapeConfigDetails(ocpus=ocpus, memory_in_gbs=mem) if ocpus else None,
-                    source_details=M.InstanceSourceViaImageDetails(image_id=imgs[0].id, boot_volume_size_in_gbs=50),
-                    create_vnic_details=M.CreateVnicDetails(subnet_id=sub.id, assign_public_ip=True),
-                    metadata={"ssh_authorized_keys": pub, "user_data": user_data})
-                try:
-                    inst = comp.launch_instance(det).data
-                    save_state(shape=shape, ocpus=ocpus, memory=mem)
-                    break
-                except oci.exceptions.ServiceError as e:
-                    last = f"{e.code}: {e.message}"
-                    if e.status in (400, 404) and "capacity" not in (e.message or "").lower() and "limit" not in (e.code or "").lower():
-                        raise OracleError("Oracle refused: " + last)
-                    continue  # нет мест / лимит — следующая зона или форма
-            if inst:
-                break
-        if not inst:
-            raise OracleError("Oracle has no free machines available in your region right now (" + last + "). "
-                              "This happens — try again in an hour; the next run continues from here.")
-    say("Waiting for the VM to start…")
-    _wait(lambda: comp.get_instance(inst.id), {"RUNNING"}, timeout=900)
-    ip = None
-    for _ in range(30):
-        for va in comp.list_vnic_attachments(tenancy, instance_id=inst.id).data:
-            if va.lifecycle_state == "ATTACHED":
-                ip = net.get_vnic(va.vnic_id).data.public_ip or ip
-        if ip:
-            break
-        time.sleep(5)
-    if not ip:
-        raise OracleError("The VM has no public IP")
-    shape = comp.get_instance(inst.id).data.shape
-    return save_state(instance=inst.id, ip=ip, shape=shape, arch="arm64" if "A1" in shape else "amd64")
 
 
 # ---------------- SSH ----------------
@@ -311,7 +97,8 @@ def ssh_base() -> list[str]:
     exe = shutil.which("ssh")
     if not exe:
         raise OracleError("ssh not found. On Windows: Settings → System → Optional features → “OpenSSH Client”.")
-    return [exe, "-i", str(KEY), "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={KNOWN}",
+    s = state()
+    return [exe, "-i", str(s.get("key") or KEY), "-p", str(s.get("port") or 22), "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={s.get('known') or KNOWN}",
             "-o", "ConnectTimeout=15", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
 
 
@@ -352,7 +139,7 @@ class Session:
         self.close()
         self.q = queue.Queue()
         self.ip = state()["ip"]
-        self.proc = subprocess.Popen([*ssh_base(), "-T", f"ubuntu@{self.ip}", "bash --noprofile --norc"], stdin=subprocess.PIPE,
+        self.proc = subprocess.Popen([*ssh_base(), "-T", f"{user()}@{self.ip}", "bash --noprofile --norc"], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=NOWIN)
         threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
         code, out = await self._exec("echo connected", 25, None)
@@ -445,19 +232,19 @@ async def wait_ready(say, stopped) -> None:
             await say("The VM is installing Docker (3–6 minutes the first time)…")
             say_t = time.time()
         await asyncio.sleep(10)
-    raise OracleError("The VM did not answer over SSH within 15 minutes")
+    raise OracleError("The server did not answer over SSH within 15 minutes")
 
 
-FIREWALL = ("sudo iptables -C INPUT -p tcp -m multiport --dports 80,443 -m state --state NEW -j ACCEPT 2>/dev/null || "
+FIREWALL = ("( ! command -v iptables >/dev/null ) || { sudo iptables -C INPUT -p tcp -m multiport --dports 80,443 -m state --state NEW -j ACCEPT 2>/dev/null || "
             "{ sudo iptables -I INPUT 1 -p tcp -m multiport --dports 80,443 -m state --state NEW -j ACCEPT && "
-            "(sudo netfilter-persistent save || true) && sudo docker restart vrsb-edge >/dev/null && echo opened; }")
+            "(sudo netfilter-persistent save || true) && sudo docker restart vrsb-edge >/dev/null && echo opened; }; }")
 
 
 async def ensure_firewall() -> str:
-    """В образе Ubuntu от Oracle стоит REJECT для всего, кроме 22: открываем 80/443 ДО него (правило первым)."""
+    """В некоторых образах (Oracle, часть VPS) стоит REJECT для всего, кроме 22: открываем 80/443 ДО него (правило первым)."""
     code, out = await ssh(None, FIREWALL, timeout=90)
     if code != 0:
-        raise OracleError("Could not open ports 80/443 on the VM:\n" + out[-300:])
+        raise OracleError("Could not open ports 80/443 on the server:\n" + out[-300:])
     return out.strip()
 
 
@@ -506,7 +293,7 @@ async def upload_dir(run, src: Path, dest: str) -> None:
     tmp.write_bytes(buf.getvalue())
     def go():
         with open(tmp, "rb") as f:
-            r = subprocess.run([*ssh_base(), f"ubuntu@{state()['ip']}", f"mkdir -p {dest} && tar xzf - -C {dest}"], stdin=f,
+            r = subprocess.run([*ssh_base(), f"{user()}@{state()['ip']}", f"mkdir -p {dest} && tar xzf - -C {dest}"], stdin=f,
                                capture_output=True, timeout=300, creationflags=NOWIN)
         return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
     code, out = await asyncio.to_thread(go)
@@ -519,7 +306,7 @@ async def upload(run, root: Path, pid: str) -> None:
     data = await asyncio.to_thread(pack, root)
     tmp = OCI_DIR / f"{pid}.tgz"
     tmp.write_bytes(data)
-    d = f"/home/ubuntu/apps/{pid}"
+    d = f"{home()}/apps/{pid}"
     code, out = await _pipe(run, tmp, d)
     tmp.unlink(missing_ok=True)
     if code != 0:
@@ -529,7 +316,7 @@ async def upload(run, root: Path, pid: str) -> None:
 async def _pipe(run, tgz: Path, d: str) -> tuple[int, str]:
     def go():
         with open(tgz, "rb") as f:
-            proc = subprocess.Popen([*ssh_base(), f"ubuntu@{state()['ip']}", f"rm -rf {d} && mkdir -p {d} && tar xzf - -C {d}"],
+            proc = subprocess.Popen([*ssh_base(), f"{user()}@{state()['ip']}", f"rm -rf {d} && mkdir -p {d} && tar xzf - -C {d}"],
                                     stdin=f, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=NOWIN)
             if run is not None:
                 run.proc = proc
@@ -543,14 +330,14 @@ async def _pipe(run, tgz: Path, d: str) -> tuple[int, str]:
 
 
 def compose_cmd(pid: str, port: int, *rest: str) -> str:
-    return (f"cd /home/ubuntu/apps/{pid}/.immersa_cache/deploy && touch .env && sudo VRSB_PORT={port} COMPOSE_PROGRESS=plain docker compose "
+    return (f"cd {home()}/apps/{pid}/.immersa_cache/deploy && touch .env && sudo VRSB_PORT={port} COMPOSE_PROGRESS=plain docker compose "
             f"-p {project_name(pid)} --env-file .env {' '.join(rest)}")
 
 
 async def publish_site(run, pid: str, port: int) -> str:
     host = site_host(pid)
     site = f"{host} {{\\n\\treverse_proxy 127.0.0.1:{port}\\n}}\\n"
-    code, out = await ssh(run, f"printf '{site}' > /home/ubuntu/vrsb-edge/sites/{pid}.caddy && "
+    code, out = await ssh(run, f"printf '{site}' > {home()}/vrsb-edge/sites/{pid}.caddy && "
                                "sudo docker exec vrsb-edge caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile", timeout=90)
     if code != 0:
         raise OracleError("Could not configure HTTPS (Caddy):\n" + out[-400:])
@@ -560,11 +347,11 @@ async def publish_site(run, pid: str, port: int) -> str:
 async def take_down(pid: str) -> str:
     s = state()
     if not s.get("ip") or pid not in (s.get("ports") or {}):
-        return "this project is not running on Oracle"
+        return "this project is not running on the server"
     code, out = await ssh(None, compose_cmd(pid, s["ports"][pid], "down") +
-                          f" ; rm -f /home/ubuntu/vrsb-edge/sites/{pid}.caddy ; sudo docker exec vrsb-edge caddy reload "
+                          f" ; rm -f {home()}/vrsb-edge/sites/{pid}.caddy ; sudo docker exec vrsb-edge caddy reload "
                           "--config /etc/caddy/Caddyfile --adapter caddyfile", timeout=180)
-    return "stopped on Oracle" if code == 0 else out[-300:]
+    return "stopped on the server" if code == 0 else out[-300:]
 
 
 _RELOAD = "sudo docker exec vrsb-edge caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile"
@@ -576,13 +363,13 @@ async def cleanup(pid: str, mode: str) -> str:
     from .hosting import _reclaimed
     s = state()
     if not s.get("ip"):
-        raise OracleError("There is no Oracle server yet")
+        raise OracleError("No server is selected: add one in DevOps → Servers")
     port = (s.get("ports") or {}).get(pid, 0)
     rmi = "all"
     cmd = (f"( {compose_cmd(pid, port, 'down', '--remove-orphans', '--rmi', rmi, *(['-v'] if mode == 'delete' else []))} ) 2>&1 ; "
-           f"rm -f /home/ubuntu/vrsb-edge/sites/{pid}.caddy ; {_RELOAD} >/dev/null 2>&1 ; ")
+           f"rm -f {home()}/vrsb-edge/sites/{pid}.caddy ; {_RELOAD} >/dev/null 2>&1 ; ")
     if mode == "delete":
-        cmd += f"sudo rm -rf /home/ubuntu/apps/{pid} ; "
+        cmd += f"sudo rm -rf {home()}/apps/{pid} ; "
     cmd += "sudo docker image prune -f 2>&1 ; sudo docker builder prune -f 2>&1 ; df -h / | tail -1"
     code, out = await ssh(None, cmd, timeout=600, keep=2000)
     if mode == "delete":
@@ -599,31 +386,13 @@ async def prune_all() -> str:
     """Server-wide: remove stopped containers, unused images and build cache. Running projects are untouched."""
     from .hosting import _reclaimed
     if not state().get("ip"):
-        raise OracleError("There is no Oracle server yet")
+        raise OracleError("No server is selected: add one in DevOps → Servers")
     code, out = await ssh(None, "sudo docker container prune -f 2>&1 ; sudo docker image prune -af 2>&1 ; "
                                 "sudo docker builder prune -af 2>&1 ; df -h / | tail -1", timeout=600, keep=2000)
     disk = out.strip().splitlines()[-1].split() if out.strip() else []
     return f"freed {_reclaimed(out)}" + (f" · disk {disk[2]} used of {disk[1]}" if len(disk) >= 4 else "")
 
 
-def delete_vm(say=lambda m: None) -> str:
-    """Terminate the VM (and its boot disk) — frees the Always Free quota. The network is kept (it is free)."""
-    s = state()
-    if not s.get("instance"):
-        raise OracleError("There is no Oracle server to delete")
-    oci, cfg, signer = _sdk()
-    conf = {"region": s.get("region") or REGION, "tenancy": cfg.get("tenancy")}
-    comp = oci.core.ComputeClient(conf, signer=signer)
-    comp.terminate_instance(s["instance"], preserve_boot_volume=False)
-    try:
-        _wait(lambda: comp.get_instance(s["instance"]), {"TERMINATED"}, timeout=600, fail_states=frozenset())
-    except OracleError:
-        pass  # termination continues in Oracle even if we stop waiting
-    SESSION.close()
-    for k in ("instance", "ip", "shape", "ocpus", "memory", "arch", "ports", "edge"):
-        s.pop(k, None)
-    STATE.write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
-    return "server deleted — Always Free quota is free again"
 
 
 # ---------------- диагностика (только чтение) ----------------
@@ -640,12 +409,12 @@ async def diagnose() -> str:
     out = [f"VM {s.get('shape')} {s['ip']} · {time.strftime('%Y-%m-%d %H:%M:%S')}"]
     for pid, port in (s.get("ports") or {}).items():
         host = site_host(pid)
-        d = f"/home/ubuntu/apps/{pid}/.immersa_cache/deploy"
+        d = f"{home()}/apps/{pid}/.immersa_cache/deploy"
         cmds = {
             "memory and load": "free -m; uptime",
             "containers": "sudo docker ps -a --format '{{.Names}}\\t{{.Status}}\\t{{.Ports}}'",
             "edge caddy (HTTPS)": "sudo docker logs --tail 40 vrsb-edge 2>&1",
-            "site on the edge": "ls /home/ubuntu/vrsb-edge /home/ubuntu/vrsb-edge/sites; cat /home/ubuntu/vrsb-edge/Caddyfile /home/ubuntu/vrsb-edge/sites/*.caddy",
+            "site on the edge": f"ls {home()}/vrsb-edge {home()}/vrsb-edge/sites; cat {home()}/vrsb-edge/Caddyfile {home()}/vrsb-edge/sites/*.caddy",
             "project from inside the VM": f"curl -s -m 15 -o /dev/null -w 'http {port}: %{{http_code}}\\n' http://127.0.0.1:{port}/; "
                                  f"curl -sk -m 20 -o /dev/null -w 'https edge: %{{http_code}}\\n' --resolve {host}:443:127.0.0.1 https://{host}/; "
                                  f"curl -s -m 15 -o /dev/null -w 'http edge: %{{http_code}}\\n' -H 'Host: {host}' http://127.0.0.1/",

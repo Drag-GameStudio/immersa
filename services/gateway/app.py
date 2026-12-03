@@ -244,19 +244,14 @@ async def servers_prune(b: dict):
     return await call("agent", "POST", "/servers/prune", json=b, timeout=900)
 
 
-@app.post("/api/oracle/vm/delete")
-async def oracle_vm_delete():
-    return await call("agent", "POST", "/oracle/vm/delete", timeout=900)
-
-
 @app.get("/api/servers")
 async def servers():
     return await call("agent", "GET", "/servers", timeout=90)
 
 
-@app.get("/api/oracle")
+@app.get("/api/server/status")
 async def oracle_status():
-    return await call("agent", "GET", "/oracle/status", timeout=30)
+    return await call("agent", "GET", "/server/status", timeout=30)
 
 
 @app.post("/api/p/{pid}/oracle/down")
@@ -434,6 +429,77 @@ async def no_cache_static(request: Request, call_next):
     if request.url.path.endswith((".js", ".html", ".css")):
         resp.headers["Cache-Control"] = "no-store"
     return resp
+
+
+# ---------------- Servers registry (agent) ----------------
+@app.get("/api/hosts")
+async def hosts_list():
+    return await call("agent", "GET", "/hosts")
+
+
+@app.post("/api/hosts")
+async def hosts_add(b: dict):
+    return await call("agent", "POST", "/hosts", json=b, timeout=60)
+
+
+@app.post("/api/hosts/{sid}/trust")
+async def hosts_trust(sid: str):
+    return await call("agent", "POST", f"/hosts/{sid}/trust")
+
+
+@app.post("/api/hosts/{sid}/check")
+async def hosts_check(sid: str, b: dict):
+    return await call("agent", "POST", f"/hosts/{sid}/check", json=b, timeout=300)
+
+
+@app.post("/api/hosts/{sid}/setup")
+async def hosts_setup(sid: str):
+    return await call("agent", "POST", f"/hosts/{sid}/setup", timeout=60)
+
+
+@app.post("/api/hosts/{sid}/harden")
+async def hosts_harden(sid: str):
+    return await call("agent", "POST", f"/hosts/{sid}/harden", timeout=120)
+
+
+@app.post("/api/hosts/{sid}/activate")
+async def hosts_activate(sid: str):
+    return await call("agent", "POST", f"/hosts/{sid}/activate")
+
+
+@app.delete("/api/hosts/{sid}")
+async def hosts_remove(sid: str):
+    return await call("agent", "DELETE", f"/hosts/{sid}")
+
+
+@app.get("/api/p/{pid}/deploy-settings")
+async def deploy_settings(pid: str):
+    return await call("agent", "GET", f"/deploy/{pid}/settings")
+
+
+@app.post("/api/p/{pid}/deploy-settings")
+async def deploy_settings_set(pid: str, b: dict):
+    return await call("agent", "POST", f"/deploy/{pid}/settings", json={"backupBeforeDeploy": bool(b.get("backupBeforeDeploy", True))})
+
+
+@app.post("/api/p/{pid}/backup")
+async def backup_now(pid: str):
+    return await call("agent", "POST", f"/deploy/{pid}/backup", timeout=1900)
+
+
+@app.get("/api/p/{pid}/backups")
+async def backups_list(pid: str):
+    return await call("agent", "GET", f"/deploy/{pid}/backups", timeout=90)
+
+
+@app.get("/api/p/{pid}/app")
+async def app_state(pid: str):
+    return await call("agent", "GET", f"/deploy/{pid}/app", timeout=90)
+
+
+@app.post("/api/p/{pid}/app/{action}")
+async def app_action(pid: str, action: str, b: dict):
+    return await call("agent", "POST", f"/deploy/{pid}/app/{action}", json={"service": str(b.get("service") or "")}, timeout=330)
 
 
 app.mount("/", StaticFiles(directory=str(WEB)), name="web")

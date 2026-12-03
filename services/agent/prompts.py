@@ -42,20 +42,22 @@ files — where the module lives (or will live) in the project. Never invent car
 DEVOPS_SCHEMA = """{
  "currency":"USD","updated":"YYYY-MM-DD",
  "tiers":[{"id":"min","title":"Free","monthlyUsd":0,"users":"up to 1,000 a month","rps":20,"p95Ms":450,"uptime":"~99%","coldStart":"yes, up to 30 s",
-   "services":[{"card":"card id or \"vm\"","kind":"host|service|api","target":"local|oracle","provider":"Oracle Cloud","plan":"Always Free VM","priceUsd":0,"limits":"2 OCPU / 12 GB","url":"https://…/pricing"}],
+   "services":[{"card":"card id or \"vm\"","kind":"host|service|api","target":"local|server","provider":"Your server","plan":"VPS 2 vCPU / 4 GB / 80 GB","priceUsd":15,"limits":"2 vCPU / 4 GB RAM / 80 GB disk","url":"https://…/pricing"}],
    "notes":["what limits this tier"]},{"id":"mid",…},{"id":"max",…}],
  "pipeline":[{"step":"CI/CD","tool":"GitHub Actions","priceUsd":0,"note":"2,000 min/month free"}],
- "sources":[{"title":"Oracle — Always Free Resources","url":"https://docs.oracle.com/iaas/Content/FreeTier/resourceref.htm"}]
+ "sources":[{"title":"Provider price page","url":"https://…/pricing"}]
 }"""
 
-DEVOPS_RULES = """Exactly three tiers: min — $0 (This PC or Oracle Always Free), mid — sensible production for a small business,
-max — high load. Tier titles: "Free", "Standard", "Scale".
+DEVOPS_RULES = """Exactly three tiers: min — $0 on This PC OR the smallest sensible VPS (1-2 GB RAM), mid — sensible production for a small
+business, max — high load. Tier titles: "Free", "Standard", "Scale".
 """ + CATALOG + """
-Each tier's services[] carries "target" = "local" or "oracle" for the host line (from the catalog) and "kind":"host" for it.
-Paid VM sizes (mid/max): pick OCPU/RAM for the expected load and compute the price from CURRENT Oracle Ampere A1 rates
-found with web search (WebSearch/WebFetch on oracle.com); put the math in limits ("4 OCPU / 24 GB = …"). List sources.
-monthlyUsd — the sum of priceUsd of the tier's services. rps/p95Ms/users — realistic expected performance on that VM size.
-For "max" say honestly in notes that one VM has no automatic failover. Write the text in English."""
+Each tier's services[] carries "target" = "local" or "server" for the host line (from the catalog) and "kind":"host" for it.
+VPS sizes: pick vCPU / RAM / disk for the expected load and the app's memory footprint. For the price use TYPICAL CURRENT monthly
+prices of mainstream VPS providers found with web search (e.g. Hetzner Cloud, DigitalOcean, Vultr, Contabo): put the size and the
+provider you took the price from into limits ("2 vCPU / 4 GB / 80 GB ≈ $15, Hetzner CX22"). The user may use any provider; the
+price is an estimate. List sources.
+monthlyUsd — the sum of priceUsd of the tier's services. rps/p95Ms/users — realistic expected performance on that VPS size.
+For "max" say honestly in notes that one server has no automatic failover. Write the text in English."""
 
 PLAN_RULE = """PLAN MODE. You change nothing right now: no file edits, no commands that change the system, and NO stack-json/logic-json/devops-json blocks.
 • If the message is a question or discussion that needs no changes, just answer (briefly, up to ~6 sentences).
