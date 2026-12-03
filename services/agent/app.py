@@ -23,6 +23,7 @@ from . import deploy as D
 from . import hosting as H
 from . import oracle as O
 from . import devtool as DT
+from . import catalog as CAT
 from .runner import ClaudeError, Run, kill_tree, run_claude, running, set_busy
 
 app = make_app("agent")
@@ -122,11 +123,17 @@ def norm_devops(dv: dict) -> dict:
         if not isinstance(t, dict):
             continue
         svcs = [s for s in t.get("services") or [] if isinstance(s, dict)]
+        for s in svcs:  # only catalog hosts are launchable; APIs are usage costs and pass through
+            s["verified"] = s.get("kind") == "api" or CAT.is_verified(s.get("provider", ""))
         total = sum(float(s.get("priceUsd") or 0) for s in svcs)
         tiers.append({**t, "services": svcs, "monthlyUsd": round(float(t.get("monthlyUsd") if t.get("monthlyUsd") is not None else total), 2)})
     order = {"min": 0, "mid": 1, "max": 2}
     tiers.sort(key=lambda t: order.get(t.get("id"), 9))
-    return {**dv, "tiers": tiers[:3], "updatedAt": int(time.time() * 1000)}
+    for t in tiers:
+        host = next((s for s in t["services"] if s.get("target") in ("local", "oracle")), None)
+        t["target"] = (host or {}).get("target") or ("oracle" if any("oracle" in (s.get("provider") or "").lower() for s in t["services"]) else None)
+        t["unverified"] = [s.get("provider") for s in t["services"] if not s["verified"]]
+    return {**dv, "tiers": tiers[:3], "catalog": CAT.CHECKED, "updatedAt": int(time.time() * 1000)}
 
 
 async def apply_blocks(pid: str, blocks: dict) -> list[str]:
@@ -692,7 +699,11 @@ async def hosting_status(pid: str):
     """Жива ли публичная ссылка (после перезагрузки ПК её нет — нужно «Поднять» ещё раз)."""
     p = await project(pid)
     w = Path(p["workDir"]) / ".immersa_cache" / "deploy"
-    return {"tunnel": bool(await asyncio.to_thread(H.tunnel_pid, w))}
+    up = None  # real container state, not the saved one (the PC may have restarted)
+    if (w / "docker-compose.yml").exists() and H.docker_exe() and await H.docker_ready():
+        code, out = await H.sh(None, H.compose_args(w, pid, "ps", "-q"), w, timeout=30)
+        up = code == 0 and bool(out.strip())
+    return {"tunnel": bool(await asyncio.to_thread(H.tunnel_pid, w)), "running": up}
 
 
 @app.post("/deploy/{pid}/down")
@@ -709,6 +720,87 @@ async def hosting_down(pid: str):
     except ServiceError:
         pass
     await activity(pid, "docker", "info", "hosting stopped: " + msg)
+    return {"ok": True, "message": msg}
+
+
+class CleanIn(BaseModel):
+    target: str
+    mode: str  # free | delete
+
+
+@app.get("/catalog")
+async def catalog():
+    return CAT.public()
+
+
+@app.post("/deploy/{pid}/cleanup")
+async def deploy_cleanup(pid: str, b: CleanIn):
+    """Free up space ("free": containers + images, data kept) or delete the deployment ("delete": data too).
+    Project files and .immersa_cache are never touched."""
+    if b.target not in ("local", "oracle") or b.mode not in ("free", "delete"):
+        raise AppError(400, "Unknown target or mode")
+    if pid in running:
+        raise AppError(409, "Claude is working — press Stop first")
+    p = await project(pid)
+    try:
+        if b.target == "local":
+            msg = await H.cleanup(Path(p["workDir"]) / ".immersa_cache" / "deploy", pid, b.mode)
+        else:
+            msg = await O.cleanup(pid, b.mode)
+    except O.OracleError as e:
+        raise AppError(400, str(e))
+    d = (p.get("meta") or {}).get("deploy") or {}
+    if b.target == "local":
+        await set_deploy(pid, "docker", {**(d.get("docker") or {}), "running": False, **({"url": "", "publicUrl": ""} if b.mode == "delete" else {})})
+        await set_deploy(pid, "cloud", {"urls": [], "mode": "off"})
+    else:
+        od = d.get("oracle") or {}
+        await set_deploy(pid, "oracle", {**od, "running": False, **({"url": "", "deleted": True} if b.mode == "delete" else {})})
+    await activity(pid, b.target if b.target == "oracle" else "docker", "info", msg)
+    return {"ok": True, "message": msg}
+
+
+class PruneIn(BaseModel):
+    target: str
+
+
+@app.post("/servers/prune")
+async def servers_prune(b: PruneIn):
+    """Server-wide cleanup of unused images, stopped containers and build cache. Running apps keep working."""
+    try:
+        if b.target == "oracle":
+            return {"ok": True, "message": await O.prune_all()}
+        exe = H.docker_exe()
+        if not exe or not await H.docker_ready():
+            return {"ok": True, "message": "Docker isn't running — nothing to free"}
+        out = ""
+        for args in ([exe, "container", "prune", "-f"], [exe, "image", "prune", "-af"], [exe, "builder", "prune", "-af"]):
+            _, o = await H.sh(None, args, Path.home(), timeout=600)
+            out += "\n" + o
+        return {"ok": True, "message": "freed " + H._reclaimed(out)}
+    except O.OracleError as e:
+        raise AppError(400, str(e))
+
+
+@app.post("/oracle/vm/delete")
+async def oracle_vm_delete():
+    if running:
+        raise AppError(409, "Claude is working — press Stop first")
+    try:
+        msg = await asyncio.to_thread(O.delete_vm)
+    except O.OracleError as e:
+        raise AppError(400, str(e))
+    except Exception as e:  # oci SDK errors (expired sign-in etc.)
+        raise AppError(400, f"Oracle refused: {str(e)[:300]}. Sign in again with Go live → Oracle, then retry.")
+    lst = await call("projects", "GET", "/projects")
+    for pr in lst.get("projects", lst) if isinstance(lst, dict) else lst:
+        try:
+            full = await project(pr["id"])
+            od = ((full.get("meta") or {}).get("deploy") or {}).get("oracle")
+            if od:
+                await set_deploy(pr["id"], "oracle", {**od, "running": False, "url": "", "deleted": True})
+        except (ServiceError, KeyError):
+            pass
     return {"ok": True, "message": msg}
 
 
@@ -739,6 +831,8 @@ async def start_run(b: RunIn):
         raise AppError(409, f"Project folder not found: {p['workDir']}. If you moved it, choose the new location in ⚙ on the PC.")
     if b.kind == "chat" and not (b.text or "").strip():
         raise AppError(400, "Empty message")
+    if b.kind == "cloud":  # old multi-cloud flow used unverified providers — Oracle is the verified always-on host
+        b.kind = "oracle"
     if b.kind in ("docker", "deploy", "cloud", "oracle"):
         reason = deploy_block(p, b.kind)
         if reason:

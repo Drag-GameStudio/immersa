@@ -229,6 +229,26 @@ async def test_deployed(pid: str, target: str):
     return await call("agent", "POST", "/runs", json={"pid": pid, "kind": "test", "text": target})
 
 
+@app.get("/api/catalog")
+async def catalog():
+    return await call("agent", "GET", "/catalog", timeout=10)
+
+
+@app.post("/api/p/{pid}/cleanup")
+async def deploy_cleanup(pid: str, b: dict):
+    return await call("agent", "POST", f"/deploy/{pid}/cleanup", json=b, timeout=900)
+
+
+@app.post("/api/servers/prune")
+async def servers_prune(b: dict):
+    return await call("agent", "POST", "/servers/prune", json=b, timeout=900)
+
+
+@app.post("/api/oracle/vm/delete")
+async def oracle_vm_delete():
+    return await call("agent", "POST", "/oracle/vm/delete", timeout=900)
+
+
 @app.get("/api/servers")
 async def servers():
     return await call("agent", "GET", "/servers", timeout=90)

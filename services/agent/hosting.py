@@ -336,3 +336,36 @@ async def down(w: Path, pid: str) -> str:
         code, out = await sh(None, compose_args(w, pid, "down"), w, timeout=180)
         return "containers stopped" if code == 0 else out[-300:]
     return "link closed"
+
+
+# ---------------- free up / delete ----------------
+_RECLAIM = re.compile(r"Total reclaimed space:\s*([\d.]+\s*[kKMGT]?B)")
+
+
+def _reclaimed(text: str) -> str:
+    units = {"B": 1, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12}
+    total = 0.0
+    for m in _RECLAIM.finditer(text):
+        num = re.match(r"([\d.]+)\s*([kKMGT]?B)", m.group(1))
+        if num:
+            total += float(num.group(1)) * units.get(num.group(2).upper(), 1)
+    return f"{total / 1e9:.2f} GB" if total >= 1e8 else f"{total / 1e6:.0f} MB"
+
+
+async def cleanup(w: Path, pid: str, mode: str) -> str:
+    """mode "free": remove containers + built images, keep data volumes and all files.
+    mode "delete": also remove volumes (database data). Project files and .immersa_cache are never touched."""
+    stop_tunnel(w)
+    exe = docker_exe()
+    if not exe or not await docker_ready():
+        return "Docker isn't running — nothing to free"
+    out = ""
+    if (w / "docker-compose.yml").exists():
+        extra = ["--remove-orphans", "--rmi", "all"] + (["-v"] if mode == "delete" else [])
+        code, o = await sh(None, compose_args(w, pid, "down", *extra), w, timeout=300)
+        out += o
+    for args in ([exe, "image", "prune", "-f"], [exe, "builder", "prune", "-f"]):
+        _, o = await sh(None, args, w, timeout=300)
+        out += "\n" + o
+    what = "containers and images removed, data kept" if mode == "free" else "containers, images and data volumes removed"
+    return f"{what} · freed {_reclaimed(out)}"

@@ -7,6 +7,10 @@ import re
 from shared.config import FULL_ACCESS, HOME
 from shared.schemas import for_ai
 
+from .catalog import prompt_block as _catalog
+
+CATALOG = _catalog()
+
 SCHEMA = """{
  "title":"short name","summary":"2–3 sentences: what it is and who it is for",
  "cards":[{"id":"kebab-id","layer":0,"category":"platform|frontend|backend|database|engine|ai|auth|hosting|tools|assets|other","name":"technology","why":"one sentence","alternatives":["…","…"]}],
@@ -38,21 +42,20 @@ files — where the module lives (or will live) in the project. Never invent car
 DEVOPS_SCHEMA = """{
  "currency":"USD","updated":"YYYY-MM-DD",
  "tiers":[{"id":"min","title":"Free","monthlyUsd":0,"users":"up to 1,000 a month","rps":20,"p95Ms":450,"uptime":"~99%","coldStart":"yes, up to 30 s",
-   "services":[{"card":"card id","provider":"Oracle Cloud","plan":"Always Free VM","priceUsd":0,"limits":"1 GB RAM","url":"https://…/pricing"}],
+   "services":[{"card":"card id or \"vm\"","kind":"host|service|api","target":"local|oracle","provider":"Oracle Cloud","plan":"Always Free VM","priceUsd":0,"limits":"2 OCPU / 12 GB","url":"https://…/pricing"}],
    "notes":["what limits this tier"]},{"id":"mid",…},{"id":"max",…}],
  "pipeline":[{"step":"CI/CD","tool":"GitHub Actions","priceUsd":0,"note":"2,000 min/month free"}],
- "sources":[{"title":"Render — Pricing","url":"https://render.com/pricing"}]
+ "sources":[{"title":"Oracle — Always Free Resources","url":"https://docs.oracle.com/iaas/Content/FreeTier/resourceref.htm"}]
 }"""
 
-DEVOPS_RULES = """Exactly three tiers: min — TARGET $0 (free plans and free tiers only; if something can't be free, explain in notes and use the lowest price),
-mid — sensible production for a small business, max — high load and fault tolerance. Tier titles: "Free", "Standard", "Scale".
-Prices must be CURRENT: look them up with web search (WebSearch/WebFetch) on official pricing pages, in USD per month, and list sources.
-monthlyUsd — the sum of priceUsd of the tier's services. rps/p95Ms/users — realistic expected performance for this architecture on these plans.
-services — every architecture card that needs hosting or a paid service (DB, storage, CDN, AI API, email, monitoring).
-Consider how Immersa actually deploys (buttons in the DevOps world): the whole docker-compose on the user's PC
-(Cloudflare Quick Tunnel, $0, runs while the PC is on) or on a free Oracle Cloud Always Free VM ($0; ARM A1 or AMD E2.1.Micro
-with 1 GB — check the current limits). For min prefer this "everything on one VM" option over a scatter of free tiers
-that sleep or delete data (mention that in limits). Write the text in English."""
+DEVOPS_RULES = """Exactly three tiers: min — $0 (This PC or Oracle Always Free), mid — sensible production for a small business,
+max — high load. Tier titles: "Free", "Standard", "Scale".
+""" + CATALOG + """
+Each tier's services[] carries "target" = "local" or "oracle" for the host line (from the catalog) and "kind":"host" for it.
+Paid VM sizes (mid/max): pick OCPU/RAM for the expected load and compute the price from CURRENT Oracle Ampere A1 rates
+found with web search (WebSearch/WebFetch on oracle.com); put the math in limits ("4 OCPU / 24 GB = …"). List sources.
+monthlyUsd — the sum of priceUsd of the tier's services. rps/p95Ms/users — realistic expected performance on that VM size.
+For "max" say honestly in notes that one VM has no automatic failover. Write the text in English."""
 
 PLAN_RULE = """PLAN MODE. You change nothing right now: no file edits, no commands that change the system, and NO stack-json/logic-json/devops-json blocks.
 • If the message is a question or discussion that needs no changes, just answer (briefly, up to ~6 sentences).

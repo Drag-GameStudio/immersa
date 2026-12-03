@@ -567,6 +567,65 @@ async def take_down(pid: str) -> str:
     return "stopped on Oracle" if code == 0 else out[-300:]
 
 
+_RELOAD = "sudo docker exec vrsb-edge caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile"
+
+
+async def cleanup(pid: str, mode: str) -> str:
+    """Free space on the VM. "free": containers + images go, data volumes and uploaded files stay.
+    "delete": the project is removed from the VM completely (containers, images, volumes, files, HTTPS site)."""
+    from .hosting import _reclaimed
+    s = state()
+    if not s.get("ip"):
+        raise OracleError("There is no Oracle server yet")
+    port = (s.get("ports") or {}).get(pid, 0)
+    rmi = "all"
+    cmd = (f"( {compose_cmd(pid, port, 'down', '--remove-orphans', '--rmi', rmi, *(['-v'] if mode == 'delete' else []))} ) 2>&1 ; "
+           f"rm -f /home/ubuntu/vrsb-edge/sites/{pid}.caddy ; {_RELOAD} >/dev/null 2>&1 ; ")
+    if mode == "delete":
+        cmd += f"sudo rm -rf /home/ubuntu/apps/{pid} ; "
+    cmd += "sudo docker image prune -f 2>&1 ; sudo docker builder prune -f 2>&1 ; df -h / | tail -1"
+    code, out = await ssh(None, cmd, timeout=600, keep=2000)
+    if mode == "delete":
+        ports = dict(s.get("ports") or {})
+        ports.pop(pid, None)
+        save_state(ports=ports)
+    disk = out.strip().splitlines()[-1].split() if out.strip() else []
+    free = f" · disk {disk[2]} used of {disk[1]}" if len(disk) >= 4 else ""
+    what = "containers and images removed, data kept" if mode == "free" else "project removed from the server"
+    return f"{what} · freed {_reclaimed(out)}{free}"
+
+
+async def prune_all() -> str:
+    """Server-wide: remove stopped containers, unused images and build cache. Running projects are untouched."""
+    from .hosting import _reclaimed
+    if not state().get("ip"):
+        raise OracleError("There is no Oracle server yet")
+    code, out = await ssh(None, "sudo docker container prune -f 2>&1 ; sudo docker image prune -af 2>&1 ; "
+                                "sudo docker builder prune -af 2>&1 ; df -h / | tail -1", timeout=600, keep=2000)
+    disk = out.strip().splitlines()[-1].split() if out.strip() else []
+    return f"freed {_reclaimed(out)}" + (f" · disk {disk[2]} used of {disk[1]}" if len(disk) >= 4 else "")
+
+
+def delete_vm(say=lambda m: None) -> str:
+    """Terminate the VM (and its boot disk) — frees the Always Free quota. The network is kept (it is free)."""
+    s = state()
+    if not s.get("instance"):
+        raise OracleError("There is no Oracle server to delete")
+    oci, cfg, signer = _sdk()
+    conf = {"region": s.get("region") or REGION, "tenancy": cfg.get("tenancy")}
+    comp = oci.core.ComputeClient(conf, signer=signer)
+    comp.terminate_instance(s["instance"], preserve_boot_volume=False)
+    try:
+        _wait(lambda: comp.get_instance(s["instance"]), {"TERMINATED"}, timeout=600, fail_states=frozenset())
+    except OracleError:
+        pass  # termination continues in Oracle even if we stop waiting
+    SESSION.close()
+    for k in ("instance", "ip", "shape", "ocpus", "memory", "arch", "ports", "edge"):
+        s.pop(k, None)
+    STATE.write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
+    return "server deleted — Always Free quota is free again"
+
+
 # ---------------- диагностика (только чтение) ----------------
 DIAG_REQ = OCI_DIR / "diag.request"
 REPAIR_REQ = OCI_DIR / "repair.request"
