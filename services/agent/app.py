@@ -243,7 +243,36 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
             await say(msgb)
         env = DT.tool_env(pid, target)
         report, display, dj, rep = "", "", {}, None
-        for attempt in (1, 2):
+        quick = None
+        if not local:
+            od0 = (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {})
+            prev_rel = ((DT.load(w).get("targets") or {}).get("oracle") or {}).get("release")
+            quick = await asyncio.to_thread(R.plan, p, w, prev_rel, bool(od0.get("ok") and not od0.get("deleted")))
+            if quick["ai"]:
+                quick = None
+        if quick:
+            await say(f"Update plan: {quick['title']}")
+            for st in quick["steps"]:
+                await say("• " + st)
+            h = DT.Holder()
+            run.subs.append(h)
+            code, out = await DT.oracle_up(p, t, [], h, on_line, build=quick["kind"] in ("rebuild",))
+            check_stop()
+            if code == 0:
+                await say("testing: containers, health, endpoints, logs, memory…")
+                live = LiveTest(pid, target)
+                try:
+                    rep = await DT.test(t, public=False, progress=live)
+                finally:
+                    await live.end(rep)
+                await say(DT.report_text(rep).splitlines()[0])
+            if code != 0 or not rep["ok"]:
+                report = out if code != 0 else DT.report_text(rep)
+                await say("the update script failed — handing the problem to Claude…")
+                rep = None
+            else:
+                dj = {"services": od0.get("services") or [], "notes": od0.get("notes") or []}
+        for attempt in (1, 2) if rep is None else ():
             check_stop()
             await say("Claude is writing the files and starting the containers with immersa-devops…" if attempt == 1
                       else "Claude is reading the test report and fixing…")
@@ -294,6 +323,8 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
             await say("getting an HTTPS certificate (Let's Encrypt)…")
         DT.save_target(w, target, port=port, url=url, deployedAt=int(time.time() * 1000),
                        server=("" if local else f"{O.state().get('shape')} · {O.state().get('ip')}"))
+        if not local:
+            DT.save_target(w, target, release=await asyncio.to_thread(R.manifest, p, w))
         if url:
             await H.wait_http(url, 150, stopped)
         await say("final test including the public address…")
@@ -474,6 +505,35 @@ async def cloud_run(run: Run, p: dict, pl: dict) -> None:
     await message(pid, "assistant", (display or "Done") + (f"\n\n{urls}" if urls else ""), {"deploy": "cloud"}, run)
 
 
+def save_images(p: dict, images: list[dict]) -> list[str]:
+    """Фото из чата → <проект>/.immersa_cache/attach/*.jpg; Claude открывает их инструментом Read. Хранится не больше 40 последних."""
+    import base64
+    out = []
+    d = Path(p["workDir"]) / ".immersa_cache" / "attach"
+    for n, im in enumerate(images[:4]):
+        data = str(im.get("data") or "")
+        if not data.startswith("data:image/") or "," not in data:
+            continue
+        head, raw = data.split(",", 1)
+        ext = "png" if "png" in head else "jpg"
+        try:
+            blob = base64.b64decode(raw, validate=False)
+        except Exception:
+            continue
+        if not blob or len(blob) > 12_000_000:
+            continue
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / f"{int(time.time() * 1000)}-{n + 1}.{ext}"
+        f.write_bytes(blob)
+        out.append(f".immersa_cache/attach/{f.name}")
+    if d.exists():
+        old = sorted(d.glob("*"), key=lambda x: x.stat().st_mtime)[:-40]
+        for x in old:
+            try: x.unlink()
+            except OSError: pass
+    return out
+
+
 async def save_plan(pid: str, kind: str, request: str, plan: str, card_id: str | None = None, blocks: dict | None = None) -> str:
     plan_id = new_id(6)
     await set_meta(pid, "plan", {"id": plan_id, "kind": kind, "request": request, "plan": plan, "cardId": card_id,
@@ -488,8 +548,14 @@ async def execute(run: Run, b: "RunIn") -> None:
     try:
         p = await project(pid, chat=10 if kind == "chat" else 0)
         if kind == "chat":
-            await message(pid, "user", b.text or "")
-            res = await run_claude(run, p, plan_prompt(p, b.text or "", b.cardId) + recent_chat(p), "read", model=FAST)
+            paths = await asyncio.to_thread(save_images, p, b.images or [])
+            shown = b.text or ("📷" if paths else "")
+            await message(pid, "user", shown, {"images": [i.get("thumb") for i in (b.images or [])[:4] if str(i.get("thumb") or "").startswith("data:image/")]} if paths else None)
+            ask = (b.text or "").strip() or "Look at the attached photo(s) and tell me what you see that matters for this project."
+            if paths:
+                ask += ("\n\n[The user attached " + str(len(paths)) + " photo(s). Open each with the Read tool and look at it before answering:\n"
+                        + "\n".join("- " + x for x in paths) + "]")
+            res = await run_claude(run, p, plan_prompt(p, ask, b.cardId) + recent_chat(p), "read", model=FAST)
             display, blocks, errs, plan = extract_blocks(res)
             if plan or blocks:
                 if not plan:  # Claude сразу прислал изменения — превращаем их в план, применим после подтверждения
@@ -618,6 +684,7 @@ class RunIn(BaseModel):
     text: str | None = None
     cardId: str | None = None
     planId: str | None = None
+    images: list[dict] | None = None
 
 
 TITLES = {"chat": "Claude is planning", "approve": "Running the plan", "spec": "Writing the spec", "implement": "Preparing an implementation plan",
@@ -817,7 +884,7 @@ async def start_run(b: RunIn):
     p = await project(b.pid)
     if p.get("missing"):
         raise AppError(409, f"Project folder not found: {p['workDir']}. If you moved it, choose the new location in ⚙ on the PC.")
-    if b.kind == "chat" and not (b.text or "").strip():
+    if b.kind == "chat" and not (b.text or "").strip() and not b.images:
         raise AppError(400, "Empty message")
     if b.kind == "cloud":  # old multi-cloud flow used unverified providers — only your own server is launchable
         b.kind = "oracle"
@@ -1041,3 +1108,13 @@ async def app_action(pid: str, action: str, b: AppActIn):
     msg = {"start": "started", "stop": "stopped", "restart": "restarted"}[action] + f": {what}"
     await activity(pid, "oracle", "info", msg)
     return {"ok": True, "message": msg}
+
+
+@app.get("/deploy/{pid}/plan")
+async def deploy_plan(pid: str):
+    """Mini plan of the next update on the selected server: what changed and whether a script or the AI will run."""
+    p = await project(pid)
+    t = DT.target_of(p, "oracle")
+    od = (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {})
+    prev = ((DT.load(t.w).get("targets") or {}).get("oracle") or {}).get("release")
+    return await asyncio.to_thread(R.plan, p, t.w, prev, bool(od.get("ok") and not od.get("deleted")))

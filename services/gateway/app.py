@@ -314,9 +314,10 @@ async def chat(pid: str, request: Request):
     if not text and b.get("audio"):
         await activity(pid, "stt", "info", "transcribing speech…")
         text = (await call("speech", "POST", "/stt", json={"audio": b["audio"]}, timeout=90))["text"]
-    if not text:
+    images = [i for i in (b.get("images") or []) if isinstance(i, dict) and str(i.get("data") or "").startswith("data:image/")][:4]
+    if not text and not images:
         raise AppError(400, "Empty message")
-    await call("agent", "POST", "/runs", json={"pid": pid, "kind": "chat", "text": text, "cardId": b.get("cardId")})
+    await call("agent", "POST", "/runs", json={"pid": pid, "kind": "chat", "text": text, "cardId": b.get("cardId"), "images": images or None}, timeout=60)
     return {"ok": True, "text": text}
 
 
@@ -500,6 +501,11 @@ async def app_state(pid: str):
 @app.post("/api/p/{pid}/app/{action}")
 async def app_action(pid: str, action: str, b: dict):
     return await call("agent", "POST", f"/deploy/{pid}/app/{action}", json={"service": str(b.get("service") or "")}, timeout=330)
+
+
+@app.get("/api/p/{pid}/deploy-plan")
+async def deploy_plan(pid: str):
+    return await call("agent", "GET", f"/deploy/{pid}/plan", timeout=90)
 
 
 app.mount("/", StaticFiles(directory=str(WEB)), name="web")

@@ -485,7 +485,7 @@ HELP = """immersa-devops — manage this project's deployment (one command per c
   down                 stop and remove containers (data volumes are kept)"""
 
 
-async def oracle_up(p: dict, t: "Target", rest: list[str], holder, on_line) -> tuple[int, str]:
+async def oracle_up(p: dict, t: "Target", rest: list[str], holder, on_line, build: bool = True) -> tuple[int, str]:
     """Release on the selected server: snapshot of the running version → upload files → BUILD ON THIS PC → ship changed images
     over SSH → start without building → wait up to 60 s for health → on failure roll back to the previous version."""
     pid = t.pid
@@ -497,7 +497,9 @@ async def oracle_up(p: dict, t: "Target", rest: list[str], holder, on_line) -> t
     await t.sync(holder)
     await O.ensure_firewall()
     up = ["up", "-d", "--no-build", "--remove-orphans", *rest]
-    if await H.docker_ready():
+    if not build:
+        say("settings only: no rebuild, containers are recreated from the existing images")
+    elif await H.docker_ready():
         say("building the images on this PC…")
         code, out, imgs = await R.local_build(t.w, pid, t.port, holder, on_line)
         if code != 0:

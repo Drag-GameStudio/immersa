@@ -6,13 +6,17 @@ Everything remote goes through oracle.py (the active, registered server). Docker
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import os
 import re
 import shlex
 import subprocess
 import threading
 import time
 import zlib
+
+from pathlib import Path
 
 from . import hosting as H
 from . import oracle as O
@@ -246,3 +250,126 @@ async def backups(pid: str) -> list[dict]:
         if m:
             res.append({"id": f"{m.group(1)}-{m.group(2)}", "at": m.group(1), "label": m.group(2), "kb": int(m.group(3))})
     return res
+
+
+# ---------------- what changed since the last release → the update plan ----------------
+IGN_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".next", "dist", "build", ".cache", ".pytest_cache", ".mypy_cache",
+            ".turbo", ".idea", ".vscode", "coverage", ".vrsb", "backups", ".immersa_cache", "target", ".gradle", "bin", "obj"}
+DEPLOY_SKIP = {"devops.json", "tests.json", "checks.json", "DEVOPS.md", ".gitignore", "secrets.json", "tunnel.log", "tunnel.pid"}
+MAX_HASH = 25 * 1024 * 1024
+
+
+def _sha(path: Path) -> str:
+    h = hashlib.sha1()
+    try:
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+    except OSError:
+        return ""
+    return h.hexdigest()
+
+
+def _walk(root: Path, skip_dirs=IGN_DIRS):
+    for dp, dns, fns in os.walk(root):
+        dns[:] = [d for d in dns if d not in skip_dirs]
+        for fn in fns:
+            fp = Path(dp) / fn
+            try:
+                if fp.stat().st_size <= MAX_HASH:
+                    yield fp
+            except OSError:
+                continue
+
+
+def compose_services(w: Path) -> list[str]:
+    """Top-level service names of docker-compose.yml (no docker or PyYAML needed)."""
+    for name in ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"):
+        f = w / name
+        if f.exists():
+            break
+    else:
+        return []
+    names, inside, indent = [], False, None
+    for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not inside:
+            inside = line.rstrip() == "services:"
+            continue
+        if not line.startswith(" "):
+            break  # next top-level key
+        cur = len(line) - len(line.lstrip())
+        indent = cur if indent is None else indent
+        m = re.match(r"^\s+([A-Za-z0-9_.-]+):\s*(#.*)?$", line)
+        if m and cur == indent:
+            names.append(m.group(1))
+    return names
+
+
+def manifest(p: dict, w: Path) -> dict:
+    """Fingerprint of what was released: code files, env files, deploy files (compose/Dockerfiles), services, architecture cards."""
+    root = Path(p["workDir"])
+    code, env, deploy = {}, {}, {}
+    for fp in _walk(root):
+        rel = fp.relative_to(root).as_posix()
+        (env if fp.name.startswith(".env") else code)[rel] = _sha(fp)
+    for fp in _walk(w, skip_dirs=IGN_DIRS - {".immersa_cache"}):
+        rel = fp.relative_to(w).as_posix()
+        if fp.name == ".env":
+            env["deploy/.env"] = _sha(fp)
+        elif fp.name not in DEPLOY_SKIP and not fp.name.endswith((".log", ".pid")):
+            deploy[rel] = _sha(fp)
+    cards = sorted(c.get("id") for c in ((p.get("board") or {}).get("cards") or []) if c.get("id"))
+    return {"code": code, "env": env, "deploy": deploy, "services": compose_services(w), "cards": cards, "at": int(time.time() * 1000)}
+
+
+def _diff(old: dict, new: dict) -> tuple[list[str], list[str], list[str]]:
+    added = sorted(k for k in new if k not in old)
+    removed = sorted(k for k in old if k not in new)
+    changed = sorted(k for k in new if k in old and new[k] != old[k])
+    return added, removed, changed
+
+
+def plan(p: dict, w: Path, prev: dict | None, deployed: bool) -> dict:
+    """Classify the update: 'first' | 'none' | 'config' | 'rebuild' | 'services'. Only 'first' and 'services' need the AI."""
+    now = manifest(p, w)
+    has_prev = bool(prev and (prev.get("code") or prev.get("deploy")))
+    if deployed and not has_prev and now["services"] and any((w / n).exists() for n in ("docker-compose.yml", "docker-compose.yaml", "compose.yml")):
+        # Released before update plans existed: the Docker setup is already there, so no AI — rebuild everything with a script
+        return {"kind": "rebuild", "label": "2", "ai": False, "title": "Rebuild and restart (script, no AI) — no earlier snapshot of this app",
+                "steps": ["The existing Dockerfiles and docker-compose.yml are reused", "Images are rebuilt on this PC and only changed images are sent",
+                          "Containers are restarted, 60 s health check, automatic rollback"],
+                "changes": {"code": ["all (no earlier snapshot)"]}, "services": now["services"]}
+    if not deployed or not has_prev:
+        return {"kind": "first", "label": "", "ai": True, "title": "First release",
+                "steps": ["Claude writes the Dockerfiles and docker-compose.yml", "Images are built on this PC and sent to the server",
+                          "Start, 60 s health check, automatic rollback"], "changes": {}, "services": now["services"]}
+    ca, cr, cc = _diff(prev.get("code") or {}, now["code"])
+    ea, er, ec = _diff(prev.get("env") or {}, now["env"])
+    da, dr, dc = _diff(prev.get("deploy") or {}, now["deploy"])
+    old_s, new_s = prev.get("services") or [], now["services"]
+    s_add, s_rem = sorted(set(new_s) - set(old_s)), sorted(set(old_s) - set(new_s))
+    c_add, c_rem = sorted(set(now["cards"]) - set(prev.get("cards") or [])), sorted(set(prev.get("cards") or []) - set(now["cards"]))
+    build_files = [f for f in da + dr + dc if re.search(r"(^|/)(Dockerfile[^/]*|\.dockerignore)$", f)]
+    compose_files = [f for f in da + dr + dc if f not in build_files]
+    changes = {"config": sorted(ea + er + ec), "code": (ca + cr + cc), "build": build_files, "compose": compose_files,
+               "servicesAdded": s_add, "servicesRemoved": s_rem, "cardsAdded": c_add, "cardsRemoved": c_rem}
+    if s_add or s_rem or c_add or c_rem:
+        parts = ([f"new services: {', '.join(s_add)}"] if s_add else []) + ([f"removed services: {', '.join(s_rem)}"] if s_rem else []) + \
+                ([f"new in the architecture: {', '.join(c_add)}"] if c_add else []) + ([f"removed from the architecture: {', '.join(c_rem)}"] if c_rem else [])
+        return {"kind": "services", "label": "3", "ai": True, "title": "Services added or removed — the AI updates the Docker setup",
+                "steps": ["Claude updates the Dockerfiles and docker-compose.yml for " + "; ".join(parts), "Images are built on this PC and sent to the server",
+                          "Start, 60 s health check, automatic rollback"], "changes": changes, "services": new_s}
+    if cc or ca or cr or build_files:
+        return {"kind": "rebuild", "label": "2", "ai": False, "title": "Code changed — rebuild and restart (script, no AI)",
+                "steps": [f"{len(ca + cr + cc)} code file(s) changed" + (f", {len(build_files)} Dockerfile(s)" if build_files else ""),
+                          "Images are rebuilt on this PC (unchanged layers come from cache) and only changed images are sent",
+                          "Containers are restarted, 60 s health check, automatic rollback"], "changes": changes, "services": new_s}
+    if ea or er or ec or compose_files:
+        return {"kind": "config", "label": "1", "ai": False, "title": "Settings changed — no rebuild (script, no AI)",
+                "steps": ["Only configuration changed: " + ", ".join((ea + er + ec + compose_files)[:6]),
+                          "New settings are uploaded, affected containers are recreated from the existing images",
+                          "60 s health check, automatic rollback"], "changes": changes, "services": new_s}
+    return {"kind": "none", "label": "", "ai": False, "title": "Nothing changed since the last release",
+            "steps": ["The same version will be started again (script, no AI)"], "changes": changes, "services": new_s}
