@@ -1,6 +1,6 @@
 """DevOps = поднять контейнеры. Бесплатно, без аккаунтов, без карты.
 
-1. Claude (sonnet) только пишет Dockerfile'ы и docker-compose.yml в папке data/deploy/<проект> (оригинал не трогаем).
+1. Claude (sonnet) только пишет Dockerfile'ы и docker-compose.yml в папке проекта .immersa_cache/deploy (код проекта не трогаем).
 2. Само приложение (не Claude) запускает Docker Desktop, делает `docker compose up -d --build` и проверяет, что сайт отвечает.
    Не поднялось — логи уходят Claude, он чинит файлы, ещё попытка (до 3 раз).
 3. Публичная ссылка — Cloudflare Quick Tunnel (trycloudflare.com): аккаунт не нужен, программа cloudflared
@@ -36,8 +36,10 @@ GITIGNORE = ".env\nsecrets.json\ntunnel.log\ntunnel.pid\n"
 
 
 def deploy_dir(p: dict) -> Path:
-    """Всё для запуска — в папке самого проекта, в подпапке deploy/. Код проекта не трогаем, внутри VR Stack Builder ничего не создаём."""
-    w = Path(p["workDir"]) / "deploy"
+    """Всё для запуска — в папке самого проекта, в .immersa_cache/deploy. Код проекта не трогаем, внутри VR Stack Builder ничего не создаём."""
+    from shared import projcache as PC
+    PC.ensure(p["workDir"])
+    w = PC.cache_dir(p["workDir"]) / "deploy"
     w.mkdir(parents=True, exist_ok=True)
     gi = w / ".gitignore"
     if not gi.exists():
@@ -64,7 +66,7 @@ def compose_prompt(p: dict, w: Path, report: str = "", target: str = "") -> str:
     return f"""[VR Stack Builder · DevOps] Отвечай по-русски, коротко. Модель — ты, DevOps-инженер.
 Задача: поднять проект «{p['title']}» в контейнерах и довести до зелёного теста. Компоненты: {cards}
 Куда: {target}
-Текущая папка: {w} — подпапка deploy/ внутри проекта. Код проекта — в родительской папке (..): читай, но НЕ меняй.
+Текущая папка: {w} — это .immersa_cache/deploy внутри проекта. Код проекта — в корне проекта (../..): читай, но НЕ меняй.
 Писать можно только в эту папку. Всё прочее делает инструмент.
 {again}
 ИНСТРУМЕНТ — команда `vrsb-devops` (Bash). Правило: ОДНА команда за вызов, без &&, ;, |, перенаправлений и переменных перед командой.
@@ -76,13 +78,13 @@ def compose_prompt(p: dict, w: Path, report: str = "", target: str = "") -> str:
 Docker и docker compose напрямую не запускай — только через vrsb-devops.
 
 ПОРЯДОК
-1. Изучи код (..): сервисы, порты, переменные окружения, команды сборки и запуска, миграции, куда фронт ходит за API.
+1. Изучи код (../..): сервисы, порты, переменные окружения, команды сборки и запуска, миграции, куда фронт ходит за API.
 2. Напиши файлы (ниже). 3. vrsb-devops config → up → test. 4. Пока test не зелёный: logs → исправь файлы → up → test (до 6 циклов).
 5. Обнови раздел «## Тонкости» в DEVOPS.md (блок между <!-- AUTO:START --> и <!-- AUTO:END --> не трогай).
 
 ФАЙЛЫ (все — в текущей папке)
-- Dockerfile.<сервис>; в compose: build: {{context: .., dockerfile: deploy/Dockerfile.<сервис>}}.
-  Рядом Dockerfile.<сервис>.dockerignore: исключи deploy/, .git, node_modules, .venv, .env*, тесты, мусор.
+- Dockerfile.<сервис>; в compose: build: {{context: ../.., dockerfile: .immersa_cache/deploy/Dockerfile.<сервис>}}.
+  Рядом Dockerfile.<сервис>.dockerignore: исключи .immersa_cache, .git, node_modules, .venv, .env*, тесты, мусор.
   Многоступенчатая сборка, маленькие образы, запуск не от root, если это просто.
 - docker-compose.yml:
   • наружу РОВНО ОДИН порт: у входного сервиса ports: ["${{VRSB_PORT:-18080}}:<порт контейнера>"], у остальных ports нет;
@@ -317,7 +319,7 @@ async def start_tunnel(exe: str, port: int, w: Path) -> str:
             m = None
         if m:
             return m.group(0)
-    raise RuntimeError("cloudflared не выдал ссылку за минуту — посмотри data/deploy/<проект>/tunnel.log")
+    raise RuntimeError("cloudflared не выдал ссылку за минуту — посмотри .immersa_cache/deploy/tunnel.log в проекте")
 
 
 async def down(w: Path, pid: str) -> str:

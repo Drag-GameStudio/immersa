@@ -362,19 +362,44 @@ def app_port(pid: str) -> int:
     return ports[pid]
 
 
+MAX_FILE = 25 * 1024 * 1024
+skipped: list[str] = []
+
+
 def pack(root: Path) -> bytes:
-    """Весь проект (с deploy/), без мусора и тяжёлых папок, которые всё равно соберутся в Docker."""
+    """Весь проект (с .immersa_cache/deploy), без мусора и тяжёлых папок, которые всё равно соберутся в Docker."""
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         def keep(ti):
             name = Path(ti.name).name
-            if name in SKIP_UP:
+            if ti.isfile() and ti.size > MAX_FILE:  # тяжёлые файлы (модели, дампы, видео) для сборки не нужны
+                skipped.append(f"{ti.name} ({ti.size // 1048576} МБ)")
                 return None
-            if name.startswith(".env") and not ti.name.startswith("./deploy/"):  # личные .env проекта на сервер не уходят
+            if name in SKIP_UP or ti.name in ("./.immersa_cache/chat.json", "./.immersa_cache/project.json"):
+                return None  # переписка и личные данные проекта на сервер не нужны
+            if name.startswith(".env") and not ti.name.startswith("./.immersa_cache/deploy/"):  # личные .env проекта на сервер не уходят
                 return None
             return ti
         tar.add(str(root), arcname=".", filter=keep)
     return buf.getvalue()
+
+
+async def upload_dir(run, src: Path, dest: str) -> None:
+    """Только одна папка (файлы запуска) — быстро, без всего проекта."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        tar.add(str(src), arcname=".", filter=lambda ti: None if Path(ti.name).name in SKIP_UP else ti)
+    tmp = OCI_DIR / "dir-upload.tgz"
+    tmp.write_bytes(buf.getvalue())
+    def go():
+        with open(tmp, "rb") as f:
+            r = subprocess.run([*ssh_base(), f"ubuntu@{state()['ip']}", f"mkdir -p {dest} && tar xzf - -C {dest}"], stdin=f,
+                               capture_output=True, timeout=300, creationflags=NOWIN)
+        return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
+    code, out = await asyncio.to_thread(go)
+    tmp.unlink(missing_ok=True)
+    if code != 0:
+        raise OracleError("Не удалось загрузить файлы запуска:\n" + out[-300:])
 
 
 async def upload(run, root: Path, pid: str) -> None:
@@ -405,7 +430,7 @@ async def _pipe(run, tgz: Path, d: str) -> tuple[int, str]:
 
 
 def compose_cmd(pid: str, port: int, *rest: str) -> str:
-    return (f"cd /home/ubuntu/apps/{pid}/deploy && touch .env && sudo VRSB_PORT={port} COMPOSE_PROGRESS=plain docker compose "
+    return (f"cd /home/ubuntu/apps/{pid}/.immersa_cache/deploy && touch .env && sudo VRSB_PORT={port} COMPOSE_PROGRESS=plain docker compose "
             f"-p {project_name(pid)} --env-file .env {' '.join(rest)}")
 
 
@@ -443,7 +468,7 @@ async def diagnose() -> str:
     out = [f"ВМ {s.get('shape')} {s['ip']} · {time.strftime('%Y-%m-%d %H:%M:%S')}"]
     for pid, port in (s.get("ports") or {}).items():
         host = site_host(pid)
-        d = f"/home/ubuntu/apps/{pid}/deploy"
+        d = f"/home/ubuntu/apps/{pid}/.immersa_cache/deploy"
         cmds = {
             "память и нагрузка": "free -m; uptime",
             "контейнеры": "sudo docker ps -a --format '{{.Names}}\\t{{.Status}}\\t{{.Ports}}'",

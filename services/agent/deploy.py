@@ -20,7 +20,7 @@ from shared.config import DATA, IS_WIN
 
 WORK_ROOT = DATA / "deploy"
 SKIP = {".git", "node_modules", ".venv", "venv", "env", "__pycache__", "dist", "build", ".next", ".nuxt", ".cache", ".idea",
-        ".vscode", "target", "coverage", ".vrsb", ".pytest_cache", ".mypy_cache", ".turbo", ".svelte-kit", ".expo", ".angular", ".tox"}
+        ".vscode", "target", "coverage", ".vrsb", ".immersa_cache", ".pytest_cache", ".mypy_cache", ".turbo", ".svelte-kit", ".expo", ".angular", ".tox"}
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 

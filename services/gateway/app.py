@@ -202,7 +202,7 @@ async def import_project(request: Request):
     if not is_local(request) and not FULL_ACCESS:
         raise AppError(403, "Импорт доступен только с самого ПК")
     p = await call("projects", "POST", "/projects/import", json={"path": b.get("path") or "", "title": b.get("title")})
-    if b.get("analyze", True) and (p.get("created") or not p.get("cards")):
+    if b.get("analyze", True) and not p.get("restored") and (p.get("created") or not p.get("cards")):
         await _safe(call("agent", "POST", "/runs", json={"pid": p["id"], "kind": "analyze"}))
     return p
 

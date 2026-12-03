@@ -2,8 +2,8 @@
 
 Им пользуются и само приложение, и модель (Claude) — через команду `vrsb-devops` (tools/vrsb-devops),
 которая ходит в агент по HTTP. Модель не получает доступа к shell: только эти операции, только с этим проектом.
-Состояние — в папке проекта: deploy/devops.json (ведёт приложение), deploy/DEVOPS.md (описание и тонкости),
-deploy/checks.json (какие адреса проверять — пишет модель).
+Состояние — в папке проекта: .immersa_cache/deploy/devops.json (ведёт приложение), .immersa_cache/deploy/DEVOPS.md (описание и тонкости),
+.immersa_cache/deploy/checks.json (какие адреса проверять — пишет модель).
 """
 from __future__ import annotations
 
@@ -143,6 +143,9 @@ class Local(Target):
         return "\n".join(l for l in out.splitlines() if H.project_name(self.pid) in l)
 
 
+_REMOTE_OK: set[str] = set()
+
+
 class Oracle(Target):
     name = "oracle"
 
@@ -164,6 +167,14 @@ class Oracle(Target):
                 + f"), Ubuntu 24.04, IP {s.get('ip')}. Снаружи HTTPS делает общий Caddy на ВМ (vrsb-edge) → входной порт проекта.")
 
     async def compose(self, holder, *args, timeout=600, on_line=None, keep=400):
+        if self.pid not in _REMOTE_OK:  # после переезда в .immersa_cache на сервере может быть старая раскладка
+            code, out = await O.ssh(None, f"test -f /home/ubuntu/apps/{self.pid}/.immersa_cache/deploy/docker-compose.yml && echo ok", timeout=40)
+            if "ok" not in out:  # старая раскладка: переносим папку на сервере и докладываем только файлы запуска
+                base = f"/home/ubuntu/apps/{self.pid}"
+                await O.ssh(None, f"mkdir -p {base}/.immersa_cache && if [ -d {base}/deploy ] && [ ! -d {base}/.immersa_cache/deploy ]; "
+                                  f"then mv {base}/deploy {base}/.immersa_cache/deploy; fi", timeout=60)
+                await O.upload_dir(holder, self.w, f"{base}/.immersa_cache/deploy")
+            _REMOTE_OK.add(self.pid)
         cmd = O.compose_cmd(self.pid, self.port, *(shlex.quote(a) for a in args))
         if "E2.1.Micro" in (O.state().get("shape") or ""):
             cmd = cmd.replace("COMPOSE_PROGRESS=plain", "COMPOSE_PROGRESS=plain COMPOSE_PARALLEL_LIMIT=1")
@@ -444,7 +455,7 @@ HELP = """vrsb-devops — управление развёртыванием эт
   exec <сервис> <команда…>   выполнить команду внутри контейнера (например: exec api env)
   http <путь>          запрос к сайту через входной порт (например: http /api/health)
   test                 полная проверка: контейнеры, health, эндпоинты, сценарии tests.json, логи, память, HTTPS
-  suite                только сценарные тесты из deploy/tests.json
+  suite                только сценарные тесты из .immersa_cache/deploy/tests.json
   graph                схема сервисов и связей
   down                 остановить и удалить контейнеры (тома с данными остаются)"""
 
@@ -499,7 +510,7 @@ async def op(p: dict, target: str, args: list[str], holder=None, on_line=None) -
     if cmd == "suite":
         suite = suite_cfg(t.w)
         if not suite:
-            return 1, "deploy/tests.json нет или он не в том формате.\n" + TESTS_HELP
+            return 1, ".immersa_cache/deploy/tests.json нет или он не в том формате.\n" + TESTS_HELP
         rows = parse_json_lines((await t.compose(None, "ps", "-a", "--format", "json", timeout=90))[1])
         ports = published_ports(rows)
         base = suite_base(t, t.port if t.port in ports else (ports[0] if ports else None))
@@ -585,13 +596,13 @@ def write_docs(p: dict, w: Path) -> None:
     except OSError:
         pass
     L += ["", "## Переменные окружения", "",
-          "Значения — в `deploy/.env` (в git не попадает; сгенерированные секреты — в `deploy/secrets.json`).", ""]
+          "Значения — в `.immersa_cache/deploy/.env` (в git не попадает; сгенерированные секреты — в `.immersa_cache/deploy/secrets.json`).", ""]
     L.append(", ".join(f"`{n}`" for n in env_names) if env_names else "_нет_")
     L += ["", "## Как управлять", "",
           "- Из VR Stack Builder: мир «DevOps» → «Хостинг» (поднять / обновить / выключить) и «Серверы» (что где запущено).",
           "- Claude управляет через команду `vrsb-devops` (up, ps, logs, restart, exec, http, test, graph, down).",
-          f"- Вручную на ПК, из папки `deploy`: `docker compose -p {H.project_name(p['id'])} --env-file .env up -d --build`",
-          f"- На сервере Oracle: `ssh ubuntu@<ip>`, папка `~/apps/{p['id']}/deploy`, те же команды через `sudo`.", ""]
+          f"- Вручную на ПК, из папки `.immersa_cache/deploy`: `docker compose -p {H.project_name(p['id'])} --env-file .env up -d --build`",
+          f"- На сервере Oracle: `ssh ubuntu@<ip>`, папка `~/apps/{p['id']}/.immersa_cache/deploy`, те же команды через `sudo`.", ""]
     for name, t in targets.items():
         lt = t.get("lastTest")
         if lt:
@@ -636,7 +647,7 @@ async def servers(projects: list[dict]) -> dict:
         return _srv_cache[1]
     deployed = []
     for pp in projects:
-        w = Path(pp.get("workDir") or "") / "deploy"
+        w = Path(pp.get("workDir") or "") / ".immersa_cache" / "deploy"
         if (w / "devops.json").exists():
             deployed.append((pp, w, load(w)))
     # этот ПК
@@ -800,7 +811,7 @@ def suite_base(t: Target, port: int | None) -> str:
     return f"http://127.0.0.1:{port}" if port else ""
 
 
-TESTS_HELP = """Формат deploy/tests.json:
+TESTS_HELP = """Формат .immersa_cache/deploy/tests.json:
 {"vars": {"email": "vrsb-test-{{rand}}@example.com", "password": "Vrsb-{{rand}}-Pass1"},
  "tests": [
   {"name": "Главная открывается", "steps": [{"method": "GET", "path": "/", "expect": 200, "contains": "<html"}]},

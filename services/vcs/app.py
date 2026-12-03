@@ -60,7 +60,7 @@ async def ensure(p: dict) -> str:
 
 
 def write_architecture(p: dict) -> None:
-    d = Path(p["workDir"]) / ".vrsb"
+    d = Path(p["workDir"]) / ".immersa_cache"
     d.mkdir(parents=True, exist_ok=True)
     (d / "architecture.json").write_text(json.dumps({"title": p["title"], **for_ai(p["board"]),
                                                      "activeSetup": p["board"].get("activeSetup", "mid")},
@@ -166,7 +166,7 @@ async def restore(pid: str, b: RestoreIn):
         code, _, err = await git(cwd, "restore", f"--source={b.hash}", "--staged", "--worktree", "--", ".")
         if code != 0:
             raise AppError(400, "git: " + err.strip())
-        arch = Path(cwd) / ".vrsb" / "architecture.json"
+        arch = Path(cwd) / ".immersa_cache" / "architecture.json"
         if arch.exists():
             try:
                 await call("projects", "POST", f"/projects/{pid}/board/apply", json=json.loads(arch.read_text(encoding="utf-8")))

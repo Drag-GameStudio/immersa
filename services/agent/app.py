@@ -54,7 +54,7 @@ async def _devops_watch(logs: Path) -> None:
                 code, text = await DT.op(p, b.get("target", "local"), a)
                 out.append(f"$ vrsb-devops {' '.join(a)}  (код {code})\n{text}\n")
             if b.get("docs"):
-                DT.write_docs(p, Path(p["workDir"]) / "deploy")
+                DT.write_docs(p, Path(p["workDir"]) / ".immersa_cache" / "deploy")
                 out.append("DEVOPS.md обновлён")
             text = "\n".join(out)
         except Exception as e:  # отладочный канал не должен ронять сервис
@@ -186,14 +186,12 @@ async def oracle_run(run: Run, p: dict) -> None:
 async def deploy_run(run: Run, p: dict, target: str) -> None:
     """DevOps = поднять контейнеры и доказать тестом, что всё работает.
     1) подготовка цели (Docker Desktop / Oracle: вход, ВМ, файрвол) — делает приложение;
-    2) Claude (Sonnet) пишет файлы в <проект>/deploy и сам гоняет vrsb-devops up/test/logs, пока тест не зелёный;
+    2) Claude (Sonnet) пишет файлы в <проект>/.immersa_cache/deploy и сам гоняет vrsb-devops up/test/logs, пока тест не зелёный;
     3) приложение независимо пересобирает и тестирует; не прошло — вторая сессия Claude с отчётом;
-    4) публичный адрес (туннель на ПК / HTTPS на сервере), итоговый тест, схема сервисов, deploy/DEVOPS.md."""
+    4) публичный адрес (туннель на ПК / HTTPS на сервере), итоговый тест, схема сервисов, .immersa_cache/deploy/DEVOPS.md."""
     pid, local = p["id"], target == "local"
     job = "docker" if local else "oracle"
     await message(pid, "user", "Подними проект на этом ПК" if local else "Подними проект в Oracle Cloud")
-    if is_ro(p):
-        raise ClaudeError("Проект открыт только для чтения — включи «Разрешить изменения» в мире «Код»: файлы запуска пишутся в его папку deploy/")
     loop = asyncio.get_running_loop()
     say = lambda t: activity(pid, job, "info", t)
     say_sync = lambda t: asyncio.run_coroutine_threadsafe(say(t), loop)
@@ -295,7 +293,7 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
         await set_deploy(pid, "suite", DT.suite_info(w))
         test_txt = DT.report_text(rep)
         await message(pid, "assistant", (display + "\n\n" if display else "") + head + "\n\n" + test_txt +
-                      "\n\nВсё описано в deploy/DEVOPS.md в папке проекта.", {"deploy": target}, run)
+                      "\n\nВсё описано в .immersa_cache/deploy/DEVOPS.md в папке проекта.", {"deploy": target}, run)
     except O.OracleError as e:
         raise ClaudeError(str(e))
 
@@ -321,11 +319,11 @@ async def test_run(run: Run, p: dict, target: str) -> None:
     await set_deploy(pid, "suite", DT.suite_info(t.w))
     n = rep.get("counts") or {}
     await message(pid, "assistant", f"Тест «{where}»: {'пройден ✓' if rep['ok'] else 'НЕ пройден ✗'} — ✓ {n.get('ok', 0)} · ⚠ {n.get('warn', 0)} · "
-                  f"✗ {n.get('fail', 0)}. Полный отчёт — в мире DevOps (блок «Тесты») и в deploy/DEVOPS.md.", {"test": target}, run)
+                  f"✗ {n.get('fail', 0)}. Полный отчёт — в мире DevOps (блок «Тесты») и в .immersa_cache/deploy/DEVOPS.md.", {"test": target}, run)
 
 
 def deployed_target(p: dict) -> str | None:
-    w = Path(p["workDir"]) / "deploy"
+    w = Path(p["workDir"]) / ".immersa_cache" / "deploy"
     tg = DT.load(w).get("targets") or {}
     if "oracle" in tg or p["id"] in (O.state().get("ports") or {}):
         return "oracle"
@@ -333,20 +331,18 @@ def deployed_target(p: dict) -> str | None:
 
 
 async def tests_write_run(run: Run, p: dict) -> None:
-    """Claude один раз пишет сценарные тесты в deploy/tests.json и сам их прогоняет; дальше они запускаются кнопкой без него."""
+    """Claude один раз пишет сценарные тесты в .immersa_cache/deploy/tests.json и сам их прогоняет; дальше они запускаются кнопкой без него."""
     pid = p["id"]
     target = deployed_target(p)
     if not target:
         raise ClaudeError("Сначала подними проект (на ПК или в Oracle) — тесты пишутся и проверяются на работающем сайте.")
-    if is_ro(p):
-        raise ClaudeError("Проект открыт только для чтения — включи «Разрешить изменения» в мире «Код»: тесты пишутся в его папку deploy/")
     t = DT.target_of(p, target)
     await message(pid, "user", "Напиши сценарные тесты для сайта")
     eps = "\n".join(f"- {e.get('method')} {e.get('path')}{' (нужен вход)' if e.get('auth') else ''} — {e.get('desc', '')}"
                     for e in (p.get("board") or {}).get("endpoints") or [])
     prompt = f"""[VR Stack Builder · Тесты] Отвечай по-русски, коротко. Ты — QA-инженер.
 Проект «{p['title']}» уже работает: {DT.TITLES[target]} ({t.describe()}).
-Текущая папка: {t.w} (deploy/ внутри проекта). Код проекта — в .. : читай, НЕ меняй. Писать можно только в эту папку.
+Текущая папка: {t.w} (.immersa_cache/deploy внутри проекта). Код проекта — в ../.. : читай, НЕ меняй. Писать можно только в эту папку.
 Задача: написать сценарные HTTP-тесты в файл tests.json, которые потом будут запускаться кнопкой БЕЗ тебя.
 
 {DT.TESTS_HELP}
@@ -370,14 +366,14 @@ async def tests_write_run(run: Run, p: dict) -> None:
     info = DT.suite_info(t.w)
     await set_deploy(pid, "suite", info)
     if not info["count"]:
-        raise ClaudeError("Claude не записал deploy/tests.json — попробуй ещё раз.")
+        raise ClaudeError("Claude не записал .immersa_cache/deploy/tests.json — попробуй ещё раз.")
     await activity(pid, "test", "info", f"тестов: {info['count']} — прогоняю полный тест…")
     rep = await DT.test(t, public=True, endpoints=(p.get("board") or {}).get("endpoints") or [])
     await set_deploy(pid, "lastTest", {**rep, "target": target})
     DT.write_docs(p, t.w)
     n = rep.get("counts") or {}
     await message(pid, "assistant", (display + "\n\n" if display else "") +
-                  f"Тестов записано: {info['count']} (deploy/tests.json). Теперь они запускаются кнопкой «Запустить тесты» без Claude.\n"
+                  f"Тестов записано: {info['count']} (.immersa_cache/deploy/tests.json). Теперь они запускаются кнопкой «Запустить тесты» без Claude.\n"
                   f"Первый прогон: {'пройден ✓' if rep['ok'] else 'НЕ пройден ✗'} — ✓ {n.get('ok', 0)} · ⚠ {n.get('warn', 0)} · ✗ {n.get('fail', 0)}.",
                   {"test": target}, run)
 
@@ -645,7 +641,7 @@ async def oracle_down(pid: str):
 async def hosting_status(pid: str):
     """Жива ли публичная ссылка (после перезагрузки ПК её нет — нужно «Поднять» ещё раз)."""
     p = await project(pid)
-    w = Path(p["workDir"]) / "deploy"
+    w = Path(p["workDir"]) / ".immersa_cache" / "deploy"
     return {"tunnel": bool(await asyncio.to_thread(H.tunnel_pid, w))}
 
 
@@ -653,7 +649,7 @@ async def hosting_status(pid: str):
 async def hosting_down(pid: str):
     if pid in running:
         raise AppError(409, "Claude сейчас работает — сначала «Стоп»")
-    msg = await H.down(Path(p["workDir"]) / "deploy", pid) if (p := await project(pid)) else ""
+    msg = await H.down(Path(p["workDir"]) / ".immersa_cache" / "deploy", pid) if (p := await project(pid)) else ""
     try:
         await set_deploy(pid, "cloud", {"urls": [], "mode": "off"})
         p = await project(pid)
@@ -733,8 +729,8 @@ async def make_prompt(pid: str):
     text = build_prompt(p)
     await set_meta(pid, "prompt", {"text": text, "ts": int(time.time() * 1000)})
     path = None
-    if not is_ro(p) and Path(p["workDir"]).exists():
-        d = Path(p["workDir"]) / ".vrsb"
+    if Path(p["workDir"]).exists():  # .immersa_cache пишется и для проектов «только чтение» — код не трогаем
+        d = Path(p["workDir"]) / ".immersa_cache"
         d.mkdir(parents=True, exist_ok=True)
         (d / "BUILD_PROMPT.md").write_text(text, encoding="utf-8")
         path = str(d / "BUILD_PROMPT.md")
