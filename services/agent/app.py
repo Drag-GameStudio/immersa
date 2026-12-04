@@ -29,7 +29,7 @@ from . import loadtest as LT
 from . import devtool as DT
 from . import catalog as CAT
 from . import servers as SV
-from .runner import ClaudeError, Run, kill_tree, run_claude, running, set_busy
+from .runner import ClaudeError, Run, ask_readonly, kill_tree, run_claude, running, set_busy
 
 app = make_app("agent")
 
@@ -425,6 +425,7 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
                     p["board"] = nb
                     await message(pid, "assistant", "Architecture updated from the running containers: " + ", ".join(added[:8]) + ".", {"boardChanged": True})
                     DT.save_target(w, target, release=await asyncio.to_thread(R.manifest, p, w))
+                await _report_done(pid, p, w)
             except Exception as e:  # never fail a finished deploy because of the sync
                 await activity(pid, "oracle", "info", f"architecture sync skipped: {str(e)[:150]}")
         DT.write_docs(p, w)
@@ -1274,12 +1275,71 @@ class ProbeIn(BaseModel):
     headers: dict | None = None
 
 
+_verifying: set[str] = set()
+_verify_ts: dict[str, float] = {}
+
+
+async def _ai_verify(pid: str, p: dict, w: Path, cards: list[dict], sig: str) -> None:
+    """Claude reads the project's code (read-only) and says which planned cards are really implemented; the answer is saved and used by the map."""
+    _verifying.add(pid)
+    _verify_ts[pid] = time.time()
+    try:
+        txt = await ask_readonly(AR.ai_prompt(cards), p["workDir"], model=FAST, timeout=420)
+        res = AR.parse_ai(txt, {c["id"] for c in cards})
+        old = (DT.load(w).get("ai_verify") or {}).get("cards") or {}
+        DT.save(w, ai_verify={"sig": sig, "ts": int(time.time()), "cards": {**old, **res}})
+        if res:
+            await _report_done(pid, await project(pid), w)
+        else:
+            await activity(pid, "oracle", "info", "code check: no usable answer")
+    except Exception as e:  # noqa: BLE001 — a failed check only means the tiles stay as they are
+        await activity(pid, "oracle", "info", f"code check skipped: {str(e)[:160]}")
+    finally:
+        _verifying.discard(pid)
+        await publish({"type": "projects"})
+
+
+def _want_verify(pid: str, st: dict, w: Path, force: bool = False) -> list[dict]:
+    """Planned in-app cards that still have no trace by keywords and were not judged for this version of the code."""
+    if pid in _verifying or not st["nodes"]:
+        return []
+    ids = set(st["scan"].get("free") or [])
+    if not ids:
+        return []
+    ai = DT.load(w).get("ai_verify") or {}
+    if not force and (ai.get("sig") == st["scan"].get("sig") or time.time() - _verify_ts.get(pid, 0) < 600):
+        return []
+    return [c for c in st["notDeployed"] if c["id"] in ids]
+
+
+async def _report_done(pid: str, p: dict, w: Path) -> None:
+    """After a release: which planned cards now have a trace in the running app. They leave the “planned” list; say so once."""
+    cards = (p.get("board") or {}).get("cards") or []
+    st = AR.static(p, w)
+    done = {m["id"]: m for n in st["nodes"] for m in n.get("modules") or []}
+    seen = set(DT.load(w).get("verified") or [])
+    new = [m for i, m in done.items() if i not in seen]
+    if new:
+        await message(pid, "assistant", "✓ No longer “planned” — already in the code of the app: " + ", ".join(m["name"] for m in new[:8]) + ".", {})
+    if set(done) != seen:
+        DT.save(w, verified=sorted(done))
+    left = [c["name"] for c in st["notDeployed"] if c["id"] in {x["id"] for x in cards}]
+    if left and st["nodes"]:
+        await activity(pid, "oracle", "info", "still planned (nothing in the code yet): " + ", ".join(left[:6]))
+
+
 @app.get("/deploy/{pid}/arch")
 async def deploy_arch(pid: str, live: int = 0):
     """Containers of this app matched with the architecture cards. live=1 also reads state and usage from the server."""
     p = await project(pid)
     w = DT.target_of(p, "oracle").w
     a = AR.static(p, w)
+    want = _want_verify(pid, a, w)
+    if want and p.get("workDir"):
+        cards = [c for c in (p.get("board") or {}).get("cards") or [] if c["id"] in {x["id"] for x in want}]
+        asyncio.create_task(_ai_verify(pid, p, w, cards, a["scan"].get("sig", "")))
+        _verifying.add(pid)
+    a["verifying"] = pid in _verifying
     a["url"] = AR.public_url(pid) if O.state().get("ip") else ""
     if live and a["nodes"]:
         _need_server()
@@ -1287,6 +1347,23 @@ async def deploy_arch(pid: str, live: int = 0):
         for n in a["nodes"]:
             n["live"] = st.get(n["id"]) or {"state": "missing"}
     return a
+
+
+@app.post("/deploy/{pid}/arch/verify")
+async def deploy_arch_verify(pid: str):
+    """“Check the code”: Claude reads the project and judges every planned card again, whatever happened before."""
+    p = await project(pid)
+    w = DT.target_of(p, "oracle").w
+    st = AR.static(p, w)
+    if pid in _verifying:
+        return {"started": False, "verifying": True}
+    want = _want_verify(pid, st, w, force=True) or [c for c in st["notDeployed"] if c.get("category") in AR.INPROC]
+    if not want:
+        return {"started": False, "verifying": False, "note": "Nothing is planned."}
+    cards = [c for c in (p.get("board") or {}).get("cards") or [] if c["id"] in {x["id"] for x in want}]
+    asyncio.create_task(_ai_verify(pid, p, w, cards, st["scan"].get("sig", "")))
+    _verifying.add(pid)
+    return {"started": True, "verifying": True}
 
 
 @app.post("/deploy/{pid}/arch/sync")

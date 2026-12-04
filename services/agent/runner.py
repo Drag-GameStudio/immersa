@@ -286,6 +286,27 @@ async def compact_session(run: Run, project: dict, sid: str, model: str | None, 
     await activity(pid, kind, "info", note)
 
 
+async def ask_readonly(prompt: str, cwd: str, model: str | None = None, timeout: int = 300) -> str:
+    """One short read-only question to Claude Code about the project's code (Read/Grep/Glob only, no chat session, nothing is written)."""
+    if not Path(cwd).is_dir():
+        raise ClaudeError(f"Project folder not found: {cwd}")
+    exe = shutil.which(CLAUDE_CMD) or CLAUDE_CMD
+    args = [exe, "-p", LEAD, "--output-format", "json", "--permission-mode", "default",
+            "--allowedTools", "Read,Grep,Glob", "--disallowedTools", WRITE_TOOLS, *(["--model", model] if model else []), *CLAUDE_EXTRA]
+    try:
+        r = await asyncio.to_thread(lambda: subprocess.run(
+            args, input=prompt.encode("utf-8"), capture_output=True, cwd=cwd, timeout=timeout,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)))
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise ClaudeError(f"Claude Code did not answer: {str(e)[:150]}")
+    data = json.loads(r.stdout.decode("utf-8", "replace") or "null")
+    if isinstance(data, list):
+        data = next((x for x in reversed(data) if isinstance(x, dict) and x.get("type") == "result"), {})
+    if not isinstance(data, dict) or data.get("is_error") or not isinstance(data.get("result"), str):
+        raise ClaudeError("Claude Code returned no answer")
+    return data["result"]
+
+
 async def set_busy(pid: str, run: Run | None) -> None:
     await publish({"type": "busy", "pid": pid, "busy": run.info() if run else None})
     await publish({"type": "projects"})

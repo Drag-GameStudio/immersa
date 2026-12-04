@@ -274,6 +274,11 @@ async def loadtest_stop(pid: str):
     return await call("agent", "POST", f"/deploy/{pid}/loadtest/stop", timeout=15)
 
 
+@app.post("/api/p/{pid}/deploy-arch/verify")
+async def deploy_arch_verify(pid: str):
+    return await call("agent", "POST", f"/deploy/{pid}/arch/verify", timeout=30)
+
+
 @app.post("/api/p/{pid}/probe")
 async def deploy_probe(pid: str, request: Request):
     return await call("agent", "POST", f"/deploy/{pid}/probe", json=await request.json(), timeout=60)

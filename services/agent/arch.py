@@ -85,6 +85,135 @@ def match_cards(nodes: list[dict], cards: list[dict]) -> dict[str, str]:
     return out
 
 
+# ---------- "is this planned card already in the code?" ----------
+# keyword stem in the card name / id → words that show it is implemented (library names, file names, imports)
+EVIDENCE = {
+    "jwt": ("pyjwt", "jwt", "python-jose", "jose", "jsonwebtoken"),
+    "токен": ("jwt", "jose", "token"), "авториз": ("jwt", "passlib", "bcrypt", "oauth", "authlib", "fastapi-users", "next-auth", "login"),
+    "auth": ("jwt", "passlib", "bcrypt", "oauth", "authlib", "fastapi-users", "next-auth", "login"),
+    "embed": ("embedding", "sentence-transformers", "sentence_transformers", "fastembed", "text-embedding", "openai"),
+    "эмбед": ("embedding", "sentence-transformers", "sentence_transformers", "fastembed", "text-embedding", "openai"),
+    "vector": ("pgvector", "faiss", "qdrant", "chroma", "pinecone", "weaviate", "milvus", "vector"),
+    "вектор": ("pgvector", "faiss", "qdrant", "chroma", "pinecone", "weaviate", "milvus", "vector"),
+    "schedul": ("apscheduler", "celery", "schedule", "node-cron", "bullmq", "crontab"),
+    "планировщ": ("apscheduler", "celery", "schedule", "node-cron", "bullmq", "crontab"),
+    "справочн": ("reference", "lookup", "dictionary", "catalog", "directory", "справочник", "dicts", "interests", "categories", "cities"),
+    "reference": ("reference", "lookup", "dictionary", "catalog", "справочник", "dicts"),
+    "cache": ("redis", "memcached", "cachetools", "lru_cache", "aiocache"), "кэш": ("redis", "memcached", "cachetools", "lru_cache"),
+    "queue": ("celery", "rq", "bullmq", "rabbit", "kafka", "arq", "dramatiq"), "очеред": ("celery", "rq", "bullmq", "rabbit", "kafka", "arq"),
+    "search": ("elasticsearch", "meilisearch", "typesense", "whoosh", "opensearch"), "поиск": ("elasticsearch", "meilisearch", "typesense", "whoosh", "tsvector"),
+    "mail": ("smtplib", "fastapi-mail", "nodemailer", "sendgrid", "aiosmtplib", "smtp"), "почт": ("smtplib", "fastapi-mail", "nodemailer", "sendgrid", "aiosmtplib", "smtp"),
+    "websocket": ("websocket", "socket.io", "websockets"), "payment": ("stripe", "yookassa", "liqpay"), "платеж": ("stripe", "yookassa", "liqpay"),
+    "notif": ("notification", "webpush", "pywebpush", "firebase"), "уведомл": ("notification", "webpush", "pywebpush", "firebase"),
+    "rate": ("slowapi", "ratelimit", "limiter"), "upload": ("boto3", "minio", "multipart", "multer"), "geo": ("geopy", "geoip", "haversine", "postgis", "geo"),
+    "recommend": ("recommend", "implicit", "surprise", "lightfm"), "рекоменд": ("recommend", "implicit", "surprise", "lightfm"),
+    "moderat": ("moderat", "profanity", "nsfw"), "модерац": ("moderat", "profanity", "nsfw"),
+    "chat": ("websocket", "socket.io", "chat"), "чат": ("websocket", "socket.io", "chat"),
+}
+SRC_EXT = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".go", ".rb", ".php", ".java", ".kt", ".rs", ".cs"}
+DEP_FILES = ("requirements", "pyproject", "pipfile", "package.json", "go.mod", "gemfile", "composer.json", "docker-compose", "compose.y", "dockerfile", "poetry.lock")
+SKIP_DIRS = {"node_modules", ".git", ".immersa_cache", "venv", ".venv", "__pycache__", "dist", "build", ".next", "data", "backups", ".idea", "target"}
+_VERIFY_CACHE: dict[str, tuple[float, str, tuple]] = {}
+
+
+def _corpus(w: Path) -> tuple[list[tuple[str, str, bool]], str]:
+    """[(relative path, lowercase text, is_dependency_file)] of the project's code + a signature that changes when files change."""
+    import os
+    files, sig, total = [], 0.0, 0
+    for root, dirs, names in os.walk(w):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+        for nm in names:
+            low = nm.lower()
+            dep = any(low.startswith(x) or low == x for x in DEP_FILES) or low.endswith((".lock", "requirements.txt"))
+            if not dep and os.path.splitext(low)[1] not in SRC_EXT:
+                continue
+            fp = Path(root) / nm
+            try:
+                st = fp.stat()
+            except OSError:
+                continue
+            if st.st_size > 400_000 or len(files) >= 1500 or total > 12_000_000:
+                continue
+            sig += st.st_mtime + st.st_size
+            try:
+                txt = fp.read_text(encoding="utf-8", errors="ignore").lower()
+            except OSError:
+                continue
+            if not dep:  # a word in a comment ("# TODO add jwt") is not an implementation
+                txt = "\n".join(ln for ln in txt.splitlines() if not ln.lstrip().startswith(("#", "//", "*", "/*")))
+            total += len(txt)
+            files.append((str(fp.relative_to(w)).replace("\\", "/"), txt, dep))
+    return files, f"{len(files)}:{sig:.0f}"
+
+
+def find_in_code(cards: list[dict], w: Path) -> tuple[dict[str, str], str, int]:
+    """(card id → where its trace was found in the code, code signature, number of files looked at). Cards with no trace are left out."""
+    import time as _t
+    key = str(w)
+    now = _t.time()
+    hit = _VERIFY_CACHE.get(key)
+    ids = ",".join(sorted(c["id"] + "|" + c.get("name", "") for c in cards))
+    if hit and now - hit[0] < 20 and hit[1] == ids:
+        return hit[2]
+    files, sig = _corpus(w)
+    out: dict[str, str] = {}
+    for c in cards:
+        label = f"{c['id']} {c.get('name', '')}".lower()
+        words: list[str] = []
+        for stem, ws in EVIDENCE.items():
+            if stem in label:
+                words += list(ws)
+        generic = {"with", "python", "service", "server", "engine", "layer", "data", "base", "tool", "tools", "library", "module", "other", "http", "https", "rest",
+                   "json", "node", "react", "async", "client", "backend", "frontend", "database", "scripts", "script", "task", "tasks"}
+        words += [t for t in re.findall(r"[a-z][a-z0-9_-]{3,}", label) if t not in generic]
+        words += [t for t in re.findall(r"[a-z0-9_-]+\.(?:py|js|ts|tsx|jsx|sql|sh|json|yml|yaml)", label)]
+        words += [t.replace("_", "-") for t in words if "_" in t] + [t.replace("-", "_") for t in words if "-" in t]
+        words = list(dict.fromkeys(words))
+        found = ""
+        for wd in words:
+            for rel, txt, dep in files:
+                if wd in rel.lower() or wd in txt:
+                    found = f"{wd} · {rel}"
+                    break
+            if found:
+                break
+        if found:
+            out[c["id"]] = found
+    res = (out, sig, len(files))
+    _VERIFY_CACHE[key] = (now, ids, res)
+    return res
+
+
+def ai_prompt(cards: list[dict]) -> str:
+    lst = "\n".join(f'- id "{c["id"]}": {c.get("name", "")} ({c.get("category", "")}) — {str(c.get("why", ""))[:160]}' for c in cards)
+    return (
+        "You are checking which parts of the architecture are already implemented in THIS project folder (read-only; never edit anything).\n"
+        "For each item below decide by the REAL code (use Glob/Grep/Read; names in the list may be in another language or only roughly match the code):\n"
+        "- done: it is implemented and actually used (imported / registered / called / its file or table exists and is wired in)\n"
+        "- partial: something exists (a stub, an unused file, a TODO) but it is not finished or not wired in\n"
+        "- missing: no trace of it\n"
+        "Be quick: look at dependency files first (requirements, package.json), then grep for the key words, open only what you need. Do not review code quality.\n\n"
+        f"Items:\n{lst}\n\n"
+        'Answer with ONLY one JSON object, nothing else: {"cards":[{"id":"<id>","status":"done|partial|missing","evidence":"relative/path.py:LINE or library name","note":"max 12 words"}]}'
+    )
+
+
+def parse_ai(text: str, ids: set[str]) -> dict[str, dict]:
+    import json
+    m = re.search(r"\{.*\}", text or "", re.S)
+    if not m:
+        return {}
+    try:
+        data = json.loads(m.group(0))
+    except ValueError:
+        return {}
+    out = {}
+    for x in data.get("cards") or []:
+        if isinstance(x, dict) and x.get("id") in ids and x.get("status") in ("done", "partial", "missing"):
+            out[x["id"]] = {"status": x["status"], "evidence": str(x.get("evidence") or "")[:160], "note": str(x.get("note") or "")[:120]}
+    return out
+
+
 def static(p: dict, w: Path) -> dict:
     """Containers from the last saved service map + the project's cards, without touching the server."""
     g = DT.load(w).get("graph") or {}
@@ -98,14 +227,30 @@ def static(p: dict, w: Path) -> dict:
     linked = set(cmap.values())
     # Libraries and logic (JWT, scheduler, embeddings…) live inside the backend container, not in their own one
     host = next((n for n in nodes if n["kind"] == "backend"), None)
+    scan, partial = {"files": 0, "dir": "", "sig": "", "free": []}, {}
     if host:
-        host["modules"] = [{"id": c["id"], "name": c["name"], "category": c.get("category")} for c in cards
-                           if c["id"] not in linked and c.get("category") in INPROC]
-        linked |= {m["id"] for m in host["modules"]}
-    missing = [{"id": c["id"], "name": c["name"], "category": c.get("category")} for c in cards if c["id"] not in linked]
+        free = [c for c in cards if c["id"] not in linked and c.get("category") in INPROC]
+        code = Path(p["workDir"]) if p.get("workDir") and Path(p["workDir"]).is_dir() else w
+        traces, sig, nfiles = find_in_code(free, code) if free and nodes else ({}, "", 0)
+        ai = (DT.load(w).get("ai_verify") or {}).get("cards") or {}
+        mods = []
+        for c in free:
+            v = ai.get(c["id"]) or {}
+            if c["id"] in traces:
+                mods.append({"id": c["id"], "name": c["name"], "category": c.get("category"), "proof": traces[c["id"]]})
+            elif v.get("status") == "done":
+                mods.append({"id": c["id"], "name": c["name"], "category": c.get("category"), "proof": "AI: " + (v.get("evidence") or v.get("note") or "found in the code")})
+            elif v.get("status") == "partial":
+                partial[c["id"]] = v.get("note") or "partly in the code"
+        host["modules"] = mods
+        linked |= {m["id"] for m in mods}
+        scan = {"files": nfiles, "dir": Path(code).name, "sig": sig, "free": [c["id"] for c in free if c["id"] not in linked]}
+    missing = [{"id": c["id"], "name": c["name"], "category": c.get("category"),
+                "why": ("Partly there: " + partial[c["id"]]) if c["id"] in partial else "Nothing for it in the code yet", "partial": c["id"] in partial}
+               for c in cards if c["id"] not in linked]
     od = (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {})
     return {"nodes": nodes, "edges": g.get("edges") or [], "entry": g.get("entry"), "notDeployed": missing if nodes else [],
-            "deployed": bool(nodes) and bool(od.get("ok") and not od.get("deleted")), "endpoints": (p.get("board") or {}).get("endpoints") or []}
+            "deployed": bool(nodes) and bool(od.get("ok") and not od.get("deleted")), "scan": scan, "endpoints": (p.get("board") or {}).get("endpoints") or []}
 
 
 def _stats_names(out: str) -> dict[str, dict]:
