@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx
 
+from . import hosting as H
 from . import oracle as O
 from . import optimize as OP
 from . import servers as SV
@@ -30,6 +31,34 @@ def _load() -> dict:
 def _save(d: dict) -> None:
     STORE.parent.mkdir(parents=True, exist_ok=True)
     STORE.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def mark_used(aid: str, pid: str, info: str = "") -> None:
+    """Remember that a project uses an add-on (shown on its card as “Used by …”)."""
+    s = _load()
+    s.setdefault("used", {}).setdefault(aid, {})[pid] = info
+    _save(s)
+
+
+def unmark_used(aid: str, pid: str) -> None:
+    s = _load()
+    (s.get("used") or {}).get(aid, {}).pop(pid, None)
+    _save(s)
+
+
+def cloudflare_account() -> str:
+    return (_load().get("cloudflare") or {}).get("account") or ""
+
+
+async def cf_find_account(token: str) -> str:
+    """The account id the token can use (when it can see exactly one)."""
+    try:
+        async with httpx.AsyncClient(timeout=20, trust_env=False) as c:
+            r = await c.get("https://api.cloudflare.com/client/v4/accounts", headers={"Authorization": f"Bearer {token}"})
+        res = (r.json() or {}).get("result") or []
+    except (httpx.HTTPError, ValueError):
+        return ""
+    return res[0]["id"] if len(res) == 1 and res[0].get("id") else ""
 
 
 def cloudflare_token() -> str:
@@ -73,6 +102,7 @@ def server() -> dict:
 
 
 SNAP = r"""sudo docker ps -a --format 'C|{{.Names}}|{{.State}}'
+sudo docker ps -a --format 'N|{{.Names}}|{{.Label "com.docker.compose.project"}}|{{.Networks}}|{{.Image}}'
 echo "V|$(sudo docker volume ls -q | wc -l)"
 [ -f ~/vrsb-backups/backup.sh ] && echo "B|script"
 crontab -l 2>/dev/null | grep -q vrsb-backups && echo "B|cron"
@@ -87,6 +117,12 @@ async def snapshot(s: dict) -> dict:
         p = line.strip().split("|")
         if p[0] == "C" and len(p) >= 3:
             snap["containers"][p[1]] = p[2]
+        elif p[0] == "N" and len(p) >= 5:
+            g = snap.setdefault("compose", {}).setdefault(p[2], {"shared": False, "pg": False, "redis": False})
+            if p[1] not in ("vrsb-pg", "vrsb-redis"):
+                g["shared"] = g["shared"] or "vrsb-shared" in p[3]
+                g["pg"] = g["pg"] or "postgres" in p[4].lower()
+                g["redis"] = g["redis"] or "redis" in p[4].lower()
         elif p[0] == "V" and len(p) >= 2 and p[1].isdigit():
             snap["volumes"] = int(p[1])
         elif p[0] == "B" and len(p) >= 2:
@@ -128,7 +164,9 @@ def _movable(a: dict, snap: dict, apps: list[dict], projects: list[dict]) -> lis
         pg = "vrsb-pg" in snap["containers"]
         return [f"{snap['volumes']} Docker volume(s) with all apps' data" + (" and the shared PostgreSQL" if pg else "")]
     if a["id"] == "cf_pages":
-        fe = [p.get("title") or p["id"] for p in projects if any((c.get("category") or "") == "frontend" for c in (p.get("board") or {}).get("cards", []))]
+        done = {p["id"] for p in projects if (((p.get("meta") or {}).get("addons") or {}).get("cf_pages") or {}).get("use")}
+        fe = [(p.get("title") or p["id"]) + (" — already on Cloudflare" if p["id"] in done else "") for p in projects
+              if p["id"] in done or any((c.get("category") or "") == "frontend" for c in (p.get("board") or {}).get("cards", []))]
         return [f"Frontend of {t}" for t in fe] or ["Static frontends — none of your apps has a separate one yet"]
     if a["id"] == "cf_dns":
         return ["The address of any app (Domain tab → your own domain)"]
@@ -137,23 +175,173 @@ def _movable(a: dict, snap: dict, apps: list[dict], projects: list[dict]) -> lis
     return []
 
 
+def _toks(s: str) -> set[str]:
+    return {t for t in re.split(r"[^a-z0-9]+", (s or "").lower()) if len(t) > 2}
+
+
+async def pages_names() -> dict[str, str]:
+    """All Pages projects of the connected account: {name: address}."""
+    tok = cloudflare_token()
+    if not tok:
+        return {}
+    try:
+        acc = cloudflare_account() or await cf_find_account(tok)
+        async with httpx.AsyncClient(timeout=8, trust_env=False) as c:
+            r = await c.get(f"https://api.cloudflare.com/client/v4/accounts/{acc}/pages/projects", headers={"Authorization": f"Bearer {tok}"})
+        return {x["name"]: "https://" + (x.get("subdomain") or x["name"] + ".pages.dev") for x in (r.json() or {}).get("result") or [] if x.get("name")}
+    except (httpx.HTTPError, ValueError, AttributeError, KeyError):
+        return {}
+
+
+def _pages_match(p: dict, names: dict[str, str]) -> str:
+    """The Pages project that belongs to this project: by title/id, or by shared words (Claude may have named it differently)."""
+    t = re.sub(r"[^a-z0-9]+", "-", (p.get("title") or "").lower()).strip("-")
+    i = re.sub(r"[^a-z0-9]+", "-", (p.get("id") or "").lower()).strip("-")
+    for n in names:
+        if n in (t, i, t[:50].strip("-")) or (len(n) > 3 and (n in t or n in i or (t and t in n) or (i and i in n))):
+            return n
+    pt = _toks(p.get("title")) | _toks(p.get("id"))
+    best = max(names, key=lambda n: len(_toks(n) & pt), default="")
+    return best if best and len(_toks(best) & pt) >= 1 and sum(1 for n in names if _toks(n) & pt) == 1 else ""
+
+
+async def _pages_found(projects: list[dict]) -> dict[str, str]:
+    names = await pages_names()
+    linked = (_load().get("pages_link") or {})
+    for p in projects:
+        nm = linked.get(p["id"]) or _pages_match(p, names)
+        if nm and nm in names:
+            m = p.setdefault("meta", {}).setdefault("addons", {})
+            if not (m.get("cf_pages") or {}).get("use"):
+                m["cf_pages"] = {"use": "yes", "what": "frontend on Cloudflare Pages", "url": names[nm], "by": "immersa"}
+    return names
+
+
+def link_pages(pid: str, name: str) -> None:
+    s = _load()
+    if name:
+        s.setdefault("pages_link", {})[pid] = name
+    else:
+        (s.get("pages_link") or {}).pop(pid, None)
+        (s.get("used") or {}).get("cf_pages", {}).pop(pid, None)
+    _save(s)
+
+
+CHANGED: dict[str, dict] = {}  # pid → new meta.addons, saved by app.py after listing()
+
+
+def _detect_all(projects: list[dict], snap: dict | None, deployed: set[str], backups_on: bool) -> None:
+    for p in projects:
+        dep_ok = p["id"] in deployed or bool((((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}).get("ok"))
+        new = merge_usage(p, detect(p, snap, dep_ok, backups_on))
+        if snap is None:  # no server: keep what the server told us last time
+            old = (p.get("meta") or {}).get("addons") or {}
+            for k in ("postgres", "redis", "caddy", "backups"):
+                if k in old and k not in new:
+                    new[k] = old[k]
+        if new != ((p.get("meta") or {}).get("addons") or {}):
+            CHANGED[p["id"]] = new
+        p.setdefault("meta", {})["addons"] = new
+
+
 async def listing(projects: list[dict]) -> dict:
+    pages = await _pages_found(projects)
     cf = _load().get("cloudflare") or {}
     base = {"cloudflare": {"connected": bool(cf.get("token")), "who": cf.get("who", ""), "links": CF_LINKS}}
     try:
         s = server()
     except (AddonError, SV.ServerError) as e:
-        return {**base, "server": None, "why": str(e), "items": [_item(a, {"containers": {}, "volumes": 0, "backups": {}}, None, [], projects, cf) for a in CATALOG]}
+        _detect_all(projects, None, set(), False)
+        return {**base, "server": None, "why": str(e), "pages": pages, "items": [_item(a, {"containers": {}, "volumes": 0, "backups": {}}, None, [], projects, cf) for a in CATALOG]}
     snap = await snapshot(s)
     apps = _apps(projects)
-    return {**base, "server": {"id": s["id"], "name": s.get("name") or s["host"], "host": s["host"], "ram": s.get("ram") or 0}, "apps": apps,
+    _detect_all(projects, snap, {x["id"] for x in apps}, bool(snap["backups"].get("script") and snap["backups"].get("cron")))
+    return {**base, "server": {"id": s["id"], "name": s.get("name") or s["host"], "host": s["host"], "ram": s.get("ram") or 0}, "apps": apps, "pages": pages,
             "items": [_item(a, snap, s, apps, projects, cf) for a in CATALOG]}
 
 
-def _item(a: dict, snap: dict, s: dict | None, apps: list[dict], projects: list[dict], cf: dict) -> dict:
+# ---------------- what each project uses: detected by script, stored in the project's config (meta.addons) ----------------
+CF_URL = re.compile(r"https://[a-z0-9.-]+\.(?:pages|workers)\.dev", re.I)
+
+
+def detect(p: dict, snap: dict | None, deployed: bool, backups_on: bool) -> dict:
+    """{aid: {"use": "shared"|"own"|"yes", "what": text, "url": address}} — from the architecture cards, the deploy record and the server."""
+    m = p.get("meta") or {}
+    dep = (m.get("deploy") or {})
+    orc = dep.get("oracle") or {}
+    cards = (p.get("board") or {}).get("cards", [])
+    # only what was chosen — never the "alternatives" that were not picked
+    ctext = " ".join(" ".join(str(c.get(k) or "") for k in ("id", "name", "title", "why", "tech", "text", "category")) for c in cards).lower()
+    notes = " ".join(str(x) for x in (orc.get("notes") or [])) + " " + " ".join(str(x) for x in ((dep.get("cloud") or {}).get("notes") or []))
+    nl = notes.lower()
+    g = ((snap or {}).get("compose") or {}).get(H.project_name(p["id"])) if snap else None
+    out: dict = {}
+
+    # PostgreSQL / Redis: shared container or its own
+    for aid, word, key in (("postgres", r"postgres", "pg"), ("redis", r"\bredis\b", "redis")):
+        mentioned = re.search(word, ctext) or re.search(word, json.dumps(dep.get("docker") or {}).lower())
+        if not mentioned and not (g and g[key]):
+            continue
+        ext = "pgvector" if aid == "postgres" and re.search(r"pgvector|vector", ctext + nl) else ""
+        if g and g["shared"] and not g[key]:
+            out[aid] = {"use": "shared", "what": "uses the shared one"}
+        elif g and g[key] or re.search(r"own (pgvector )?postgres|own redis", nl):
+            why = " — the shared one has no vector extension" if ext else ""
+            out[aid] = {"use": "own", "what": f"its own {'PostgreSQL' if aid == 'postgres' else 'Redis'} container{' (' + ext + ')' if ext else ''}{why}",
+                        "blocked": "needs pgvector, the shared PostgreSQL does not have it" if ext else ""}
+        elif mentioned and deployed:
+            out[aid] = {"use": "own", "what": f"its own {'PostgreSQL' if aid == 'postgres' else 'Redis'}{' (' + ext + ')' if ext else ''}"}
+
+    # Frontend on Cloudflare (Pages or Workers)
+    url = next(iter(CF_URL.findall(notes + " " + json.dumps(orc, ensure_ascii=False))), "")
+    if url or re.search(r"cloudflare (pages|workers)", ctext + nl):
+        kind = "Workers" if "workers" in (url + ctext + nl) else "Pages"
+        out["cf_pages"] = {"use": "yes", "what": f"frontend on Cloudflare {kind}", "url": url}
+    if re.search(r"\br2\b", ctext) and "not enabled" not in nl and "не включ" not in nl:
+        out["cf_r2"] = {"use": "yes", "what": "files in Cloudflare R2"}
+    dom = (m.get("deploy") or {}).get("domain") or {}
+    if isinstance(dom, dict) and dom.get("mode") == "cloudflare":
+        out["cf_dns"] = {"use": "yes", "what": dom.get("name") or "own domain via Cloudflare"}
+
+    if deployed:
+        out["caddy"] = {"use": "yes", "what": "HTTPS address", "url": orc.get("url") or ""}
+        if backups_on:
+            out["backups"] = {"use": "yes", "what": "data backed up nightly"}
+    return out
+
+
+def merge_usage(p: dict, found: dict) -> dict:
+    """Detected usage + what the user set by hand (manual wins: "yes"/"no")."""
+    old = (p.get("meta") or {}).get("addons") or {}
+    res = {}
+    for aid in {x["id"] for x in CATALOG}:
+        o = old.get(aid) or {}
+        if o.get("manual") == "no":
+            res[aid] = {"manual": "no"}
+        elif o.get("manual") == "yes":
+            res[aid] = {**(found.get(aid) or {"use": "yes", "what": o.get("what") or "set by you"}), "manual": "yes"}
+        elif aid in found:
+            res[aid] = found[aid]
+        elif o.get("use") and o.get("by") == "immersa":  # Immersa did it (publish / move) — keep until disproved
+            res[aid] = o
+    return res
+
+
+def _used_by(aid: str, apps: list[dict], projects: list[dict], snap: dict | None = None) -> list[dict]:
+    """Projects that use this add-on, read from each project's config (meta.addons)."""
+    out = []
+    for p in projects:
+        u = ((p.get("meta") or {}).get("addons") or {}).get(aid) or {}
+        if u.get("use"):
+            out.append({"id": p["id"], "title": p.get("title") or p["id"], "what": u.get("what", ""), "url": u.get("url", ""),
+                        "own": u.get("use") == "own", "blocked": u.get("blocked", ""), "manual": u.get("manual", "")})
+    return out
+
+
+def _item0(a: dict, snap: dict, s: dict | None, apps: list[dict], projects: list[dict], cf: dict) -> dict:
     cont = snap["containers"]
     it = {"id": a["id"], "group": a["group"], "title": a["title"], "text": a["text"], "movable": _movable(a, snap, apps, projects) if s or a.get("cf") else [],
-          "status": "off", "url": "", "note": "", "optimize": bool(a.get("optimize")), "cf": bool(a.get("cf")), "canInstall": False, "canRemove": False}
+          "status": "off", "url": "", "note": "", "usedBy": _used_by(a["id"], apps, projects, snap), "optimize": bool(a.get("optimize")), "cf": bool(a.get("cf")), "canInstall": False, "canRemove": False}
     if a.get("cf"):
         it["status"] = "connected" if cf.get("token") else "needs-account"
         return it
@@ -181,6 +369,15 @@ def _item(a: dict, snap: dict, s: dict | None, apps: list[dict], projects: list[
         it["note"] = f"this server has {ram} MB RAM — it will be tight (recommended {need}+ MB)"
     it["canInstall"] = not state or state != "running"
     it["canRemove"] = bool(state) and a["id"] in ("kuma", "beszel")
+    return it
+
+
+def _item(a: dict, snap: dict, s: dict | None, apps: list[dict], projects: list[dict], cf: dict) -> dict:
+    it = _item0(a, snap, s, apps, projects, cf)
+    on = it["status"] in ("on", "connected")
+    if not on and not a.get("cf"):
+        it["usedBy"] = [u for u in it["usedBy"] if u["own"] or u["manual"] == "yes"]  # the shared one is off → only apps with their own copy remain
+    it["inUse"] = any(not u["own"] for u in it["usedBy"])
     return it
 
 
@@ -278,7 +475,7 @@ async def cf_connect(token: str) -> dict:
     if not d.get("success") or (d.get("result") or {}).get("status") != "active":
         raise AddonError("Cloudflare says this token is not valid or not active")
     s = _load()
-    s["cloudflare"] = {"token": token, "who": (d.get("result") or {}).get("id", "")[:8]}
+    s["cloudflare"] = {"token": token, "who": (d.get("result") or {}).get("id", "")[:8], "account": await cf_find_account(token)}
     _save(s)
     return {"connected": True}
 

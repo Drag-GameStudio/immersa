@@ -8,6 +8,7 @@ import asyncio
 import json
 import re
 import shlex
+import traceback
 import time
 from pathlib import Path
 
@@ -30,6 +31,7 @@ from . import secrets_store as SS
 from . import devtool as DT
 from . import catalog as CAT
 from . import servers as SV
+from . import pages as PG
 from . import optimize as OP
 from . import scripted as SC
 from . import domains as DM
@@ -1540,6 +1542,9 @@ async def _opt_job(sid: str, vs: list[str], allow: dict[str, list[str]]) -> None
                 await set_deploy(pid, "lastTest", {**rep, "target": "oracle"})
                 await message(pid, "assistant", (display + "\n\n" if display else "") + DT.report_text(rep) +
                               "\n\nThe old database volume was NOT deleted — it can be removed once you are sure everything works.", {"deploy": "oracle"}, run)
+                if rep["ok"]:
+                    for v in pv:
+                        await mark_used(pid, v, "moved to the shared one by Optimize")
                 step("app-" + pid, title, "ok" if rep["ok"] else "bad",
                      (display or "done")[:300] + ("" if rep["ok"] else "\nThe test failed — look at the chat of this project. The old data is untouched; a backup was taken before the change."))
             except (ClaudeError, OP.OptError) as e:
@@ -1648,7 +1653,47 @@ class TokenIn(BaseModel):
 
 @app.get("/addons")
 async def addons_list():
-    return await AD.listing(await _all_projects())
+    res = await AD.listing(await _all_projects())
+    for pid, v in list(AD.CHANGED.items()):  # what each project uses → its own config
+        AD.CHANGED.pop(pid, None)
+        try:
+            await set_meta(pid, "addons", v)
+        except Exception:  # noqa: BLE001
+            pass
+    return res
+
+
+class UseIn(BaseModel):
+    pid: str
+    use: str  # "yes" | "no" | "" (auto)
+    what: str = ""
+
+
+@app.post("/addons/{aid}/use")
+async def addons_use(aid: str, b: UseIn):
+    """The user says by hand: this project does / does not use this add-on."""
+    p = await project(b.pid)
+    m = dict((p.get("meta") or {}).get("addons") or {})
+    if b.use in ("yes", "no"):
+        m[aid] = {**(m.get(aid) or {}), "manual": b.use, **({"what": b.what} if b.what else {})}
+        if b.use == "yes":
+            m[aid].setdefault("use", "yes")
+        else:
+            m[aid] = {"manual": "no"}
+    else:
+        m.pop(aid, None)
+    await set_meta(b.pid, "addons", m)
+    return {"ok": True}
+
+
+async def mark_used(pid: str, aid: str, what: str, url: str = "") -> None:
+    try:
+        p = await project(pid)
+        m = dict((p.get("meta") or {}).get("addons") or {})
+        m[aid] = {"use": "shared" if aid in ("postgres", "redis") else "yes", "what": what, "url": url, "by": "immersa"}
+        await set_meta(pid, "addons", m)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 @app.post("/addons/cloudflare")
@@ -1679,6 +1724,17 @@ async def addons_install(aid: str):
         return {"ok": True, "note": await AD.install(aid, await _all_projects())}
     except (AD.AddonError, SV.ServerError) as e:
         raise AppError(400, str(e))
+
+
+class LinkIn(BaseModel):
+    pid: str
+    name: str = ""
+
+
+@app.post("/addons/cf_pages/link")
+async def addons_pages_link(b: LinkIn):
+    AD.link_pages(b.pid, b.name.strip())
+    return {"ok": True}
 
 
 @app.post("/addons/{aid}/remove")
@@ -1967,3 +2023,53 @@ async def deploy_plan(pid: str):
     od = (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {})
     prev = ((DT.load(t.w).get("targets") or {}).get("oracle") or {}).get("release")
     return await asyncio.to_thread(R.plan, p, t.w, prev, bool(od.get("ok") and not od.get("deleted")))
+
+
+# ---------------- Cloudflare Pages: скриптом, без ИИ ----------------
+PAGES_JOBS: dict[str, dict] = {}
+
+
+@app.get("/pages/{pid}/job")
+async def pages_job(pid: str):
+    return PAGES_JOBS.get(pid) or {"status": "none", "steps": []}
+
+
+@app.post("/pages/{pid}/deploy")
+async def pages_deploy(pid: str):
+    p = await project(pid)
+    j = PAGES_JOBS.get(pid)
+    if j and j["status"] == "running":
+        raise AppError(409, "Already publishing this project")
+    root = Path(p.get("workDir") or "")
+    if not root.exists():
+        raise AppError(400, "The project folder is not found")
+    dep = ((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}
+    api_url = dep.get("url") or ""
+    job = {"status": "running", "steps": [], "startedAt": int(time.time() * 1000)}
+    PAGES_JOBS[pid] = job
+
+    def say(key: str, title: str, st: str, text: str = "") -> None:
+        for x in job["steps"]:
+            if x["key"] == key:
+                x.update(title=title, status=st, text=text)
+                return
+        job["steps"].append({"key": key, "title": title, "status": st, "text": text})
+
+    async def go() -> None:
+        try:
+            res = await PG.deploy(None, pid, p.get("title") or "app", root, api_url, say)
+            await mark_used(pid, "cf_pages", "frontend on Cloudflare Pages", res["url"])
+            job.update(status="done", result=res)
+        except (PG.PagesError, AD.AddonError) as e:
+            job.update(status="error", error=str(e))
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            job.update(status="error", error=f"Unexpected error: {e}")
+        for x in job["steps"]:
+            if x["status"] == "run":
+                x["status"] = "fail" if job["status"] == "error" else "ok"
+
+    t = asyncio.create_task(go())
+    _tasks.add(t)
+    t.add_done_callback(_tasks.discard)
+    return {"ok": True}

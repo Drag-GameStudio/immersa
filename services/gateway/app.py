@@ -563,6 +563,16 @@ async def new_chat(pid: str):
     return await call("agent", "POST", f"/chat/{pid}/new")
 
 
+@app.get("/api/pages/{pid}/job")
+async def pages_job(pid: str):
+    return await call("agent", "GET", f"/pages/{pid}/job")
+
+
+@app.post("/api/pages/{pid}/deploy")
+async def pages_deploy(pid: str):
+    return await call("agent", "POST", f"/pages/{pid}/deploy", timeout=30)
+
+
 @app.get("/api/addons")
 async def addons_list():
     return await call("agent", "GET", "/addons", timeout=90)
@@ -581,6 +591,16 @@ async def addons_cf_off():
 @app.post("/api/addons/backups/run")
 async def addons_backup_run():
     return await call("agent", "POST", "/addons/backups/run", timeout=900)
+
+
+@app.post("/api/addons/cf_pages/link")
+async def addons_pages_link(b: dict):
+    return await call("agent", "POST", "/addons/cf_pages/link", json=b)
+
+
+@app.post("/api/addons/{aid}/use")
+async def addons_use(aid: str, b: dict):
+    return await call("agent", "POST", f"/addons/{aid}/use", json=b)
 
 
 @app.post("/api/addons/{aid}/install")
