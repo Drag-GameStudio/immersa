@@ -435,7 +435,7 @@ async def reject(pid: str):
 
 @app.post("/api/p/{pid}/run/{kind}")
 async def run_kind(pid: str, kind: str):
-    if kind not in ("analyze", "logic", "devops", "deploy", "docker", "cloud", "oracle", "tests"):
+    if kind not in ("analyze", "analyze_ai", "logic", "devops", "deploy", "docker", "cloud", "oracle", "tests"):
         raise AppError(400, "Unknown task")
     return await call("agent", "POST", "/runs", json={"pid": pid, "kind": kind})
 
@@ -551,6 +551,36 @@ async def hosts_harden(sid: str):
 @app.post("/api/hosts/{sid}/activate")
 async def hosts_activate(sid: str):
     return await call("agent", "POST", f"/hosts/{sid}/activate")
+
+
+@app.delete("/api/p/{pid}")
+async def delete_project(pid: str, server: int = 0):
+    return await call("agent", "POST", f"/projects/{pid}/remove", json={"server": bool(server)}, timeout=900)
+
+
+@app.post("/api/p/{pid}/newchat")
+async def new_chat(pid: str):
+    return await call("agent", "POST", f"/chat/{pid}/new")
+
+
+@app.get("/api/p/{pid}/domain")
+async def domain_get(pid: str):
+    return await call("agent", "GET", f"/deploy/{pid}/domain")
+
+
+@app.post("/api/p/{pid}/domain/check")
+async def domain_check(pid: str, b: dict):
+    return await call("agent", "POST", f"/deploy/{pid}/domain/check", json=b, timeout=60)
+
+
+@app.post("/api/p/{pid}/domain")
+async def domain_set(pid: str, b: dict):
+    return await call("agent", "POST", f"/deploy/{pid}/domain", json=b, timeout=180)
+
+
+@app.delete("/api/p/{pid}/domain")
+async def domain_reset(pid: str):
+    return await call("agent", "DELETE", f"/deploy/{pid}/domain", timeout=120)
 
 
 @app.get("/api/optimize/{sid}/scan")

@@ -15,10 +15,10 @@ from pydantic import BaseModel
 
 from shared.app import AppError, make_app
 from shared.client import ServiceError, activity, call, publish
-from shared.config import CLAUDE_MODEL_FAST as FAST, CLAUDE_MODEL_SMART as SMART, SPECS
+from shared.config import CLAUDE_MODEL_LIGHT as LIGHT, CLAUDE_MODEL_FAST as FAST, CLAUDE_MODEL_SMART as SMART, SPECS
 from shared.util import new_id, stamp
 
-from .prompts import (analyze_prompt, build_prompt, devops_prompt, exec_prompt, extract_blocks, implement_plan_prompt,
+from .prompts import (LOGIC_RULES, LOGIC_SCHEMA, DEVOPS_SCHEMA, blocks_help, header, analyze_prompt, build_prompt, devops_prompt, exec_prompt, extract_blocks, implement_plan_prompt,
                       implement_prompt, is_ro, logic_prompt, plan_prompt, spec_prompt)
 from . import deploy as D
 from . import hosting as H
@@ -31,6 +31,8 @@ from . import devtool as DT
 from . import catalog as CAT
 from . import servers as SV
 from . import optimize as OP
+from . import scripted as SC
+from . import domains as DM
 from .runner import ClaudeError, Run, ask_readonly, kill_tree, run_claude, running, set_busy
 
 app = make_app("agent")
@@ -159,11 +161,19 @@ async def message(pid: str, role: str, text: str, extra: dict | None = None, run
     await call("projects", "POST", f"/projects/{pid}/messages", json={"role": role, "text": text, "extra": extra})
 
 
+def after_divider(msgs: list[dict]) -> list[dict]:
+    """Messages of the current chat only (everything above the last “New chat” divider is a closed conversation)."""
+    for i in range(len(msgs) - 1, -1, -1):
+        if msgs[i].get("divider"):
+            return msgs[i + 1:]
+    return msgs
+
+
 def recent_chat(p: dict) -> str:
     """Если сессия Claude новая — короткая выжимка последних сообщений вместо всей истории (экономия токенов)."""
     if p.get("sessionId"):
         return ""
-    msgs = [m for m in p.get("chat") or [] if m["role"] in ("user", "assistant")][-8:]
+    msgs = [m for m in after_divider(p.get("chat") or []) if m["role"] in ("user", "assistant")][-8:]
     if not msgs:
         return ""
     return "\n\nRecent conversation (short):\n" + "\n".join(f"{'User' if m['role'] == 'user' else 'Claude'}: {m['text'][:400]}" for m in msgs)
@@ -693,13 +703,15 @@ async def execute(run: Run, b: "RunIn") -> None:
                 extra = {"boardChanged": True} if "stack" in blocks else None
                 await message(pid, "assistant", (display or "Done") + (f"\n\nUpdated: {', '.join(done)}" if done else ""), extra, run)
                 await commit(pid, f"{'Architecture' if 'stack' in blocks else 'Claude'}: {short(pl.get('request'))}\n\n{display[:1500]}")
-        elif kind in ("analyze", "logic", "devops"):
-            prompts = {"analyze": analyze_prompt, "logic": logic_prompt, "devops": devops_prompt}
-            labels = {"analyze": "Analyze the imported project", "logic": "Map the code logic", "devops": "Find hosting and price it"}
+        elif kind in ("analyze", "logic", "devops") and await _scripted_kind(run, pid, p, kind):
+            pass  # done by a script: no tokens spent (see scripted.py)
+        elif kind in ("analyze", "analyze_ai", "logic", "devops"):
+            prompts = {"analyze": analyze_prompt, "analyze_ai": analyze_prompt, "logic": logic_prompt, "devops": devops_prompt}
+            labels = {"analyze": "Analyze the imported project", "analyze_ai": "Deep analysis of the imported project", "logic": "Map the code logic", "devops": "Find hosting and price it"}
             await message(pid, "user", labels[kind])
             res = await run_claude(run, p, prompts[kind](p), "read", model=FAST, session=False)
             display, blocks, errs, _ = extract_blocks(res)
-            want = {"analyze": ("stack", "logic"), "logic": ("logic",), "devops": ("devops",)}[kind]
+            want = {"analyze": ("stack", "logic"), "analyze_ai": ("stack", "logic"), "logic": ("logic",), "devops": ("devops",)}[kind]
             done = await apply_blocks(pid, {k: v for k, v in blocks.items() if k in want})
             if errs:
                 display += "\n\n⚠ Could not parse JSON: " + "; ".join(errs)
@@ -744,7 +756,11 @@ async def execute(run: Run, b: "RunIn") -> None:
             await message(pid, "assistant", "Deployment plan — approve it and I’ll do the rest:\n\n" + plan, {"plan": plan_id}, run)
         elif kind == "spec":
             await message(pid, "user", "Write the full spec")
-            md = (await run_claude(run, p, spec_prompt(p), "read", model=FAST)).strip()
+            md = SC.spec_md(p)  # the script gathers everything; Claude only words it (no tools, one short call)
+            try:
+                md = (await run_claude(run, p, SC.spec_polish(header(p), md), "none", model=FAST, session=False)).strip() or md
+            except ClaudeError:
+                pass  # the script's version is kept
             if md.startswith("```"):
                 md = md.split("\n", 1)[1] if "\n" in md else md
                 md = md[: md.rfind("```")] if md.rstrip().endswith("```") else md
@@ -764,6 +780,7 @@ async def execute(run: Run, b: "RunIn") -> None:
         except ServiceError:
             pass
     except Exception as e:  # чтобы задача никогда не «зависла» в занятом состоянии
+        import traceback; log.error("run failed: %s", traceback.format_exc()) if "log" in globals() else traceback.print_exc()
         try:
             await message(pid, "system", f"❌ {e.__class__.__name__}: {e}")
         except ServiceError:
@@ -783,7 +800,7 @@ class RunIn(BaseModel):
 
 
 TITLES = {"chat": "Claude is planning", "approve": "Running the plan", "spec": "Writing the spec", "implement": "Preparing an implementation plan",
-          "analyze": "Analyzing the imported project", "deploy": "Deploying containers", "docker": "Deploying containers",
+          "analyze": "Scanning the imported project", "analyze_ai": "Deep analysis of the imported project", "deploy": "Deploying containers", "docker": "Deploying containers",
           "cloud": "Choosing clouds", "oracle": "Deploying to your server", "test": "Testing the deployment", "tests": "Claude is writing tests", "logic": "Mapping the code logic", "devops": "Pricing hosting"}
 
 
@@ -1286,7 +1303,7 @@ async def _ai_verify(pid: str, p: dict, w: Path, cards: list[dict], sig: str) ->
     _verifying.add(pid)
     _verify_ts[pid] = time.time()
     try:
-        txt = await ask_readonly(AR.ai_prompt(cards), p["workDir"], model=FAST, timeout=420)
+        txt = await ask_readonly(AR.ai_prompt(cards), p["workDir"], model=LIGHT, timeout=420)
         res = AR.parse_ai(txt, {c["id"] for c in cards})
         old = (DT.load(w).get("ai_verify") or {}).get("cards") or {}
         DT.save(w, ai_verify={"sig": sig, "ts": int(time.time()), "cards": {**old, **res}})
@@ -1336,11 +1353,7 @@ async def deploy_arch(pid: str, live: int = 0):
     p = await project(pid)
     w = DT.target_of(p, "oracle").w
     a = AR.static(p, w)
-    want = _want_verify(pid, a, w)
-    if want and p.get("workDir"):
-        cards = [c for c in (p.get("board") or {}).get("cards") or [] if c["id"] in {x["id"] for x in want}]
-        asyncio.create_task(_ai_verify(pid, p, w, cards, a["scan"].get("sig", "")))
-        _verifying.add(pid)
+    # the AI check of "planned" tiles runs only when the user presses “Check code” (it costs tokens); the keyword scan above is free
     a["verifying"] = pid in _verifying
     a["url"] = AR.public_url(pid) if O.state().get("ip") else ""
     if live and a["nodes"]:
@@ -1541,6 +1554,87 @@ async def _opt_job(sid: str, vs: list[str], allow: dict[str, list[str]]) -> None
         job["status"] = "error"
         job["error"] = f"{e.__class__.__name__}: {e}"
     job["endedAt"] = int(time.time() * 1000)
+
+
+@app.post("/chat/{pid}/new")
+async def chat_new(pid: str):
+    if pid in running:
+        raise AppError(409, "Claude is working — press Stop first, then start a new chat")
+    await call("projects", "POST", f"/projects/{pid}/newchat")
+    return {"ok": True}
+
+
+async def _polish(run: Run, p: dict, prompt: str, want: tuple[str, ...], pid: str, what: str) -> None:
+    """Claude only words what the script found: one short call without tools (no exploring the folder → fast and cheap).
+    The script's result is already saved, so if Claude fails nothing is lost."""
+    try:
+        res = await run_claude(run, p, prompt, "none", model=FAST, session=False)
+    except ClaudeError as e:
+        await message(pid, "system", f"Claude could not polish the {what}: {e}. The script's result is kept.")
+        return
+    display, blocks, errs, _ = extract_blocks(res)
+    done = await apply_blocks(pid, {k: v for k, v in blocks.items() if k in want})
+    if errs:
+        display += "\n\n⚠ Could not parse JSON: " + "; ".join(errs)
+    await message(pid, "assistant", (display or "Done") + (f"\n\nUpdated: {', '.join(done)}" if done else ""), {"boardChanged": "stack" in blocks} if done else None, run)
+
+
+async def _scripted_kind(run: Run, pid: str, p: dict, kind: str) -> bool:
+    """Script first (finds everything, instantly), Claude second (words it nicely, without tools). False → nothing to scan, the old Claude flow runs."""
+    wd = p["workDir"]
+    if kind == "devops":
+        if not p["board"]["cards"]:
+            return False
+        await message(pid, "user", "Find hosting and price it")
+        draft = SC.devops_tiers(p)
+        await set_meta(pid, "devops", norm_devops(draft))
+        await _polish(run, p, SC.devops_polish(header(p), draft, p, DEVOPS_SCHEMA), ("devops",), pid, "hosting tiers")
+        await commit(pid, "Hosting tiers")
+        return True
+    if not Path(wd).exists() or not p.get("codeFiles"):
+        return False
+    cm = await call("projects", "GET", f"/projects/{pid}/codemap", timeout=120)
+    if kind == "analyze":
+        await message(pid, "user", "Analyze the imported project")
+        res = await asyncio.to_thread(SC.analyze, p, cm, wd)
+        await call("projects", "POST", f"/projects/{pid}/board/apply", json=res["stack"])
+        await set_meta(pid, "logic", norm_logic(res["logic"]))
+        await message(pid, "assistant", res["text"] + " Claude is now wording it…", {"boardChanged": True})
+        code = await asyncio.to_thread(SC.excerpts, res["logic"]["modules"], wd)
+        await _polish(run, p, SC.analyze_polish(header(p), blocks_help(), res["stack"], res["logic"], code), ("stack", "logic"), pid, "analysis")
+        await commit(pid, "Analysis of the imported project")
+        return True
+    if kind == "logic" and p["board"]["cards"]:
+        await message(pid, "user", "Map the code logic")
+        lg = SC.logic_from_code(cm, wd, p["board"]["cards"])
+        if not lg["modules"]:
+            return False
+        await set_meta(pid, "logic", norm_logic(lg))
+        code = await asyncio.to_thread(SC.excerpts, lg["modules"], wd)
+        await _polish(run, p, SC.logic_polish(header(p), lg, p["board"]["cards"], code, LOGIC_SCHEMA, LOGIC_RULES), ("logic",), pid, "code logic")
+        await commit(pid, "Code logic")
+        return True
+    return False
+
+
+class RemoveIn(BaseModel):
+    server: bool = False  # also remove the app's containers and data from the server
+
+
+@app.post("/projects/{pid}/remove")
+async def project_remove(pid: str, b: RemoveIn):
+    if pid in running:
+        raise AppError(409, "Claude is working on this project — press Stop first")
+    msg = ""
+    if b.server and O.state().get("ip") and pid in (O.state().get("ports") or {}):
+        try:
+            msg = await O.cleanup(pid, "delete")
+            await O.take_down(pid)
+        except O.OracleError as e:
+            raise AppError(400, "Could not remove it from the server, so the project was NOT deleted: " + str(e))
+        DM.reset(pid)
+    r = await call("projects", "DELETE", f"/projects/{pid}")
+    return {"ok": True, "server": msg, "workDir": r.get("workDir", "")}
 
 
 class SecretIn(BaseModel):

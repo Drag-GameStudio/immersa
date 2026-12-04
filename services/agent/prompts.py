@@ -115,15 +115,32 @@ def header(p: dict) -> str:
            "Never ssh/scp to the server yourself and never ask for server passwords or keys — Immersa holds the access. "
            "Change deploy files (docker-compose.yml etc.) in the folder shown by `immersa-devops info`, then run `immersa-devops up`.\n"
            ) if ((((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}).get("ok")) and not is_ro(p) else ""
+    secrets = _SS.prompt_block(p['workDir'], Path(p['workDir']) / '.immersa_cache' / 'deploy')
+    if p.get("sessionId"):  # the session already holds the long rules from the first message — repeat only what can change (saves tokens every turn)
+        return f"[Immersa] Project “{p['title']}” ({p['workDir']}). {access_line(p)}\n{imp}{srv}{secrets}"
     git = "" if is_ro(p) else "The project is under Git: Immersa commits after each of your steps — do not commit yourself.\n"
-    sm = ((p.get("meta") or {}).get("summary") or {}).get("text") if not p.get("sessionId") else None
+    sm = ((p.get("meta") or {}).get("summary") or {}).get("text")
     recap = f"\nSummary of the earlier conversation (the session was compacted — treat it as already-known context):\n{sm}\n" if sm else ""
     return (f"[Immersa] You are Claude, an architect and developer. The user talks to you by voice from a VR headset or types on the PC.{recap}\n"
             f"Project: “{p['title']}”. Working folder: {p['workDir']}\n{access_line(p)}\n{imp}{srv}{git}"
             f"{WIN_RULES + chr(10) if IS_WIN else ''}"
-            f"{_SS.prompt_block(p['workDir'], Path(p['workDir']) / '.immersa_cache' / 'deploy')}\n"
+            f"{secrets}\n"
             f"LANGUAGE: reply in the language the user writes in (English if unclear). Be concise unless asked for detail. "
             f"Everything you write into JSON blocks, files and docs is in English.")
+
+
+_SENT: dict[str, tuple[str, int]] = {}
+
+
+def world_ctx(p: dict) -> str:
+    """The architecture/logic/pricing block — sent in full only when it changed since the last message of this session."""
+    ctx = worlds_context(p)
+    key, h = p["id"], hash(ctx)
+    sid = p.get("sessionId") or ""
+    if sid and _SENT.get(key) == (sid, h):
+        return "(Architecture, logic and pricing are unchanged since your previous message — use the version you already have.)"
+    _SENT[key] = (sid, h)
+    return ctx
 
 
 def blocks_help() -> str:
@@ -139,12 +156,12 @@ If the architecture is new or changed a lot — give BOTH blocks (stack-json and
 def plan_prompt(p: dict, text: str, card_id: str | None) -> str:
     card = next((c for c in p["board"]["cards"] if c["id"] == card_id), None)
     sel = f"\nThe user selected the card: {card['id']} (“{card['name']}”)" if card else ""
-    return f"{header(p)}\n\n{PLAN_RULE}\n\n{worlds_context(p)}{sel}\n\nUser message:\n{text}"
+    return f"{header(p)}\n\n{PLAN_RULE}\n\n{world_ctx(p)}{sel}\n\nUser message:\n{text}"
 
 
 def exec_prompt(p: dict, plan: dict) -> str:
     return (f"{header(p)}\n\nThe user APPROVED the plan — carry it out completely.\nOriginal request: {plan.get('request', '')}\n"
-            f"Plan:\n{plan.get('plan', '')}\n\n{blocks_help()}\n\n{worlds_context(p)}")
+            f"Plan:\n{plan.get('plan', '')}\n\n{blocks_help()}\n\n{world_ctx(p)}")
 
 
 def analyze_prompt(p: dict) -> str:

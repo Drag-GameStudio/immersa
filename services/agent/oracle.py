@@ -249,6 +249,11 @@ async def ensure_firewall() -> str:
 
 
 def site_host(pid: str) -> str:
+    d = (state().get("domains") or {}).get(pid) or {}
+    if d.get("mode") in ("sslip", "nip") and d.get("name") and state().get("ip"):  # follows the server's IP if the active server changes
+        return f"{d['name']}.{state()['ip'].replace('.', '-')}.{'sslip.io' if d['mode'] == 'sslip' else 'nip.io'}"
+    if d.get("host"):  # the user picked an address in DevOps → Domain
+        return d["host"]
     sub = re.sub(r"[^a-z0-9-]", "", pid.lower())[:50].strip("-") or "app"
     return f"{sub}.{state()['ip'].replace('.', '-')}.sslip.io"
 

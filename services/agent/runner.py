@@ -54,6 +54,8 @@ def perm_args(mode, tools: list[str] | None = None) -> list[str]:
     """mode: "edit" — может менять файлы; "read" — только чтение и веб-поиск (план, анализ, цены, импорт)."""
     if mode is True:
         mode = "edit"
+    if mode == "none":  # pure text in → text out: nothing to explore, nothing to wait for
+        return ["--permission-mode", "default", "--disallowedTools", "Read,Glob,Grep,LS,WebSearch,WebFetch,Task,Edit,Write,MultiEdit,NotebookEdit,Bash,KillShell"]
     if mode == "edit":
         if FULL_ACCESS:
             return ["--permission-mode", "bypassPermissions", "--add-dir", str(HOME)]
@@ -106,7 +108,7 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
     q: asyncio.Queue = asyncio.Queue()
     try:
         proc = subprocess.Popen(args, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                env={**os.environ, "PYTHONIOENCODING": "utf-8", **(env or {})},
+                                env={**os.environ, "PYTHONIOENCODING": "utf-8", **({"MAX_THINKING_TOKENS": "8000"} if edits in ("read", "none") else {}), **(env or {})},
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except OSError as e:
         log.close()
