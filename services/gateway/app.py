@@ -573,6 +573,16 @@ async def pages_deploy(pid: str):
     return await call("agent", "POST", f"/pages/{pid}/deploy", timeout=30)
 
 
+@app.get("/api/memory/{pid}")
+async def memory_get(pid: str):
+    return await call("agent", "GET", f"/memory/{pid}")
+
+
+@app.put("/api/memory/{pid}")
+async def memory_put(pid: str, b: dict):
+    return await call("agent", "PUT", f"/memory/{pid}", json=b)
+
+
 @app.get("/api/addons")
 async def addons_list():
     return await call("agent", "GET", "/addons", timeout=90)

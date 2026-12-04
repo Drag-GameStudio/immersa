@@ -10,6 +10,7 @@ from shared.schemas import for_ai
 
 from .catalog import prompt_block as _catalog
 from . import secrets_store as _SS
+from . import memory as _MEM
 
 CATALOG = _catalog()
 
@@ -110,12 +111,24 @@ WIN_RULES = ("WINDOWS SPEED RULES (the machine is Windows, files often use CRLF 
 def header(p: dict) -> str:
     imp = ("This is an EXISTING project imported into Immersa: work on its real code in place — extend, fix and refactor it, "
            "follow its conventions and structure, never rewrite or regenerate it from scratch.\n") if (p.get("meta") or {}).get("imported") and not is_ro(p) else ""
-    srv = ("This project is deployed on the user's server. To look at or change anything on that server use ONLY the Bash command `immersa-devops` "
+    deployed = bool((((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}).get("ok"))
+    if p.get("_server") is False and deployed and not is_ro(p):
+        srv = ("SERVER: in this task change ONLY the code in the project folder. Do NOT deploy, do NOT run docker or `immersa-devops`, "
+               "do NOT touch the server or Cloudflare — the user ships the changes himself with the Deploy button in DevOps. "
+               "At the end say in one line that the changes are ready to deploy from DevOps.\n")
+    else:
+        srv = ("This project is deployed on the user's server. To look at or change anything on that server use ONLY the Bash command `immersa-devops` "
            "(one command per call: info, ps, logs [service], restart <service>, exec <service> <cmd>, http <path>, test, up). "
            "Never ssh/scp to the server yourself and never ask for server passwords or keys — Immersa holds the access. "
            "Change deploy files (docker-compose.yml etc.) in the folder shown by `immersa-devops info`, then run `immersa-devops up`.\n"
-           ) if ((((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}).get("ok")) and not is_ro(p) else ""
+           ) if deployed and not is_ro(p) else ""
     secrets = _SS.prompt_block(p['workDir'], Path(p['workDir']) / '.immersa_cache' / 'deploy')
+    try:
+        _names = [x["name"] for x in (_SS.list_all(p['workDir'], Path(p['workDir']) / '.immersa_cache' / 'deploy').get("secrets") or [])
+                  if isinstance(x, dict) and x.get("name") and x.get("state") in ("set", "auto") and x.get("sensitive")]
+    except Exception:  # noqa: BLE001
+        _names = []
+    secrets = secrets + "\n" + _MEM.prompt_block(p, _names)
     if p.get("sessionId"):  # the session already holds the long rules from the first message — repeat only what can change (saves tokens every turn)
         return f"[Immersa] Project “{p['title']}” ({p['workDir']}). {access_line(p)}\n{imp}{srv}{secrets}"
     git = "" if is_ro(p) else "The project is under Git: Immersa commits after each of your steps — do not commit yourself.\n"

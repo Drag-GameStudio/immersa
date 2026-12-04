@@ -32,6 +32,7 @@ from . import devtool as DT
 from . import catalog as CAT
 from . import servers as SV
 from . import pages as PG
+from . import memory as MEM
 from . import optimize as OP
 from . import scripted as SC
 from . import domains as DM
@@ -656,9 +657,25 @@ async def execute(run: Run, b: "RunIn") -> None:
     try:
         p = await project(pid, chat=10 if kind == "chat" else 0)
         if kind == "chat":
+            if b.text:  # API keys in the message → saved as project secrets, the chat shows [🔑 NAME] instead
+                try:
+                    wsec = DT.target_of(p, "oracle").w
+                    clean, found = SS.extract(b.text, SS.load_user(wsec))
+                    for k, v in found:
+                        SS.put(p["workDir"], wsec, k, v)
+                    if found:
+                        b.text = clean
+                        MEM.add(p, "Saved secret(s) from the chat: " + ", ".join(k for k, _ in found))
+                        await activity(pid, "secrets", "info", "🔑 key(s) saved as " + ", ".join(k for k, _ in found) + " — hidden from the chat and from Git")
+                except (SS.SecretError, OSError) as e:
+                    await activity(pid, "secrets", "info", f"could not save a key: {e}")
+                mr = MEM.REMEMBER.match(b.text)
+                if mr:
+                    MEM.add(p, "User: " + mr.group(2).strip())
             paths = await asyncio.to_thread(save_images, p, b.images or [])
             shown = b.text or ("📷" if paths else "")
             await message(pid, "user", shown, {"images": [i.get("thumb") for i in (b.images or [])[:4] if str(i.get("thumb") or "").startswith("data:image/")]} if paths else None)
+            p["_server"] = wants_server(b.text or "")
             ask = (b.text or "").strip() or "Look at the attached photo(s) and tell me what you see that matters for this project."
             if paths:
                 ask += ("\n\n[The user attached " + str(len(paths)) + " photo(s). Open each with the Read tool and look at it before answering:\n"
@@ -678,6 +695,11 @@ async def execute(run: Run, b: "RunIn") -> None:
                 raise ClaudeError("This plan was already run or cancelled")
             await set_meta(pid, "plan", None)
             await message(pid, "user", "Plan approved — go ahead")
+            first = ((pl.get("plan") or "").strip().splitlines() or [""])[0]
+            MEM.add(p, "Approved: " + " ".join(str(pl.get("request") or "").split())[:200] + " → " + re.sub(r"[#*`]", "", first)[:200])
+            if pl.get("kind") not in ("cloud",):  # a chat plan: the server only if the user asked for it in his words
+                run.server_ok = wants_server(pl.get("request") or "")
+                p["_server"] = run.server_ok
             if pl.get("kind") == "cloud":
                 await cloud_run(run, p, pl)
             elif pl.get("blocks"):
@@ -835,6 +857,10 @@ async def devops_run(pid: str, b: DevIn):
     if r and r.stopped:
         return {"code": 2, "text": "stopped by the user"}
     job = "oracle" if b.target == "oracle" else "docker"
+    READ_ONLY = {"info", "ps", "logs", "http", "test", "config", "check"}
+    if r and not r.server_ok and b.target == "oracle" and (b.args[:1] or [""])[0] not in READ_ONLY:
+        return {"code": 3, "text": "Not allowed in this task: the user did not ask to deploy. Change only the code — "
+                                   "the user ships it with the Deploy button in DevOps."}
     h = DT.Holder()
     if r:
         r.subs.append(h)
@@ -854,6 +880,16 @@ async def devops_run(pid: str, b: DevIn):
         if r and h in r.subs:
             r.subs.remove(h)
     await activity(pid, job, "info" if code == 0 else "error", (text.splitlines() or [""])[0][:200])
+    if code == 0 and b.target == "oracle" and (b.args[:1] or [""])[0] == "up":
+        try:  # shipped from the chat: DevOps must show it is deployed (fresh release snapshot → “Nothing changed since the last release”)
+            p = await project(pid)
+            w = DT.target_of(p, "oracle").w
+            DT.save_target(w, "oracle", release=await asyncio.to_thread(R.manifest, p, w), deployedAt=int(time.time() * 1000))
+            dep = (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {})
+            await set_deploy(pid, "oracle", {**dep, "ok": True, "running": True, "by": "chat"})
+            await message(pid, "system", "Deployed from the chat — DevOps is up to date")
+        except Exception as e:  # noqa: BLE001
+            await activity(pid, job, "info", f"could not refresh DevOps: {str(e)[:150]}")
     return {"code": code, "text": text[-15000:]}
 
 
@@ -1404,9 +1440,20 @@ async def deploy_probe(pid: str, b: ProbeIn):
 
 
 # ---------- secrets (API keys): only on this PC, never in git or in the chat ----------
+DEPLOY_ASK = re.compile(r"депло|задепл|запуш|пушни|выкат|залей на|залить на|на сервер|на прод|опубликуй|опублікуй|релизни|выпусти релиз|розгорн|"
+                        r"\bdeploy|\bredeploy|push (it|to|the changes)|git push|\bship it|to the server|to prod", re.I)
+
+
+def wants_server(text: str) -> bool:
+    """Did the user ask, in his own words, to deploy / push / change the server?"""
+    return bool(DEPLOY_ASK.search(text or ""))
+
+
 def _chat_env(p: dict) -> dict:
-    """В обычном чате Claude тоже получает команду immersa-devops, если у проекта есть сервер — ходить на сервер по SSH ему не нужно."""
+    """Chat tasks get the server tool (immersa-devops) and the Cloudflare token ONLY when the user asked to deploy (p["_server"])."""
     env: dict = {}
+    if p.get("_server") is False:
+        return env
     if (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}).get("ok"):
         env.update(DT.tool_env(p["id"], "oracle"))
     if AD.cloudflare_token():  # connected in DevOps → Add-ons: Claude may use it when asked to move something to Cloudflare
@@ -2073,3 +2120,39 @@ async def pages_deploy(pid: str):
     _tasks.add(t)
     t.add_done_callback(_tasks.discard)
     return {"ok": True}
+
+
+# ---------------- project memory file ----------------
+class MemIn(BaseModel):
+    text: str
+
+
+async def _mem_names(p: dict) -> list[str]:
+    try:
+        w = DT.target_of(p, "oracle").w
+        return [x["name"] for x in SS.list_all(p["workDir"], w)["secrets"] if x.get("sensitive") and x.get("state") in ("set", "auto")]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+@app.get("/memory/{pid}")
+async def memory_get(pid: str):
+    p = await project(pid)
+    txt = MEM.refresh(p, await _mem_names(p))
+    return {"text": txt, "path": str(MEM.path(p))}
+
+
+@app.put("/memory/{pid}")
+async def memory_put(pid: str, b: MemIn):
+    p = await project(pid)
+    if len(b.text) > 200_000:
+        raise AppError(400, "Too long")
+    try:
+        w = DT.target_of(p, "oracle").w
+        vals = [v for v in SS.load_user(w).values() if len(v) >= 8]
+    except Exception:  # noqa: BLE001
+        vals = []
+    if any(v in b.text for v in vals):
+        raise AppError(400, "The text contains a secret's value — keep secrets in DevOps → Secrets, write only the name here")
+    MEM._write(p, b.text)
+    return {"text": MEM.refresh(p, await _mem_names(p))}
