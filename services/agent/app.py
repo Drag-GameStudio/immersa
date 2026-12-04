@@ -780,7 +780,7 @@ async def execute(run: Run, b: "RunIn") -> None:
         except ServiceError:
             pass
     except Exception as e:  # чтобы задача никогда не «зависла» в занятом состоянии
-        import traceback; log.error("run failed: %s", traceback.format_exc()) if "log" in globals() else traceback.print_exc()
+        import traceback; traceback.print_exc()
         try:
             await message(pid, "system", f"❌ {e.__class__.__name__}: {e}")
         except ServiceError:
@@ -1635,6 +1635,92 @@ async def project_remove(pid: str, b: RemoveIn):
         DM.reset(pid)
     r = await call("projects", "DELETE", f"/projects/{pid}")
     return {"ok": True, "server": msg, "workDir": r.get("workDir", "")}
+
+
+class DomainIn(BaseModel):
+    mode: str = "sslip"
+    name: str = ""
+    token: str = ""
+
+
+async def _domain_view(pid: str) -> dict:
+    s = O.state()
+    ip = s.get("ip") or ""
+    port = (s.get("ports") or {}).get(pid)
+    try:
+        title = (await call("projects", "GET", f"/projects/{pid}", params={"chat": 0})).get("title") or pid
+    except ServiceError:
+        title = pid
+    suggest = re.sub(r"[^a-z0-9-]+", "-", title.lower()).strip("-")[:30].strip("-") or "myapp"
+    cur = DM.current(pid)
+    return {"providers": DM.PROVIDERS, "ip": ip, "url": ("https://" + O.site_host(pid)) if ip else "", "current": cur,
+            "suggest": cur["name"] or suggest, "deployed": bool(port)}
+
+
+@app.get("/deploy/{pid}/domain")
+async def domain_get(pid: str):
+    return await _domain_view(pid)
+
+
+@app.post("/deploy/{pid}/domain/check")
+async def domain_check(pid: str, b: DomainIn):
+    if not O.state().get("ip"):
+        raise AppError(400, "Make a server active first (Servers)")
+    try:
+        return await DM.check(b.mode, b.name)
+    except DM.DomainError as e:
+        raise AppError(400, str(e))
+
+
+@app.post("/deploy/{pid}/domain")
+async def domain_set(pid: str, b: DomainIn):
+    s = O.state()
+    if not s.get("ip"):
+        raise AppError(400, "Make a server active first (Servers)")
+    try:
+        host = DM.host_for(b.mode, b.name)
+        if b.mode == "duckdns":
+            token = b.token.strip()
+            if not token:
+                raise DM.DomainError("Paste your DuckDNS token (duckdns.org → your account).")
+            await DM.duckdns_set(b.name.strip().lower(), token)
+            try:  # kept on this PC with the other secrets, so the address can be re-pointed later
+                p, w = await _secret_ctx(pid)
+                SS.put(p["workDir"], w, "DUCKDNS_TOKEN", token)
+            except (SS.SecretError, AppError, ServiceError):
+                pass
+        elif b.mode == "own":
+            chk = await DM.check("own", b.name)
+            if not chk["ok"]:
+                raise DM.DomainError(chk["why"])
+    except DM.DomainError as e:
+        raise AppError(400, str(e))
+    DM.save(pid, b.mode, b.name.strip().lower().removeprefix("https://").removeprefix("http://").split("/")[0] if b.mode == "own" else b.name.strip().lower(), host)
+    port = (s.get("ports") or {}).get(pid)
+    if not port:
+        await publish({"type": "project", "pid": pid})
+        return {"ok": True, "url": "https://" + host, "note": "Saved — the address will be used at the first deploy."}
+    try:
+        url = await O.publish_site(None, pid, port)
+    except O.OracleError as e:
+        raise AppError(400, str(e))
+    ok, note = await DM.wait_https(host)
+    await activity(pid, "domain", "info", f"🌐 address switched to {url}")
+    await publish({"type": "project", "pid": pid})
+    return {"ok": ok, "url": url, "note": note}
+
+
+@app.delete("/deploy/{pid}/domain")
+async def domain_reset(pid: str):
+    DM.reset(pid)
+    port = (O.state().get("ports") or {}).get(pid)
+    if port and O.state().get("ip"):
+        try:
+            await O.publish_site(None, pid, port)
+        except O.OracleError as e:
+            raise AppError(400, str(e))
+    await publish({"type": "project", "pid": pid})
+    return {"ok": True}
 
 
 class SecretIn(BaseModel):
