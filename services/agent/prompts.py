@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 from shared.config import FULL_ACCESS, HOME, IS_WIN
 from shared.schemas import for_ai
 
 from .catalog import prompt_block as _catalog
+from . import secrets_store as _SS
 
 CATALOG = _catalog()
 
@@ -112,6 +114,7 @@ def header(p: dict) -> str:
     return (f"[Immersa] You are Claude, an architect and developer. The user talks to you by voice from a VR headset or types on the PC.{recap}\n"
             f"Project: “{p['title']}”. Working folder: {p['workDir']}\n{access_line(p)}\n{git}"
             f"{WIN_RULES + chr(10) if IS_WIN else ''}"
+            f"{_SS.prompt_block(p['workDir'], Path(p['workDir']) / '.immersa_cache' / 'deploy')}\n"
             f"LANGUAGE: reply in the language the user writes in (English if unclear). Be concise unless asked for detail. "
             f"Everything you write into JSON blocks, files and docs is in English.")
 

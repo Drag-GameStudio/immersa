@@ -26,6 +26,7 @@ from . import oracle as O
 from . import release as R
 from . import arch as AR
 from . import loadtest as LT
+from . import secrets_store as SS
 from . import devtool as DT
 from . import catalog as CAT
 from . import servers as SV
@@ -1383,6 +1384,105 @@ async def deploy_probe(pid: str, b: ProbeIn):
         raise AppError(400, "Unknown method")
     _need_server()
     return await AR.probe(pid, m, b.path.strip()[:500] or "/", (b.body or "")[:20000] or None, b.headers)
+
+
+# ---------- secrets (API keys): only on this PC, never in git or in the chat ----------
+class SecretIn(BaseModel):
+    name: str
+    value: str
+
+
+class BulkIn(BaseModel):
+    text: str
+
+
+class ExtractIn(BaseModel):
+    text: str
+
+
+async def _secret_ctx(pid: str) -> tuple[dict, Path]:
+    p = await project(pid)
+    return p, DT.target_of(p, "oracle").w
+
+
+def _secret_view(p: dict, w: Path, extra: dict | None = None) -> dict:
+    return {**SS.list_all(p["workDir"], w), **(extra or {})}
+
+
+@app.get("/deploy/{pid}/secrets")
+async def secrets_list(pid: str):
+    p, w = await _secret_ctx(pid)
+    return _secret_view(p, w)
+
+
+@app.put("/deploy/{pid}/secrets")
+async def secrets_put(pid: str, b: SecretIn):
+    p, w = await _secret_ctx(pid)
+    try:
+        SS.put(p["workDir"], w, b.name, b.value)
+    except SS.SecretError as e:
+        raise AppError(400, str(e))
+    await activity(pid, "secrets", "info", f"🔑 secret {b.name.strip()} saved (value hidden) — it reaches the server on the next deploy")
+    return _secret_view(p, w)
+
+
+@app.post("/deploy/{pid}/secrets/bulk")
+async def secrets_bulk(pid: str, b: BulkIn):
+    p, w = await _secret_ctx(pid)
+    items = SS.parse_bulk(b.text)
+    if not items:
+        raise AppError(400, "No NAME=value lines found.")
+    for k, v in items.items():
+        try:
+            SS.put(p["workDir"], w, k, v)
+        except SS.SecretError:
+            continue
+    await activity(pid, "secrets", "info", f"🔑 {len(items)} secret(s) saved: {', '.join(list(items)[:8])} (values hidden)")
+    return _secret_view(p, w, {"added": list(items)})
+
+
+@app.delete("/deploy/{pid}/secrets/{name}")
+async def secrets_delete(pid: str, name: str):
+    p, w = await _secret_ctx(pid)
+    try:
+        SS.remove(p["workDir"], w, name)
+    except SS.SecretError as e:
+        raise AppError(400, str(e))
+    return _secret_view(p, w)
+
+
+@app.post("/deploy/{pid}/secrets/{name}/generate")
+async def secrets_generate(pid: str, name: str):
+    p, w = await _secret_ctx(pid)
+    try:
+        SS.generate(p["workDir"], w, name)
+    except SS.SecretError as e:
+        raise AppError(400, str(e))
+    return _secret_view(p, w)
+
+
+@app.get("/deploy/{pid}/secrets/{name}/reveal")
+async def secrets_reveal(pid: str, name: str):
+    _, w = await _secret_ctx(pid)
+    try:
+        return {"value": SS.reveal(w, name)}
+    except SS.SecretError as e:
+        raise AppError(400, str(e))
+
+
+@app.post("/deploy/{pid}/secrets/extract")
+async def secrets_extract(pid: str, b: ExtractIn):
+    """A chat message goes through here first: API keys in it are saved as secrets and replaced by `[🔑 NAME]`."""
+    p, w = await _secret_ctx(pid)
+    clean, found = SS.extract(b.text, SS.load_user(w))
+    for k, v in found:
+        try:
+            SS.put(p["workDir"], w, k, v)
+        except SS.SecretError:
+            pass
+    if found:
+        await activity(pid, "secrets", "info", "🔑 key(s) in your message saved as " + ", ".join(k for k, _ in found) + " — hidden from the chat and from Git")
+    return {"text": clean, "saved": [k for k, _ in found]}
 
 
 class LoadIn(BaseModel):

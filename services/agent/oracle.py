@@ -27,7 +27,7 @@ OCI_DIR = DATA / "oracle"
 STATE = OCI_DIR / "state.json"
 KEY = OCI_DIR / "id_ed25519"
 KNOWN = OCI_DIR / "known_hosts"
-SKIP_UP = {"tunnel.log", "tunnel.pid", "secrets.json", ".git", "node_modules", ".venv", "venv", "__pycache__", ".next", "dist",
+SKIP_UP = {"tunnel.log", "tunnel.pid", "secrets.json", "user-secrets.json", ".git", "node_modules", ".venv", "venv", "__pycache__", ".next", "dist",
            "build", ".cache", ".pytest_cache", ".mypy_cache", ".turbo", ".idea", ".vscode", "coverage", ".vrsb", "backups"}
 
 

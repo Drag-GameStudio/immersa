@@ -255,7 +255,7 @@ async def backups(pid: str) -> list[dict]:
 # ---------------- what changed since the last release → the update plan ----------------
 IGN_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".next", "dist", "build", ".cache", ".pytest_cache", ".mypy_cache",
             ".turbo", ".idea", ".vscode", "coverage", ".vrsb", "backups", ".immersa_cache", "target", ".gradle", "bin", "obj"}
-DEPLOY_SKIP = {"devops.json", "tests.json", "checks.json", "DEVOPS.md", ".gitignore", "secrets.json", "tunnel.log", "tunnel.pid"}
+DEPLOY_SKIP = {"devops.json", "tests.json", "checks.json", "DEVOPS.md", ".gitignore", "secrets.json", "user-secrets.json", "tunnel.log", "tunnel.pid"}
 MAX_HASH = 25 * 1024 * 1024
 
 

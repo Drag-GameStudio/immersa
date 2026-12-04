@@ -67,10 +67,32 @@ def write_architecture(p: dict) -> None:
                                                     ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+async def _keep_secrets_out(p: dict) -> None:
+    """A stored API key must never reach the history (and so GitHub): a staged file that contains one is left out and the user is told."""
+    from services.agent import secrets_store as SS
+    cwd = p["workDir"]
+    _, names, _ = await git(cwd, "diff", "--cached", "--name-only", "-z")
+    files = [x for x in names.split("\0") if x]
+    bad = await asyncio.to_thread(SS.leaks, cwd, files)
+    if not bad:
+        return
+    for rel in bad:
+        await git(cwd, "reset", "-q", "--", rel)
+    lines = "; ".join(f"{f} ({', '.join(k)})" for f, k in list(bad.items())[:5])
+    await activity(p["id"], "git", "info", f"⚠ a secret is written inside: {lines} — kept out of the saved version")
+    try:
+        await call("projects", "POST", f"/projects/{p['id']}/messages",
+                   json={"role": "system", "text": f"⚠ A stored secret is written inside {lines}. I left that file out of the saved version so the key does not reach Git/GitHub. "
+                                                   "Replace the value in the code with an environment variable (the name is already in the deploy .env)."})
+    except Exception:  # noqa: BLE001
+        pass
+
+
 async def snapshot_now(p: dict, message: str) -> str | None:
     cwd = p["workDir"]
     write_architecture(p)
     await git(cwd, "add", "-A")
+    await _keep_secrets_out(p)
     _, st, _ = await git(cwd, "status", "--porcelain")
     if not st.strip():
         return None

@@ -33,7 +33,7 @@ DOCKER_DESKTOP = [Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "D
 WRITE_TOOLS = ["Read", "Glob", "Grep", "LS", "Write", "Edit", "MultiEdit", "TodoWrite"]  # Claude только пишет файлы
 
 
-GITIGNORE = ".env\nsecrets.json\ntunnel.log\ntunnel.pid\n"
+GITIGNORE = ".env\nsecrets.json\nuser-secrets.json\ntunnel.log\ntunnel.pid\n"
 
 
 def deploy_dir(p: dict) -> Path:
@@ -119,6 +119,8 @@ ANSWER: 2–4 sentences (what is running, what was turned off and why) and the b
 def fill_secrets(w: Path) -> None:
     """__GEN__ → случайный секрет. Значения запоминаются (secrets.json), иначе после пересборки база не пустит со старым паролем."""
     f, store = w / ".env", w / "secrets.json"
+    from . import secrets_store as SS  # the values the user typed in always win over generated and placeholder ones
+    SS.apply(w)
     if not f.exists():
         return
     try:

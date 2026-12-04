@@ -279,6 +279,36 @@ async def deploy_arch_verify(pid: str):
     return await call("agent", "POST", f"/deploy/{pid}/arch/verify", timeout=30)
 
 
+@app.get("/api/p/{pid}/secrets")
+async def secrets_list(pid: str):
+    return await call("agent", "GET", f"/deploy/{pid}/secrets", timeout=20)
+
+
+@app.put("/api/p/{pid}/secrets")
+async def secrets_put(pid: str, request: Request):
+    return await call("agent", "PUT", f"/deploy/{pid}/secrets", json=await request.json(), timeout=20)
+
+
+@app.post("/api/p/{pid}/secrets/bulk")
+async def secrets_bulk(pid: str, request: Request):
+    return await call("agent", "POST", f"/deploy/{pid}/secrets/bulk", json=await request.json(), timeout=20)
+
+
+@app.delete("/api/p/{pid}/secrets/{name}")
+async def secrets_delete(pid: str, name: str):
+    return await call("agent", "DELETE", f"/deploy/{pid}/secrets/{name}", timeout=20)
+
+
+@app.post("/api/p/{pid}/secrets/{name}/generate")
+async def secrets_generate(pid: str, name: str):
+    return await call("agent", "POST", f"/deploy/{pid}/secrets/{name}/generate", timeout=20)
+
+
+@app.get("/api/p/{pid}/secrets/{name}/reveal")
+async def secrets_reveal(pid: str, name: str):
+    return await call("agent", "GET", f"/deploy/{pid}/secrets/{name}/reveal", timeout=20)
+
+
 @app.post("/api/p/{pid}/probe")
 async def deploy_probe(pid: str, request: Request):
     return await call("agent", "POST", f"/deploy/{pid}/probe", json=await request.json(), timeout=60)
@@ -367,6 +397,11 @@ async def chat(pid: str, request: Request):
     images = [i for i in (b.get("images") or []) if isinstance(i, dict) and str(i.get("data") or "").startswith("data:image/")][:4]
     if not text and not images:
         raise AppError(400, "Empty message")
+    if text:  # an API key typed or dictated into the chat is saved as a secret and never reaches the history, Claude or Git
+        try:
+            text = (await call("agent", "POST", f"/deploy/{pid}/secrets/extract", json={"text": text}, timeout=20))["text"]
+        except Exception:  # noqa: BLE001 — if the check is down, do not lose the message
+            pass
     await call("agent", "POST", "/runs", json={"pid": pid, "kind": "chat", "text": text, "cardId": b.get("cardId"), "images": images or None}, timeout=60)
     return {"ok": True, "text": text}
 
