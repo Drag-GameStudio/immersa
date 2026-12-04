@@ -553,6 +553,26 @@ async def hosts_activate(sid: str):
     return await call("agent", "POST", f"/hosts/{sid}/activate")
 
 
+@app.get("/api/optimize/{sid}/scan")
+async def opt_scan(sid: str):
+    return await call("agent", "GET", f"/optimize/{sid}/scan", timeout=120)
+
+
+@app.get("/api/optimize/{sid}/job")
+async def opt_job(sid: str):
+    return await call("agent", "GET", f"/optimize/{sid}/job")
+
+
+@app.post("/api/optimize/{sid}/apply")
+async def opt_apply(sid: str, b: dict):
+    return await call("agent", "POST", f"/optimize/{sid}/apply", json=b, timeout=60)
+
+
+@app.post("/api/optimize/{sid}/stop")
+async def opt_stop(sid: str):
+    return await call("agent", "POST", f"/optimize/{sid}/stop")
+
+
 @app.delete("/api/hosts/{sid}")
 async def hosts_remove(sid: str):
     return await call("agent", "DELETE", f"/hosts/{sid}")

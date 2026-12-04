@@ -162,8 +162,19 @@ class Oracle(Target):
 
     def describe(self) -> str:
         s = O.state()
+        extra = ""
+        try:
+            from . import servers as S
+            sh = S.get(s.get("hostId") or "").get("shared") or {}
+            if sh.get("pg"):
+                extra += (" This server runs a SHARED PostgreSQL: do NOT add a postgres service to docker-compose.yml — run `immersa-devops shared-db create` "
+                          "(own database + SHARED_DB_* variables), join the external Docker network vrsb-shared and use ${SHARED_DB_URL}.")
+            if sh.get("redisOn"):
+                extra += " A SHARED Redis runs too: use `immersa-devops shared-redis` and ${SHARED_REDIS_URL} instead of your own Redis."
+        except Exception:
+            pass
         return (f"Remote server \"{s.get('shape')}\" ({s.get('arch', 'amd64')}), IP {s.get('ip')}, Docker + swap installed by Immersa, "
-                f"memory is limited — keep containers lean. Outside HTTPS is handled by the shared Caddy on the server (vrsb-edge) → the project entry port.")
+                f"memory is limited — keep containers lean. Outside HTTPS is handled by the shared Caddy on the server (vrsb-edge) → the project entry port." + extra)
 
     async def compose(self, holder, *args, timeout=600, on_line=None, keep=400):
         if self.pid not in _REMOTE_OK:  # после переезда в .immersa_cache на сервере может быть старая раскладка
@@ -482,7 +493,10 @@ HELP = """immersa-devops — manage this project's deployment (one command per c
   test                 full check: containers, health, endpoints, tests.json scenarios, logs, memory, HTTPS
   suite                only the scenario tests from .immersa_cache/deploy/tests.json
   graph                service map and connections
-  down                 stop and remove containers (data volumes are kept)"""
+  down                 stop and remove containers (data volumes are kept)
+  shared-db create     (server only) own database + login for this app in the server's shared Postgres; saves SHARED_DB_* secrets
+  shared-db import <old-postgres-service> [db] [user]   copy the app's current Postgres data into that shared database
+  shared-redis         (server only) own Redis database number in the shared Redis; saves SHARED_REDIS_* secrets"""
 
 
 async def oracle_up(p: dict, t: "Target", rest: list[str], holder, on_line, build: bool = True) -> tuple[int, str]:
@@ -594,7 +608,33 @@ async def op(p: dict, target: str, args: list[str], holder=None, on_line=None) -
                             + [f"{e['from']} → {e['to']} ({e['kind']})" for e in g["edges"]])
     if cmd == "down":
         return await t.compose(holder, "down", timeout=300)
+    if cmd in ("shared-db", "shared-redis"):
+        return await shared_op(p, t, cmd, rest)
     return 2, "Unknown command.\n" + HELP
+
+
+async def shared_op(p: dict, t: Target, cmd: str, rest: list[str]) -> tuple[int, str]:
+    """Shared Postgres / Redis of the server (see optimize.py). Only on the server target; values go to the secret store, never to the output."""
+    from . import optimize as OP
+    from . import servers as S
+    if t.name != "oracle" or not O.state().get("hostId"):
+        return 1, "shared services exist only on the server target"
+    try:
+        s = S.get(O.state()["hostId"])
+        wd = p["workDir"]
+        if cmd == "shared-redis":
+            await OP.ensure_redis(s)
+            r = await OP.redis_assign(s, p["id"], t.w, wd)
+            return 0, f"Redis database {r['db']} on the shared Redis. Variables saved (values hidden): {', '.join(r['names'])}"
+        if rest[:1] == ["create"]:
+            await OP.ensure_pg(s)
+            r = await OP.db_create(s, p["id"], t.w, wd)
+            return 0, f"Database “{r['database']}” is ready in the shared Postgres (host {OP.PG}, network {OP.NET}). Variables saved (values hidden): {', '.join(r['names'])}"
+        if rest[:1] == ["import"] and len(rest) >= 2:
+            return 0, await OP.db_import(s, p["id"], rest[1], *(rest[2:4]))
+        return 2, "usage: shared-db create | shared-db import <old-postgres-service> [database] [user] | shared-redis"
+    except (OP.OptError, S.ServerError) as e:
+        return 1, "✗ " + str(e)
 
 
 def tool_env(pid: str, target: str) -> dict:

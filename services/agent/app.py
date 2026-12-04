@@ -30,6 +30,7 @@ from . import secrets_store as SS
 from . import devtool as DT
 from . import catalog as CAT
 from . import servers as SV
+from . import optimize as OP
 from .runner import ClaudeError, Run, ask_readonly, kill_tree, run_claude, running, set_busy
 
 app = make_app("agent")
@@ -677,14 +678,14 @@ async def execute(run: Run, b: "RunIn") -> None:
                     raise ClaudeError("The project is read-only — allow editing in the Code world")
                 await commit(pid, "Before implementation (autosave)")
                 try:
-                    res = await run_claude(run, p, implement_prompt(p, pl, spec_text(p)), "edit", model=SMART)
+                    res = await run_claude(run, p, implement_prompt(p, pl, spec_text(p)), "edit", model=SMART, env=_chat_env(p))
                 except ClaudeError as e:
                     await commit(pid, "Implementation interrupted: " + short(str(e)))
                     raise
                 await message(pid, "assistant", res or "Done", {"codeChanged": True}, run)
                 await commit(pid, f"Implementation: {short(res.splitlines()[0] if res else '') or 'code by Claude'}\n\n{res[:1500]}")
             else:
-                res = await run_claude(run, p, exec_prompt(p, pl), mode(p), model=FAST)  # архитектура: sonnet справляется
+                res = await run_claude(run, p, exec_prompt(p, pl), mode(p), model=FAST, env=_chat_env(p))  # архитектура: sonnet справляется
                 display, blocks, errs, _ = extract_blocks(res)
                 done = await apply_blocks(pid, blocks)
                 if errs:
@@ -1387,6 +1388,161 @@ async def deploy_probe(pid: str, b: ProbeIn):
 
 
 # ---------- secrets (API keys): only on this PC, never in git or in the chat ----------
+def _chat_env(p: dict) -> dict:
+    """В обычном чате Claude тоже получает команду immersa-devops, если у проекта есть сервер — ходить на сервер по SSH ему не нужно."""
+    if not ((((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}).get("ok")):
+        return {}
+    return DT.tool_env(p["id"], "oracle")
+
+
+# ---------------- server optimization (shared Postgres / Redis) ----------------
+OPT_JOBS: dict[str, dict] = {}
+
+
+class OptIn(BaseModel):
+    variants: list[str]
+    projects: dict[str, list[str]] = {}  # pid → variants the user allows Claude to apply to this app
+
+
+async def _all_projects() -> list[dict]:
+    lst = await call("projects", "GET", "/projects")
+    rows = lst.get("projects", lst) if isinstance(lst, dict) else lst
+    out = await asyncio.gather(*(project(r["id"]) for r in rows), return_exceptions=True)
+    return [p for p in out if isinstance(p, dict)]
+
+
+@app.get("/optimize/{sid}/scan")
+async def optimize_scan(sid: str):
+    try:
+        s = SV.get(sid)
+        if s.get("status") != "ready":
+            raise AppError(409, "The server is not Ready yet (Servers → Check → Set up)")
+        return await OP.scan(s, await _all_projects())
+    except (SV.ServerError, OP.OptError) as e:
+        raise AppError(400, str(e))
+
+
+@app.get("/optimize/{sid}/job")
+async def optimize_job(sid: str):
+    return OPT_JOBS.get(sid) or {"status": "none", "steps": []}
+
+
+@app.post("/optimize/{sid}/apply")
+async def optimize_apply(sid: str, b: OptIn):
+    j = OPT_JOBS.get(sid)
+    if j and j.get("status") == "running":
+        raise AppError(409, "Optimization is already running on this server")
+    try:
+        s = SV.get(sid)
+    except SV.ServerError as e:
+        raise AppError(400, str(e))
+    if s.get("status") != "ready":
+        raise AppError(409, "The server is not Ready")
+    if O.state().get("hostId") != sid:
+        raise AppError(409, "Make this server the active one first (it is the target of Deploy), then start again")
+    vs = [v for v in b.variants if v in ("postgres", "redis", "cleanup")]
+    if not vs:
+        raise AppError(400, "Nothing selected")
+    OPT_JOBS[sid] = {"status": "running", "steps": [], "startedAt": int(time.time() * 1000), "stop": False}
+    t = asyncio.create_task(_opt_job(sid, vs, {k: [v for v in x if v in ("postgres", "redis")] for k, x in b.projects.items()}))
+    _tasks.add(t)
+    t.add_done_callback(_tasks.discard)
+    return {"ok": True}
+
+
+@app.post("/optimize/{sid}/stop")
+async def optimize_stop(sid: str):
+    j = OPT_JOBS.get(sid)
+    if j and j.get("status") == "running":
+        j["stop"] = True
+        for pid in j.get("pids", []):
+            r = running.get(pid)
+            if r:
+                r.stopped = True
+                kill_tree(r.proc) if r.proc else None
+    return {"ok": True}
+
+
+async def _opt_job(sid: str, vs: list[str], allow: dict[str, list[str]]) -> None:
+    job = OPT_JOBS[sid]
+    steps = job["steps"]
+
+    def step(id_: str, title: str, state: str = "wait", detail: str = "") -> dict:
+        x = next((q for q in steps if q["id"] == id_), None)
+        if not x:
+            x = {"id": id_, "title": title}
+            steps.append(x)
+        x.update(title=title, state=state, detail=detail[-600:])
+        return x
+
+    def stopped() -> bool:
+        return bool(job.get("stop"))
+    try:
+        s = SV.get(sid)
+        projects = await _all_projects()
+        by = {p["id"]: p for p in projects}
+        todo = [(pid, [v for v in x if v in vs]) for pid, x in allow.items() if pid in by and any(v in vs for v in x)]
+        job["pids"] = [pid for pid, _ in todo]
+        step("scan", "Reading the server", "run")
+        an = await OP.scan(s, projects)
+        step("scan", "Reading the server", "ok", f"{len(an['apps'])} apps, memory {an['totals']['memUsed']} of {an['totals']['memTotal']} MB")
+        for v in ("postgres", "redis"):
+            if v in vs:
+                title = "Starting the shared PostgreSQL" if v == "postgres" else "Starting the shared Redis"
+                step("infra-" + v, title, "run")
+                imgs = [c["image"] for a in an["apps"] for c in a["containers"] if c["kind"] == "postgres"]
+                msg = await (OP.ensure_pg(s, imgs) if v == "postgres" else OP.ensure_redis(s))
+                step("infra-" + v, title, "ok", msg)
+        for pid, pv in todo:
+            p = by[pid]
+            title = p["title"]
+            if stopped():
+                step("app-" + pid, title, "skip", "stopped")
+                continue
+            if pid in running:
+                step("app-" + pid, title, "bad", "Claude is already working on this project — skipped. Run the optimization again later.")
+                continue
+            step("app-" + pid, title, "run", "backing up the app's data first…")
+            okb, msgb = await R.backup(pid, "optimize")
+            if not okb:
+                step("app-" + pid, title, "bad", msgb + " — the app was not touched")
+                continue
+            found = [c for a in an["apps"] if a["pid"] == pid for c in a["containers"] if c["kind"] in pv]
+            run = Run(pid, "oracle", "Moving to shared services")
+            running[pid] = run
+            await set_busy(pid, run)
+            try:
+                step("app-" + pid, title, "run", "Claude is moving the app to the shared services…")
+                await message(pid, "user", "Optimize the server: move this app to the shared " + " and ".join("Postgres" if v == "postgres" else "Redis" for v in pv))
+                t = DT.target_of(p, "oracle")
+                res = await run_claude(run, p, OP.project_prompt(p, pv, found), "tools", model=SMART, session=False, cwd=str(t.w),
+                                       tools=DT.CLAUDE_TOOLS, env=DT.tool_env(pid, "oracle"))
+                display, _, _, _ = extract_blocks(res)
+                step("app-" + pid, title, "run", "checking that the app works…")
+                rep = await DT.test(t, endpoints=(p.get("board") or {}).get("endpoints") or [])
+                await set_deploy(pid, "lastTest", {**rep, "target": "oracle"})
+                await message(pid, "assistant", (display + "\n\n" if display else "") + DT.report_text(rep) +
+                              "\n\nThe old database volume was NOT deleted — it can be removed once you are sure everything works.", {"deploy": "oracle"}, run)
+                step("app-" + pid, title, "ok" if rep["ok"] else "bad",
+                     (display or "done")[:300] + ("" if rep["ok"] else "\nThe test failed — look at the chat of this project. The old data is untouched; a backup was taken before the change."))
+            except (ClaudeError, OP.OptError) as e:
+                step("app-" + pid, title, "bad", str(e)[:400] + "\nThe old data is untouched.")
+            finally:
+                running.pop(pid, None)
+                await set_busy(pid, None)
+        if "cleanup" in vs and not stopped():
+            step("cleanup", "Cleaning up unused Docker data", "run")
+            step("cleanup", "Cleaning up unused Docker data", "ok", await O.prune_all())
+        job["status"] = "done"
+    except (OP.OptError, SV.ServerError, O.OracleError, ServiceError) as e:
+        job["status"] = "error"
+        job["error"] = str(e)
+    except Exception as e:  # never leave the job hanging
+        job["status"] = "error"
+        job["error"] = f"{e.__class__.__name__}: {e}"
+    job["endedAt"] = int(time.time() * 1000)
+
+
 class SecretIn(BaseModel):
     name: str
     value: str

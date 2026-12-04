@@ -108,11 +108,18 @@ WIN_RULES = ("WINDOWS SPEED RULES (the machine is Windows, files often use CRLF 
 
 
 def header(p: dict) -> str:
+    imp = ("This is an EXISTING project imported into Immersa: work on its real code in place — extend, fix and refactor it, "
+           "follow its conventions and structure, never rewrite or regenerate it from scratch.\n") if (p.get("meta") or {}).get("imported") and not is_ro(p) else ""
+    srv = ("This project is deployed on the user's server. To look at or change anything on that server use ONLY the Bash command `immersa-devops` "
+           "(one command per call: info, ps, logs [service], restart <service>, exec <service> <cmd>, http <path>, test, up). "
+           "Never ssh/scp to the server yourself and never ask for server passwords or keys — Immersa holds the access. "
+           "Change deploy files (docker-compose.yml etc.) in the folder shown by `immersa-devops info`, then run `immersa-devops up`.\n"
+           ) if ((((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}).get("ok")) and not is_ro(p) else ""
     git = "" if is_ro(p) else "The project is under Git: Immersa commits after each of your steps — do not commit yourself.\n"
     sm = ((p.get("meta") or {}).get("summary") or {}).get("text") if not p.get("sessionId") else None
     recap = f"\nSummary of the earlier conversation (the session was compacted — treat it as already-known context):\n{sm}\n" if sm else ""
     return (f"[Immersa] You are Claude, an architect and developer. The user talks to you by voice from a VR headset or types on the PC.{recap}\n"
-            f"Project: “{p['title']}”. Working folder: {p['workDir']}\n{access_line(p)}\n{git}"
+            f"Project: “{p['title']}”. Working folder: {p['workDir']}\n{access_line(p)}\n{imp}{srv}{git}"
             f"{WIN_RULES + chr(10) if IS_WIN else ''}"
             f"{_SS.prompt_block(p['workDir'], Path(p['workDir']) / '.immersa_cache' / 'deploy')}\n"
             f"LANGUAGE: reply in the language the user writes in (English if unclear). Be concise unless asked for detail. "
