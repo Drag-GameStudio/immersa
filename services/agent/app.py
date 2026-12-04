@@ -33,6 +33,7 @@ from . import servers as SV
 from . import optimize as OP
 from . import scripted as SC
 from . import domains as DM
+from . import addons as AD
 from .runner import ClaudeError, Run, ask_readonly, kill_tree, run_claude, running, set_busy
 
 app = make_app("agent")
@@ -1403,9 +1404,12 @@ async def deploy_probe(pid: str, b: ProbeIn):
 # ---------- secrets (API keys): only on this PC, never in git or in the chat ----------
 def _chat_env(p: dict) -> dict:
     """В обычном чате Claude тоже получает команду immersa-devops, если у проекта есть сервер — ходить на сервер по SSH ему не нужно."""
-    if not ((((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}).get("ok")):
-        return {}
-    return DT.tool_env(p["id"], "oracle")
+    env: dict = {}
+    if (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}).get("ok"):
+        env.update(DT.tool_env(p["id"], "oracle"))
+    if AD.cloudflare_token():  # connected in DevOps → Add-ons: Claude may use it when asked to move something to Cloudflare
+        env["CLOUDFLARE_API_TOKEN"] = AD.cloudflare_token()
+    return env
 
 
 # ---------------- server optimization (shared Postgres / Redis) ----------------
@@ -1635,6 +1639,54 @@ async def project_remove(pid: str, b: RemoveIn):
         DM.reset(pid)
     r = await call("projects", "DELETE", f"/projects/{pid}")
     return {"ok": True, "server": msg, "workDir": r.get("workDir", "")}
+
+
+# ---------------- add-ons (free side services) ----------------
+class TokenIn(BaseModel):
+    token: str
+
+
+@app.get("/addons")
+async def addons_list():
+    return await AD.listing(await _all_projects())
+
+
+@app.post("/addons/cloudflare")
+async def addons_cf(b: TokenIn):
+    try:
+        return await AD.cf_connect(b.token)
+    except AD.AddonError as e:
+        raise AppError(400, str(e))
+
+
+@app.delete("/addons/cloudflare")
+async def addons_cf_off():
+    AD.cf_disconnect()
+    return {"ok": True}
+
+
+@app.post("/addons/backups/run")
+async def addons_backup_run():
+    try:
+        return {"ok": True, "note": await AD.run_backup()}
+    except (AD.AddonError, SV.ServerError) as e:
+        raise AppError(400, str(e))
+
+
+@app.post("/addons/{aid}/install")
+async def addons_install(aid: str):
+    try:
+        return {"ok": True, "note": await AD.install(aid, await _all_projects())}
+    except (AD.AddonError, SV.ServerError) as e:
+        raise AppError(400, str(e))
+
+
+@app.post("/addons/{aid}/remove")
+async def addons_remove(aid: str):
+    try:
+        return {"ok": True, "note": await AD.remove(aid)}
+    except (AD.AddonError, SV.ServerError) as e:
+        raise AppError(400, str(e))
 
 
 class DomainIn(BaseModel):

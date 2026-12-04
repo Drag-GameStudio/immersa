@@ -563,6 +563,36 @@ async def new_chat(pid: str):
     return await call("agent", "POST", f"/chat/{pid}/new")
 
 
+@app.get("/api/addons")
+async def addons_list():
+    return await call("agent", "GET", "/addons", timeout=90)
+
+
+@app.post("/api/addons/cloudflare")
+async def addons_cf(b: dict):
+    return await call("agent", "POST", "/addons/cloudflare", json=b, timeout=60)
+
+
+@app.delete("/api/addons/cloudflare")
+async def addons_cf_off():
+    return await call("agent", "DELETE", "/addons/cloudflare")
+
+
+@app.post("/api/addons/backups/run")
+async def addons_backup_run():
+    return await call("agent", "POST", "/addons/backups/run", timeout=900)
+
+
+@app.post("/api/addons/{aid}/install")
+async def addons_install(aid: str):
+    return await call("agent", "POST", f"/addons/{aid}/install", timeout=900)
+
+
+@app.post("/api/addons/{aid}/remove")
+async def addons_remove(aid: str):
+    return await call("agent", "POST", f"/addons/{aid}/remove", timeout=120)
+
+
 @app.get("/api/p/{pid}/domain")
 async def domain_get(pid: str):
     return await call("agent", "GET", f"/deploy/{pid}/domain")

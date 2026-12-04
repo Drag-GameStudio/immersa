@@ -18,7 +18,7 @@ VERIFIED = [
         "sources": [{"title": "Cloudflare — Quick Tunnels", "url": "https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/"}],
     },
     {
-        "id": "server", "target": "oracle", "provider": "Your server", "plan": "Any VPS added in DevOps → Servers", "priceUsd": None,
+        "id": "server", "target": "oracle", "provider": "Your server", "plan": "Any VPS added in the Servers menu", "priceUsd": None,
         "tiers": ["min", "mid", "max"],
         "what": "A VPS the user adds by IP + login (Ubuntu 22.04/24.04 or Debian 12/13, KVM, public IPv4). Immersa checks it read-only, sets it up (Docker, Caddy HTTPS, firewall, swap) and deploys every app with docker compose; HTTPS on <project>.<ip>.sslip.io.",
         "limits": "one server = no automatic failover; price = the provider's monthly price for the size chosen (typical: 1-2 GB RAM $4-10, 4 GB $12-20, 8 GB $25-40); resize at the provider, then press Check again",

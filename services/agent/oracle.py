@@ -368,7 +368,7 @@ async def cleanup(pid: str, mode: str) -> str:
     from .hosting import _reclaimed
     s = state()
     if not s.get("ip"):
-        raise OracleError("No server is selected: add one in DevOps → Servers")
+        raise OracleError("No server is selected: add one in the Servers menu")
     port = (s.get("ports") or {}).get(pid, 0)
     rmi = "all"
     cmd = (f"( {compose_cmd(pid, port, 'down', '--remove-orphans', '--rmi', rmi, *(['-v'] if mode == 'delete' else []))} ) 2>&1 ; "
@@ -391,7 +391,7 @@ async def prune_all() -> str:
     """Server-wide: remove stopped containers, unused images and build cache. Running projects are untouched."""
     from .hosting import _reclaimed
     if not state().get("ip"):
-        raise OracleError("No server is selected: add one in DevOps → Servers")
+        raise OracleError("No server is selected: add one in the Servers menu")
     code, out = await ssh(None, "sudo docker container prune -f 2>&1 ; sudo docker image prune -af 2>&1 ; "
                                 "sudo docker builder prune -af 2>&1 ; df -h / | tail -1", timeout=600, keep=2000)
     disk = out.strip().splitlines()[-1].split() if out.strip() else []
