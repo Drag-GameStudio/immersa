@@ -24,6 +24,7 @@ STORE = ("minio", "seaweedfs", "garage")
 TOOLS = ("mailpit", "mailhog", "adminer", "pgadmin", "grafana", "prometheus", "kuma", "beszel", "portainer", "dozzle", "redisinsight")
 FRONT = ("web", "frontend", "front", "ui", "client", "site", "www", "next", "vite")
 BACK = ("api", "backend", "back", "server", "app", "worker", "service", "core", "gateway")
+INPROC = ("engine", "auth", "backend", "ai", "other", "platform")
 PRETTY = {"postgres": "PostgreSQL", "mysql": "MySQL", "mariadb": "MariaDB", "mongo": "MongoDB", "redis": "Redis", "minio": "MinIO",
           "mailpit": "Mailpit", "mailhog": "MailHog", "caddy": "Caddy", "nginx": "Nginx", "traefik": "Traefik", "pgadmin": "pgAdmin"}
 
@@ -95,6 +96,12 @@ def static(p: dict, w: Path) -> dict:
         n["card"] = cmap.get(n["id"])
         n["label"] = next((c["name"] for c in cards if c["id"] == n["card"]), None) or pretty(n)
     linked = set(cmap.values())
+    # Libraries and logic (JWT, scheduler, embeddings…) live inside the backend container, not in their own one
+    host = next((n for n in nodes if n["kind"] == "backend"), None)
+    if host:
+        host["modules"] = [{"id": c["id"], "name": c["name"], "category": c.get("category")} for c in cards
+                           if c["id"] not in linked and c.get("category") in INPROC]
+        linked |= {m["id"] for m in host["modules"]}
     missing = [{"id": c["id"], "name": c["name"], "category": c.get("category")} for c in cards if c["id"] not in linked]
     od = (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {})
     return {"nodes": nodes, "edges": g.get("edges") or [], "entry": g.get("entry"), "notDeployed": missing if nodes else [],

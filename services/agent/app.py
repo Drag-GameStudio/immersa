@@ -25,6 +25,7 @@ from . import hosting as H
 from . import oracle as O
 from . import release as R
 from . import arch as AR
+from . import loadtest as LT
 from . import devtool as DT
 from . import catalog as CAT
 from . import servers as SV
@@ -1305,6 +1306,39 @@ async def deploy_probe(pid: str, b: ProbeIn):
         raise AppError(400, "Unknown method")
     _need_server()
     return await AR.probe(pid, m, b.path.strip()[:500] or "/", (b.body or "")[:20000] or None, b.headers)
+
+
+class LoadIn(BaseModel):
+    targets: list[dict] | None = None
+    method: str = "GET"
+    path: str = "/"
+    body: str | None = None
+    headers: dict | None = None
+    users: int = 10
+    duration: int = 20
+    rps: int = 0
+    ramp: int = 0
+    timeout: float = 10
+    stopErr: int = 50
+
+
+@app.post("/deploy/{pid}/loadtest")
+async def loadtest_start(pid: str, b: LoadIn):
+    _need_server()
+    try:
+        return await LT.start(pid, AR.public_url(pid), b.model_dump(), read_stats)
+    except LT.LoadError as e:
+        raise AppError(e.code, e.msg)
+
+
+@app.get("/deploy/{pid}/loadtest")
+async def loadtest_status(pid: str):
+    return LT.current(pid)
+
+
+@app.post("/deploy/{pid}/loadtest/stop")
+async def loadtest_stop(pid: str):
+    return await LT.stop(pid)
 
 
 @app.get("/deploy/{pid}/logs")
