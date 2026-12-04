@@ -146,7 +146,7 @@ async def listing(projects: list[dict]) -> dict:
         return {**base, "server": None, "why": str(e), "items": [_item(a, {"containers": {}, "volumes": 0, "backups": {}}, None, [], projects, cf) for a in CATALOG]}
     snap = await snapshot(s)
     apps = _apps(projects)
-    return {**base, "server": {"id": s["id"], "name": s.get("name") or s["host"], "host": s["host"], "ram": s.get("ram") or 0},
+    return {**base, "server": {"id": s["id"], "name": s.get("name") or s["host"], "host": s["host"], "ram": s.get("ram") or 0}, "apps": apps,
             "items": [_item(a, snap, s, apps, projects, cf) for a in CATALOG]}
 
 
