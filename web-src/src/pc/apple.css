@@ -619,3 +619,15 @@ button.mini.bad { background: rgba(255, 69, 58, .2) !important; color: var(--bad
 .sheet:has(.live-strip) .pbody .typing{display:none}
 .plan-tag.done{opacity:.55}
 .msg.plan .b:has(.plan-tag.done){background:var(--panel2)!important;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)!important}
+
+/* Code world: the open file is a full-height column on the right */
+.code-grid.with-file{grid-template-columns:280px minmax(260px,1fr) minmax(460px,48%)}
+.fpane.side{position:relative;height:auto;min-height:0;display:flex;flex-direction:column;gap:10px;grid-template-columns:none}
+.fpane.side .flinks{flex:0 0 auto;max-height:34%;overflow:auto}
+.fpane.side .fview{flex:1 1 auto;min-height:0}
+.fpane.side .fl-head{flex-wrap:wrap;row-gap:2px}.fpane.side .fl-head b{min-width:0;overflow-wrap:anywhere;flex:1 1 200px}
+.fpane.side .lk-grid{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+@media (max-width:1200px){.code-grid.with-file{grid-template-columns:240px minmax(200px,1fr) minmax(380px,52%)}}
+.tm-legend{gap:10px}.tm-legend span{white-space:nowrap}.tm-legend button{flex:none}
+@container (max-width:340px){.tm-legend span{font-size:11px}}
+.with-file .tm-legend{font-size:11px;gap:8px}.with-file .tm-legend i{width:10px;margin-right:4px}

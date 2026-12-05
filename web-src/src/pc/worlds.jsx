@@ -644,20 +644,20 @@ export function CodeView() {
       {tab === 'versions' && <div className="versions-wrap"><Bare><HistoryPanel /></Bare></div>}
       {tab === 'files' && langs.length > 0 && <div className="langbar">{langs.map(([l, k]) => <i key={l} style={{ flex: k, background: C.LANG_COLORS[l] || C.LANG_COLORS.other }} title={`${l} ${Math.round(k * 100)}%`}><span>{k > 0.06 ? l : ''}</span></i>)}</div>}
       {tab !== 'files' ? null : !cm ? <Empty icon="" text="Scanning project files (read-only)…" /> : !cm.files.length ? <Empty icon="" text="No files yet. After “Write the code” you’ll see the full tree and every connection here." /> : (
-        <div className="code-grid">
+        <div className={'code-grid' + (sel != null ? ' with-file' : '')}>
           <div className="ctree">
             <input placeholder="Find a file…" value={filter} onChange={e => setFilter(e.target.value.toLowerCase())} />
             <div className="ctree-body"><TreeDir node={tree} d={0} cm={cm} sel={sel} onSel={select} filter={filter} openDirs={openDirs} toggleDir={toggleDir} /></div>
           </div>
           <div className="cmain">
             <TreeMap cm={cm} sel={sel} onSel={select} />
-            {sel != null && (
-              <div className="fpane">
-                <FileLinks cm={cm} i={sel} onSel={select} mods={modsFor(sel)} />
-                <FileViewer file={file} />
-              </div>
-            )}
           </div>
+          {sel != null && (
+            <div className="fpane side">
+              <FileLinks cm={cm} i={sel} onSel={select} mods={modsFor(sel)} />
+              <FileViewer file={file} />
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -713,8 +713,8 @@ function TreeMap({ cm, sel, onSel }) {
   const S = 14, PAD = 3;
   const moved = useRef(false);
   const fit = () => { const el = box.current; if (!el || !el.clientWidth) return;
-    const k = Math.min(el.clientWidth / ((T.W + PAD * 2) * S), (el.clientHeight - 40) / ((T.H + 8) * S), 1.6);
-    setView({ k, x: (el.clientWidth - T.W * S * k) / 2, y: 40 }); };
+    const k = Math.min(el.clientWidth / ((T.W + PAD * 2) * S), (el.clientHeight - 76) / ((T.H + 8) * S), 1.6);
+    setView({ k, x: (el.clientWidth - T.W * S * k) / 2, y: 70 }); }; // y: room for the legend and the root label above the tree
   useEffect(() => { // вписать дерево и вписывать при изменении размера, пока пользователь сам не двигал
     moved.current = false; fit();
     const ro = new ResizeObserver(() => { if (!moved.current) fit(); }); ro.observe(box.current); return () => ro.disconnect();
