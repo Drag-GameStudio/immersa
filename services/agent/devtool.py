@@ -17,13 +17,13 @@ from pathlib import Path
 
 import httpx
 
-from shared.config import ROOT
+from shared.config import RES, ROOT
 
 from . import hosting as H
 from . import oracle as O
 from . import release as R
 
-TOOLS_DIR = ROOT / "tools"
+TOOLS_DIR = RES / "tools"
 CLAUDE_TOOLS = [*H.WRITE_TOOLS, "Bash(immersa-devops:*)", "Bash(immersa-devops *)"]
 ERR_RE = re.compile(r"Traceback|\bFATAL\b|panic:|OOMKilled|out of memory|Killed process|ECONNREFUSED|EADDRINUSE|"
                     r"\bERROR\b|Error:|exited with code [1-9]|unhealthy|permission denied", re.I)

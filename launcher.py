@@ -16,11 +16,16 @@ import time
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
-os.chdir(ROOT)
-sys.path.insert(0, str(ROOT))
 os.environ.setdefault("IMMERSA_INTERNAL_TOKEN", secrets.token_hex(16))
-os.environ["PYTHONPATH"] = str(ROOT) + os.pathsep + os.environ.get("PYTHONPATH", "")
+FROZEN = bool(getattr(sys, "frozen", False)) or os.environ.get("IMMERSA_FROZEN_TEST") == "1"
+if FROZEN:  # Windows installer build: the code is inside Immersa.exe, data lives in %LOCALAPPDATA%\\Immersa
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from shared.config import ROOT  # noqa: E402
+else:
+    ROOT = Path(__file__).resolve().parent
+    sys.path.insert(0, str(ROOT))
+    os.environ["PYTHONPATH"] = str(ROOT) + os.pathsep + os.environ.get("PYTHONPATH", "")
+os.chdir(ROOT)
 os.environ["PYTHONIOENCODING"] = "utf-8"
 os.environ["PYTHONUNBUFFERED"] = "1"
 
@@ -63,9 +68,19 @@ def _console_writer() -> None:
             print(s, flush=True)
         except Exception:
             pass
+        finally:
+            console_q.task_done()
 
 
 threading.Thread(target=_console_writer, daemon=True).start()
+
+
+def drain(timeout: float = 3.0) -> None:
+    """Wait until everything is printed. Without this, ending the program while the writer thread is printing
+    crashes Python ("Fatal Python error: _enter_buffered_busy") - seen when Immersa was already running."""
+    end = time.time() + timeout
+    while console_q.unfinished_tasks and time.time() < end:
+        time.sleep(0.02)
 
 
 def out(name: str, line: str) -> None:
@@ -80,12 +95,20 @@ def out(name: str, line: str) -> None:
         pass  # окно не успевает — строка всё равно есть в logs/services.log
 
 
+def service_cmd(name: str) -> list[str]:
+    """How to start one service. From source: python -m services.<name>. Installer build: the same Immersa.exe with --service <name>
+    (IMMERSA_ENTRY lets the tests do the same with a plain Python and the entry script)."""
+    if FROZEN:
+        return [sys.executable, *([os.environ["IMMERSA_ENTRY"]] if os.environ.get("IMMERSA_ENTRY") else []), "--service", name]
+    return [sys.executable, "-m", f"services.{name}"]
+
+
 class Service:
     def __init__(self, name: str):
         self.name, self.proc, self.restarts = name, None, []
 
     def start(self) -> None:
-        self.proc = subprocess.Popen([sys.executable, "-m", f"services.{self.name}"], cwd=ROOT, env=os.environ.copy(),
+        self.proc = subprocess.Popen(service_cmd(self.name), cwd=ROOT, env=os.environ.copy(),
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         threading.Thread(target=self._pump, daemon=True).start()
 
@@ -141,8 +164,18 @@ def port_busy(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+def hold() -> None:
+    """Double-clicked Immersa.exe: keep the window open so the message can be read."""
+    drain()
+    if FROZEN and sys.stdin and sys.stdin.isatty():
+        try:
+            input("\nPress Enter to close this window...")
+        except Exception:
+            pass
+
+
 def main() -> None:
-    missing = [n for n in ORDER if not (ROOT / "services" / n / "__main__.py").exists()]
+    missing = [] if FROZEN else [n for n in ORDER if not (ROOT / "services" / n / "__main__.py").exists()]
     if missing:
         out("launcher", "THIS COPY OF IMMERSA IS INCOMPLETE — missing: " + ", ".join(f"services/{n}" for n in missing))
         out("launcher", "Update it (open a terminal in this folder and run: git pull) or run the setup again, then start.bat.")
@@ -152,11 +185,13 @@ def main() -> None:
         out("launcher", "Immersa is ALREADY RUNNING in another window — no need to start it twice.")
         banner()
         out("launcher", "To restart, close that window and run start.bat again.")
+        hold()
         return
     busy = [f"{n}:{PORTS[n]}" for n in ORDER if port_busy(PORTS[n])]
     if busy:
         out("launcher", "PORTS ARE BUSY (another program): " + ", ".join(busy))
         out("launcher", "Close the old server window (or restart the PC) and run start.bat again.")
+        hold()
         return
     out("launcher", "starting services: " + ", ".join(f"{n}:{PORTS[n]}" for n in ORDER))
     for n in ORDER:
@@ -222,4 +257,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    finally:
+        drain()
+        sys.stdout.flush()
+        os._exit(0)

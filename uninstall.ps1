@@ -2,7 +2,7 @@
 # Anything that was already on your computer before Immersa (Python, Git, Node.js, Docker, Claude Code ...) is left alone.
 # Your own projects (the code folders Immersa created for you) and your servers are never deleted.
 # -Yes: do not ask for confirmation.
-param([switch]$Yes, [string]$AppDir = '', [string]$UserHome = '', [switch]$Relocated)
+param([switch]$Yes, [string]$AppDir = '', [string]$UserHome = '', [switch]$Relocated, [switch]$Exe, [switch]$KeepData)
 $ErrorActionPreference = 'Continue'
 $Host.UI.RawUI.WindowTitle = 'Immersa - uninstaller'
 
@@ -17,7 +17,10 @@ if (-not $UserHome) { $UserHome = $env:USERPROFILE }
 $AppDir = $AppDir.Trim('"').TrimEnd('\')
 
 # --- 1. Safety: this must really be an Immersa folder (never delete anything else) ---
-$looksRight = (Test-Path (Join-Path $AppDir 'launcher.py')) -and (Test-Path (Join-Path $AppDir 'install.ps1')) -and (Test-Path (Join-Path $AppDir 'services'))
+# -Exe: called by the Immersa-Setup uninstaller. AppDir is then the data folder %LOCALAPPDATA%\Immersa (the program files in
+# Program Files are removed by the uninstaller itself); -KeepData keeps chats/keys/settings and removes only the prerequisites.
+if ($Exe) { $AppDir = Join-Path $env:LOCALAPPDATA 'Immersa' }
+$looksRight = if ($Exe) { (Split-Path $AppDir -Leaf) -ieq 'Immersa' } else { (Test-Path (Join-Path $AppDir 'launcher.py')) -and (Test-Path (Join-Path $AppDir 'install.ps1')) -and (Test-Path (Join-Path $AppDir 'services')) }
 $tooBroad = ($AppDir.Length -le 3) -or ($AppDir -ieq $UserHome) -or ($AppDir -ieq [Environment]::GetFolderPath('Desktop')) -or ($AppDir -ieq [Environment]::GetFolderPath('MyDocuments'))
 if (-not $looksRight -or $tooBroad) {
     Say "`n[!] '$AppDir' does not look like an Immersa folder. Nothing was changed." 'Red'
@@ -31,6 +34,8 @@ if (-not $Relocated -or -not $isAdmin) {
     if ($PSCommandPath -ine $tmp) { Copy-Item -LiteralPath $PSCommandPath -Destination $tmp -Force }
     $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$tmp`"", '-AppDir', "`"$AppDir`"", '-UserHome', "`"$UserHome`"", '-Relocated')
     if ($Yes) { $a += '-Yes' }
+    if ($Exe) { $a += '-Exe' }
+    if ($KeepData) { $a += '-KeepData' }
     if ($isAdmin) { Start-Process -FilePath 'powershell.exe' -Wait -ArgumentList $a }
     else { Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -ArgumentList $a }
     exit
@@ -45,9 +50,9 @@ $names = @{ 'Python.Python.3.12' = 'Python 3.12'; 'Git.Git' = 'Git'; 'OpenJS.Nod
 
 # Where the user's own projects live (shown, never deleted)
 $projRoot = ''
-$py = Join-Path $AppDir '.venv\Scripts\python.exe'
+$py = if ($Exe) { Join-Path ${env:ProgramFiles} 'Immersa\Immersa.exe' } else { Join-Path $AppDir '.venv\Scripts\python.exe' }
 $db = Join-Path $AppDir 'data\vrsb.db'
-if ((Test-Path $py) -and (Test-Path $db)) {
+if ((Test-Path $py) -and (Test-Path $db) -and -not $Exe) {
     $q = Join-Path $env:TEMP 'immersa-root.py'
     "import sqlite3, json, sys`nr = sqlite3.connect(sys.argv[1]).execute(""SELECT value FROM settings WHERE key='projectsRoot'"").fetchone()`nprint(json.loads(r[0]) if r else '')" | Set-Content -Path $q -Encoding ASCII
     try { $projRoot = (& $py $q $db 2>$null | Select-Object -First 1) } catch { }
@@ -86,6 +91,7 @@ Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
     $_.ProcessId -ne $PID -and $_.CommandLine -notlike '*immersa-uninstall.ps1*' -and
     ($_.ExecutablePath -like "$AppDir\*" -or $_.CommandLine -like "*$AppDir\*")
 } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+if ($Exe) { Get-Process -Name Immersa -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Seconds 2
 
 # --- 6. Programs the installer added ---
@@ -139,9 +145,11 @@ foreach ($d in @([Environment]::GetFolderPath('Desktop'), (Join-Path $UserHome '
 
 # --- 8. The Immersa folder itself (last) ---
 Set-Location -LiteralPath $env:TEMP
+if ($KeepData) { Kept "your chats, keys and settings: $AppDir" } else {
 cmd /c "rmdir /s /q `"$AppDir`"" 2>$null
 if (Test-Path $AppDir) { Start-Sleep -Seconds 3; cmd /c "rmdir /s /q `"$AppDir`"" 2>$null }
 if (Test-Path $AppDir) { Warn "Some files in $AppDir are still in use - restart the PC and delete the folder by hand." } else { Done "Immersa folder ($AppDir)" }
+}
 
 Say "`nImmersa is uninstalled." 'Green'
 Kept "your projects: $projRoot"

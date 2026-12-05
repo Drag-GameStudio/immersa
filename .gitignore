@@ -39,3 +39,12 @@ desktop.ini
 .idea/
 *.log
 *.zip
+
+# exe build
+/dist/
+/build/
+/.build-venv/
+*.exe
+*.msi
+/dist-*/
+*.spec.bak
