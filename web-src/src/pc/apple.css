@@ -578,6 +578,10 @@ button.mini.bad { background: rgba(255, 69, 58, .2) !important; color: var(--bad
 .ver{font-size:11px;opacity:.45;margin-left:8px;align-self:center}
 .ver-upd{font-size:11px;margin-left:10px;align-self:center;padding:3px 9px;border-radius:999px;background:#1f6feb;color:#fff;text-decoration:none}
 .ver-upd:hover{background:#388bfd}
+button.ver-upd{border:0;cursor:pointer;font-family:inherit}
+.upd-list{margin:0 0 14px;padding:0;list-style:none;max-height:220px;overflow:auto;font-size:13px;line-height:1.7}
+.upd-list li{padding:2px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+.upd-list code{opacity:.55;margin-right:6px;font-size:12px}
 
 .ld{display:flex;align-items:center;justify-content:center;gap:10px;padding:28px 0;color:var(--muted,#8b949e);font-size:13px}
 .ld img{width:30px;height:30px}

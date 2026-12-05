@@ -14,11 +14,79 @@ export default function PcApp() {
   return <UiProvider><Shell /></UiProvider>;
 }
 
-// Version under the logo; a button appears when a newer version is tagged on GitHub.
+// "Update Immersa": compares with GitHub at start, lists what is new, updates on request and restarts the services.
+function UpdateDialog({ info, onClose }) {
+  const [st, setSt] = useState('ask');
+  const [res, setRes] = useState(null);
+  const [err, setErr] = useState('');
+  const go = async () => {
+    setSt('working');
+    try { const r = await C.updateApply(); if (r.ok) { setRes(r); setSt('done'); } else { setErr(r.error || 'The update failed.'); setSt('error'); } }
+    catch (e) { setErr(e.message); setSt('error'); }
+  };
+  const restart = async () => {
+    setSt('restarting');
+    try { await C.updateRestart(); } catch { /* the services may already be going down */ }
+    const t0 = Date.now(); let down = false;
+    const tick = async () => {
+      try { const r = await fetch('/api/version', { cache: 'no-store' }); if (r.status >= 500) throw new Error('down'); if (down || Date.now() - t0 > 12000) return location.reload(); }
+      catch { down = true; }
+      if (Date.now() - t0 > 90000) return location.reload();
+      setTimeout(tick, 1000);
+    };
+    setTimeout(tick, 2500);
+  };
+  const cm = info.commits || [];
+  return (
+    <div className="confirm">
+      <h3>{st === 'done' ? 'Updated' : 'Update Immersa'}</h3>
+      {st === 'ask' && <>
+        <p className="muted">{info.behind} new change{info.behind === 1 ? '' : 's'} on GitHub. Your projects, chats and keys stay untouched.</p>
+        {cm.length > 0 && <ul className="upd-list">{cm.map(x => <li key={x.sha}><code>{x.sha}</code> {x.title}</li>)}{info.behind > cm.length && <li className="muted">and {info.behind - cm.length} more…</li>}</ul>}
+        {info.mode === 'reset' && <p className="muted small">The online history was rewritten. Your current state is saved first as a backup branch, so nothing is lost.</p>}
+        <div className="row" style={{ justifyContent: 'flex-end' }}>
+          <button className="ghost-btn" onClick={onClose}>Later</button>
+          <button className="primary-btn" onClick={go}>Update now</button>
+        </div>
+      </>}
+      {st === 'working' && <p className="muted"><i className="lt-spin" /> Updating…</p>}
+      {st === 'done' && res && <>
+        <p className="muted">{res.from} → {res.to} · {res.files} file{res.files === 1 ? '' : 's'} changed.</p>
+        {res.pip && res.pip !== true && <p className="muted small" style={{ color: '#ff9f0a' }}>The Python packages could not be updated automatically. Run install.bat once. ({String(res.pip).slice(0, 160)})</p>}
+        {res.backup && <p className="muted small">Your previous state is saved as the branch “{res.backup}”.</p>}
+        {res.fullRestart
+          ? <><p className="muted">This update changes the starter. Close the Immersa window and run <b>start.bat</b> to finish.</p><div className="row" style={{ justifyContent: 'flex-end' }}><button className="primary-btn" onClick={onClose}>OK</button></div></>
+          : <><p className="muted">Restart Immersa to use the new version. It takes a few seconds and this page reloads by itself.</p><div className="row" style={{ justifyContent: 'flex-end' }}><button className="ghost-btn" onClick={onClose}>Later</button><button className="primary-btn" onClick={restart}>Restart now</button></div></>}
+      </>}
+      {st === 'restarting' && <p className="muted"><i className="lt-spin" /> Restarting…</p>}
+      {st === 'error' && <>
+        <p className="muted" style={{ color: '#ff7b72' }}>{err}</p>
+        <div className="row" style={{ justifyContent: 'flex-end' }}><button className="primary-btn" onClick={onClose}>Close</button></div>
+      </>}
+    </div>
+  );
+}
+
+// Version under the logo. At start Immersa compares itself with GitHub: a blue button offers the update
+// (opened once per launch on its own); without Git it falls back to the "newer tag" link.
 function Version() {
   const [v, setV] = useState(null);
-  useEffect(() => { C.versionInfo().then(setV).catch(() => {}); }, []);
+  const [u, setU] = useState(null);
+  const { setModal, closeModal, modal } = useUi();
+  const mref = useRef(null);
+  mref.current = modal;
+  useEffect(() => {
+    C.versionInfo().then(setV).catch(() => {});
+    C.updateInfo().then(i => {
+      setU(i);
+      if (i.canUpdate && !sessionStorage.getItem('immersa-upd-asked')) {
+        sessionStorage.setItem('immersa-upd-asked', '1');
+        setTimeout(() => { if (!mref.current) setModal(<UpdateDialog info={i} onClose={closeModal} />); }, 3500);
+      }
+    }).catch(() => {});
+  }, []);
   if (!v) return null;
+  if (u?.canUpdate) return <button className="ver-upd" onClick={() => setModal(<UpdateDialog info={u} onClose={closeModal} />)} title="A new version is on GitHub: see what changed and update">Update available · {u.behind} new</button>;
   return v.update
     ? <a className="ver-upd" href={v.url} target="_blank" rel="noreferrer" title={'Immersa ' + v.latest + ' is out — open the release page'}>Update available · {v.latest}</a>
     : <span className="ver" title="Immersa version">v{v.version}</span>;

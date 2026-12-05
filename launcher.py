@@ -167,6 +167,18 @@ def main() -> None:
             time.sleep(0.25)
         out("launcher", f"{n}: {'ready' if services[n].healthy() else 'NOT RESPONDING — see errors above'}")
     banner()
+
+    def _update_hint() -> None:  # compare with GitHub in the background; never delays or breaks the start
+        try:
+            from shared import updates
+            i = updates.check(force=True)
+            if i.get("canUpdate"):
+                out("launcher", f"UPDATE AVAILABLE: {i['behind']} new change(s) on GitHub. Open Immersa and press 'Update' (your data stays untouched).")
+            elif i.get("behind") and i.get("reason"):
+                out("launcher", "A newer version is on GitHub, but it is not applied automatically: " + i["reason"])
+        except Exception:  # noqa: BLE001 — offline, no git, anything: just no hint
+            pass
+    threading.Thread(target=_update_hint, daemon=True).start()
     out("launcher", "restart without closing this window: create data/restart.request (service names or all)")
     req = ROOT / "data" / "restart.request"
     try:

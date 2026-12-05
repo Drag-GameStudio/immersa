@@ -354,6 +354,9 @@ export const missingKey = feature => (state.keys || []).find(k => k.feature === 
 /** Ask the UI to open Settings → Keys with this key highlighted. */
 export const askKey = (name, why) => emit('askKey', { name, why });
 export const versionInfo = () => api('/api/version');
+export const updateInfo = force => api('/api/update' + (force ? '?force=1' : ''));
+export const updateApply = () => api('/api/update/apply', {});
+export const updateRestart = () => api('/api/update/restart', {});
 export const memorySave = text => api(`/api/memory/${state.current}`, { text }, 'PUT');
 export const domainGet = () => api(`/api/p/${state.project.id}/domain`);
 export const domainCheck = b => api(`/api/p/${state.project.id}/domain/check`, b);

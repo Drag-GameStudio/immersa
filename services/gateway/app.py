@@ -601,6 +601,28 @@ async def version():
     return {"version": VERSION, "latest": _upd["latest"], "update": newer, "url": _upd["url"] if newer else (f"https://github.com/{repo}" if repo else None)}
 
 
+@app.get("/api/update")
+async def update_info(force: int = 0):
+    """Compares this copy with GitHub (git fetch): how many new changes and whether it can update safely."""
+    from shared import updates
+    return await asyncio.to_thread(updates.check, bool(force))
+
+
+@app.post("/api/update/apply")
+async def update_apply():
+    """Pulls the new version (only when the person presses Update). Chats, keys and projects are not in Git and stay untouched."""
+    from shared import updates
+    return await asyncio.to_thread(updates.apply)
+
+
+@app.post("/api/update/restart")
+async def update_restart():
+    """Restarts all services so the new code is loaded (the launcher window stays open)."""
+    (ROOT / "data").mkdir(exist_ok=True)
+    (ROOT / "data" / "restart.request").write_text("all", encoding="utf-8")
+    return {"ok": True}
+
+
 @app.get("/pc")
 @app.get("/desk")
 async def pc_page():
