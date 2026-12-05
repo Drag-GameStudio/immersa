@@ -18,5 +18,6 @@ const r = await build({
   define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'warning', chunkNames: 'chunk-[hash]',
 });
 fs.copyFileSync('index.html', here('../web/index.html'));
+fs.copyFileSync('logo.svg', here('../web/logo.svg'));
 const sizes = Object.entries(r.metafile.outputs).map(([f, o]) => `${f.split('/').pop()} ${(o.bytes / 1024).toFixed(0)} KB`);
 console.log(`built in ${Date.now() - t} ms:\n  ` + sizes.join('\n  '));

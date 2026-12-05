@@ -14,6 +14,16 @@ export default function PcApp() {
   return <UiProvider><Shell /></UiProvider>;
 }
 
+// Version under the logo; a button appears when a newer version is tagged on GitHub.
+function Version() {
+  const [v, setV] = useState(null);
+  useEffect(() => { C.versionInfo().then(setV).catch(() => {}); }, []);
+  if (!v) return null;
+  return v.update
+    ? <a className="ver-upd" href={v.url} target="_blank" rel="noreferrer" title={'Immersa ' + v.latest + ' is out — open the release page'}>Update available · {v.latest}</a>
+    : <span className="ver" title="Immersa version">v{v.version}</span>;
+}
+
 function Shell() {
   const fitRef = useRef(() => {});
   const { toast, setModal, closeModal, setSelectedId, setTrace } = useUi();
@@ -135,7 +145,8 @@ function TopBar() {
   }, []);
   return (
     <div id="top">
-      <span id="brand" onClick={() => C.setWorld('hub')} title="Home"><span className="brand-dot" />Immersa</span>
+      <span id="brand" onClick={() => C.setWorld('hub')} title="Home"><img className="brand-logo" src="/logo.svg" alt="" />Immersa</span>
+      <Version />
       <div id="grow" />
       <WorldNav />
       <div id="grow" />

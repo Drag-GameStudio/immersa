@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from shared.app import AppError, make_app
 from shared.client import ServiceError, activity, call
-from shared.config import DATA, FULL_ACCESS, HOME, HTTP_PORT, INTERNAL_TOKEN, WEB
+from shared.config import DATA, FULL_ACCESS, HOME, HTTP_PORT, INTERNAL_TOKEN, ROOT, VERSION, WEB
 from shared.util import lan_ips, now_ms
 
 app = make_app("gateway", internal_only=False)
@@ -501,6 +501,46 @@ async def show(pid: str, hash: str):
 @app.get("/vr")
 async def vr_page():
     return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-store"})
+
+
+# ---------------- version and update check ----------------
+_upd: dict = {"at": 0.0, "latest": None, "url": None}
+
+
+def _repo() -> str | None:
+    """owner/name of the GitHub repository this copy came from (git remote origin)."""
+    import re
+    try:
+        cfg = (ROOT / ".git" / "config").read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return None
+    m = re.search(r'\[remote "origin"\][^\[]*?url\s*=\s*\S*github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?\s', cfg + "\n")
+    return m.group(1) if m else None
+
+
+def _ver(t: str) -> tuple:
+    import re
+    return tuple(int(x) for x in re.findall(r"\d+", t)[:3]) or (0,)
+
+
+@app.get("/api/version")
+async def version():
+    """Current version and the newest tag on GitHub (checked at most every 6 hours; offline = no update shown)."""
+    repo = _repo()
+    if repo and time.time() - _upd["at"] > 6 * 3600:
+        _upd["at"] = time.time()
+        try:
+            import httpx
+            async with httpx.AsyncClient(timeout=6, follow_redirects=True) as c:
+                r = await c.get(f"https://api.github.com/repos/{repo}/tags", headers={"Accept": "application/vnd.github+json"})
+            tags = [t["name"] for t in r.json()] if r.status_code == 200 else []
+            if tags:
+                best = max(tags, key=_ver)
+                _upd["latest"], _upd["url"] = best, f"https://github.com/{repo}/releases/tag/{best}"
+        except Exception:  # noqa: BLE001 — no internet / rate limit: just no update badge
+            pass
+    newer = bool(_upd["latest"] and _ver(_upd["latest"]) > _ver(VERSION))
+    return {"version": VERSION, "latest": _upd["latest"], "update": newer, "url": _upd["url"] if newer else (f"https://github.com/{repo}" if repo else None)}
 
 
 @app.get("/pc")

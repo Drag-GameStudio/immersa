@@ -341,6 +341,7 @@ export const hygieneGet = () => api(`/api/hygiene/${state.current}`);
 export const hygieneScan = () => api(`/api/hygiene/${state.current}/scan`, {});
 export const hygieneFix = ids => api(`/api/hygiene/${state.current}/fix`, { ids });
 export const hygieneKeep = ids => api(`/api/hygiene/${state.current}/keep`, { ids });
+export const versionInfo = () => api('/api/version');
 export const memorySave = text => api(`/api/memory/${state.current}`, { text }, 'PUT');
 export const domainGet = () => api(`/api/p/${state.project.id}/domain`);
 export const domainCheck = b => api(`/api/p/${state.project.id}/domain/check`, b);

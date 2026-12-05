@@ -1,3 +1,5 @@
+<p align="center"><img src="web-src/logo.svg" width="72" alt="Immersa logo"></p>
+
 # Immersa
 
 **Vibe coding you actually understand.**
@@ -5,6 +7,10 @@
 Say or type an idea. AI agents turn it into an architecture you can see and edit, write the code with **Claude Code**, and deploy it to your own server, while you stay in control of every step. Works on the PC and in a VR headset (Meta Quest, WebXR).
 
 > Version 1.0.0 · Windows 10/11 · Python 3.10+ · Claude Code (your Claude subscription, no API key)
+
+![How Immersa works: idea → architecture → approved plan → live deploy](docs/demo.gif)
+
+*The workflow in four steps (illustration).*
 
 ---
 
@@ -98,6 +104,8 @@ Keep the window open. If Immersa is not installed yet, it runs the installer fir
 - **Headset:** `http://<PC IP>:8080` plus the PIN shown in the window. Do this once in the headset browser: `chrome://flags` → "Insecure origins treated as secure" → add this address → Enabled.
 - **Restart without closing the window:** create `data/restart.request` containing service names (for example `agent gateway`) or `all`.
 
+The version is shown next to the logo. When a newer version is tagged on GitHub, an **Update available** button appears there and opens the release page.
+
 API docs of each service: `http://127.0.0.1:<port>/docs` (this PC only).
 
 ## Settings (`.env`)
@@ -138,6 +146,7 @@ shared/              config and helpers used by all services
 tools/               immersa-devops: the command Claude uses for deploy operations
 web-src/             UI source (React, Three.js / WebXR)
 web/                 built UI served by the gateway
+docs/                images for this README
 ```
 
 ## Where your data lives (never committed)

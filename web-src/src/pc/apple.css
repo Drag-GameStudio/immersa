@@ -48,7 +48,6 @@ code, pre, .mono { font-family: var(--mono); }
 #top { background: rgba(22, 22, 23, .72) !important; backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
   border-bottom: .5px solid var(--line) !important; height: 52px; box-shadow: none !important; }
 #brand { font: 600 15px var(--font-d); letter-spacing: -.02em; color: var(--text); }
-.brand-dot { width: 8px !important; height: 8px !important; background: var(--text) !important; opacity: .9; }
 #worldNav { background: var(--fill3) !important; border: 0 !important; border-radius: 980px; padding: 3px; box-shadow: none; }
 #worldNav .wn { color: var(--mut); font: 500 13px var(--font); padding: 6px 14px; border-radius: 980px; background: transparent; }
 #worldNav .wn:hover:not(:disabled) { color: var(--text); background: transparent; }
@@ -574,3 +573,8 @@ button.mini.bad { background: rgba(255, 69, 58, .2) !important; color: var(--bad
 .fe-edit{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.fe-edit input{min-width:260px;flex:1;padding:6px 10px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.05);color:inherit}
 
 .tab-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#f85149;margin-left:6px;vertical-align:middle}
+
+.brand-logo{width:20px;height:20px;margin-right:8px;vertical-align:-4px;border-radius:5px}
+.ver{font-size:11px;opacity:.45;margin-left:8px;align-self:center}
+.ver-upd{font-size:11px;margin-left:10px;align-self:center;padding:3px 9px;border-radius:999px;background:#1f6feb;color:#fff;text-decoration:none}
+.ver-upd:hover{background:#388bfd}

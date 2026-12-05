@@ -12,7 +12,6 @@ button.glow, .chat-fab.plan, .roundbtn.rec { animation: none !important; box-sha
 input, textarea { background: #111317; border-color: #2b2e35; border-radius: 10px; }
 #top { background: #0c0d10d9; border-bottom: 1px solid #1d1f24; }
 #brand { color: var(--text); font-weight: 600; }
-.brand-dot { width: 10px; height: 10px; background: var(--acc); box-shadow: none; animation: none; }
 #worldNav { background: #15171b; border-color: #22252b; }
 #worldNav .wn { color: #9a9da6; gap: 7px; }
 #worldNav .wn .wi { display: inline-flex; }

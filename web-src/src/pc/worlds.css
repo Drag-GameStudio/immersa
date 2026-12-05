@@ -220,7 +220,6 @@ button:active:not(:disabled) { transform: scale(.96); }
 /* ===================== Минимализм в духе Apple ===================== */
 #top { background: #070b12b8; backdrop-filter: saturate(1.6) blur(22px); -webkit-backdrop-filter: saturate(1.6) blur(22px); border-bottom: 1px solid #ffffff0d; height: 52px; gap: 8px; padding: 0 14px; }
 #brand { display: flex; align-items: center; gap: 9px; font-weight: 600; letter-spacing: .2px; background: none; -webkit-background-clip: initial; color: #e6edf3; }
-.brand-dot { width: 14px; height: 14px; border-radius: 50%; background: radial-gradient(circle, #fff, #5ee7ff 45%, #0e4c63); box-shadow: 0 0 14px #5ee7ffaa; animation: pulse 3s ease-in-out infinite; }
 #worldNav { background: #ffffff08; border: 1px solid #ffffff0f; border-radius: 13px; }
 #worldNav .wn { font-size: 13.5px; padding: 6px 13px; }
 #worldNav .wn-pill { background: #ffffff14; border: 1px solid #ffffff1c; box-shadow: 0 4px 18px #0006; }
