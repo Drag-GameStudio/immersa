@@ -26,12 +26,12 @@ jobs:
         run: |
           $env:IMMERSA_HOME = "$env:RUNNER_TEMP\immersa-home"
           $env:HTTP_PORT = '8290'
-          $p = Start-Process -FilePath dist\Immersa\Immersa.exe -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\out.log" -RedirectStandardError "$env:RUNNER_TEMP\err.log"
+          $p = Start-Process -FilePath dist\Immersa\Immersa-cli.exe -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\out.log" -RedirectStandardError "$env:RUNNER_TEMP\err.log"
           $ok = $false
           foreach ($i in 1..40) { Start-Sleep 2; try { if ((Invoke-WebRequest http://127.0.0.1:8290/api/version -UseBasicParsing).StatusCode -eq 200) { $ok = $true; break } } catch { } }
           Get-Content "$env:RUNNER_TEMP\out.log" -ErrorAction SilentlyContinue | Select-Object -Last 30
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-          Get-Process -Name Immersa -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process -Name Immersa, Immersa-cli -ErrorAction SilentlyContinue | Stop-Process -Force
           if (-not $ok) { throw 'Immersa.exe did not start' }
       - uses: actions/upload-artifact@v4
         with:

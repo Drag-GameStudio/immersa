@@ -164,6 +164,9 @@ def port_busy(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+STOP = threading.Event()  # set by the window version (Immersa.exe) when its window is closed
+
+
 def hold() -> None:
     """Double-clicked Immersa.exe: keep the window open so the message can be read."""
     drain()
@@ -217,7 +220,7 @@ def main() -> None:
     out("launcher", "restart without closing this window: create data/restart.request (service names or all)")
     req = ROOT / "data" / "restart.request"
     try:
-        while True:
+        while not STOP.is_set():
             time.sleep(1)
             if req.exists():
                 try:

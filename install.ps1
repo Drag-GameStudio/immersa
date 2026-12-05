@@ -65,6 +65,11 @@ Say '1. Programs'
 $py = { foreach ($v in '3.13', '3.12', '3.11', '3.10') { if (Has 'py') { & py "-$v" -c "import sys" 2>$null; if ($LASTEXITCODE -eq 0) { return $true } } }; return $false }
 if (-not $Exe) { Need 'py' 'Python.Python.3.12' 'Python 3.12' $py }
 Need 'git' 'Git.Git' 'Git'
+if ($Exe) {
+    # the Immersa window needs the Edge WebView2 runtime (already part of Windows 11 and updated Windows 10)
+    $wv2 = { (Test-Path 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}') -or (Test-Path 'HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}') -or (Test-Path 'HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}') }
+    Need 'msedgewebview2' 'Microsoft.EdgeWebView2Runtime' 'Edge WebView2 (the Immersa window)' $wv2
+}
 Need 'node' 'OpenJS.NodeJS.LTS' 'Node.js LTS (needed for cloud CLIs)'
 
 Say '2. SSH client (deploy to your server)'
