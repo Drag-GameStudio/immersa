@@ -563,6 +563,11 @@ async def new_chat(pid: str):
     return await call("agent", "POST", f"/chat/{pid}/new")
 
 
+@app.put("/api/p/{pid}/frontend")
+async def frontend_set(pid: str, b: dict):
+    return await call("agent", "PUT", f"/deploy/{pid}/frontend", json=b)
+
+
 @app.get("/api/memory/{pid}")
 async def memory_get(pid: str):
     return await call("agent", "GET", f"/memory/{pid}")

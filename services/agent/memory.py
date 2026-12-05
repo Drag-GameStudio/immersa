@@ -68,6 +68,9 @@ def _facts(p: dict, secret_names: list[str]) -> str:
             out.append("- Services on the server: " + ", ".join(svc))
     for n in (orc.get("notes") or [])[:8]:
         out.append(f"- Deploy note: {str(n)[:300]}")
+    fe = dep.get("frontend") or {}
+    if fe.get("manual"):
+        out.append(f"- Frontend (set by the user): {fe.get('url') or 'no separate frontend, it is served together with the backend'}")
     tiers = (m.get("devops") or {}).get("tiers") or []
     act = (p.get("board") or {}).get("activeSetup")
     t = next((x for x in tiers if x.get("id") == act), None)

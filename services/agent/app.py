@@ -283,6 +283,21 @@ async def set_deploy(pid: str, part: str, value: dict) -> None:
     await set_meta(pid, "deploy", d)
 
 
+async def sync_url(pid: str, url: str) -> None:
+    """The app's address changed (domain switched): update the saved deploy record so DevOps shows the new one (the deploy time stays as it was)."""
+    p = await project(pid)
+    d = dict((p.get("meta") or {}).get("deploy") or {})
+    o = dict(d.get("oracle") or {})
+    if o and url and o.get("url") != url:
+        o["url"] = url
+        d["oracle"] = o
+        await set_meta(pid, "deploy", d)
+
+
+class FrontendIn(BaseModel):
+    url: str = ""
+
+
 async def docker_run(run: Run, p: dict) -> None:
     await deploy_run(run, p, "local")
 
@@ -1225,11 +1240,29 @@ class AppActIn(BaseModel):
     service: str = ""
 
 
+@app.put("/deploy/{pid}/frontend")
+async def frontend_set(pid: str, b: FrontendIn):
+    """Where the frontend lives if it is not on the server. Set by the user, so it beats whatever old deploy notes mention; empty = no separate frontend."""
+    u = b.url.strip()
+    if u and not re.match(r"^https?://[^\s/]+\.[^\s/]+", u):
+        raise AppError(400, "Enter the full address, e.g. https://my-site.pages.dev")
+    p = await project(pid)
+    d = dict((p.get("meta") or {}).get("deploy") or {})
+    d["frontend"] = {"url": u.rstrip("/"), "manual": True}
+    await set_meta(pid, "deploy", d)
+    return {"ok": True}
+
+
 @app.get("/deploy/{pid}/app")
 async def app_state(pid: str):
     _need_server()
     code, out = await O.ssh(None, O.compose_cmd(pid, O.app_port(pid), "ps", "-a", "--format", "json") + " 2>/dev/null", timeout=60)
     rows = DT.parse_json_lines(out) if code == 0 else []
+    try:  # self-heal: the saved address must match the current domain (it could have been switched before this fix)
+        if O.state().get("ip"):
+            await sync_url(pid, "https://" + O.site_host(pid))
+    except Exception:  # noqa: BLE001
+        pass
     return {"services": [{"service": r.get("Service") or r.get("Name"), "state": (r.get("State") or "").lower(),
                           "health": (r.get("Health") or "").lower(), "status": r.get("Status") or "", "image": r.get("Image") or ""}
                          for r in rows]}
@@ -1753,6 +1786,7 @@ async def domain_set(pid: str, b: DomainIn):
         url = await O.publish_site(None, pid, port)
     except O.OracleError as e:
         raise AppError(400, str(e))
+    await sync_url(pid, url)
     ok, note = await DM.wait_https(host)
     await activity(pid, "domain", "info", f"🌐 address switched to {url}")
     await publish({"type": "project", "pid": pid})
@@ -1765,7 +1799,7 @@ async def domain_reset(pid: str):
     port = (O.state().get("ports") or {}).get(pid)
     if port and O.state().get("ip"):
         try:
-            await O.publish_site(None, pid, port)
+            await sync_url(pid, await O.publish_site(None, pid, port))
         except O.OracleError as e:
             raise AppError(400, str(e))
     await publish({"type": "project", "pid": pid})
