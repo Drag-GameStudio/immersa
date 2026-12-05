@@ -138,11 +138,40 @@ export function mdToHtml(s) {
   MD.set(s, r); return r;
 }
 function mdRaw(s) {
-  let t = esc(s);
-  t = t.replace(/```[a-z-]*\n?([\s\S]*?)```/g, (_, c) => `<pre>${c}</pre>`);
-  t = t.replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
-  t = t.replace(/^#{1,4}\s+(.+)$/gm, '<b>$1</b>').replace(/^\s*[-*]\s+(.+)$/gm, '• $1');
-  return t.replace(/\n/g, '<br>').replace(/<pre>([\s\S]*?)<\/pre>/g, (_, c) => `<pre>${c.replace(/<br>/g, '\n')}</pre>`);
+  // Line-based markdown for chat messages: paragraphs, real lists, status lines (✓ ⚠ ✕), log blocks and code.
+  const inline = x => x
+    .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
+    .replace(/(^|[\s(«])(https?:\/\/[^\s<)»]+[^\s<)».,;:!?])/g, '$1<a href="$2" target="_blank" rel="noreferrer">$2</a>');
+  const ST = /^\s*(✓|✔|⚠|⚠️|✕|✗|❌|·)\s*(.*)$/;
+  const LOG = /^(\s*[\w.-]+-\d+\s*\||\s*(Mem|Swap):|\s*vrsb-[\w-]+(\s|$)|\s*\[\d+\]\s|\s*\d{4}-\d\d-\d\d[ T]\d\d:\d\d)/;
+  const out = [], code = [];
+  let t = esc(s).replace(/```[a-z-]*\n?([\s\S]*?)```/g, (_, c) => { code.push(c.replace(/\n$/, '')); return `\u0000${code.length - 1}\u0000`; });
+  let list = null, log = [], para = [];
+  const flushPara = () => { if (para.length) { out.push(`<p>${para.map(inline).join('<br>')}</p>`); para = []; } };
+  const flushList = () => { if (list) { out.push(`<${list.t}>${list.items.map(i => `<li>${inline(i)}</li>`).join('')}</${list.t}>`); list = null; } };
+  const flushLog = () => { if (log.length) { out.push(`<pre class="log">${log.join('\n')}</pre>`); log = []; } };
+  const flush = () => { flushPara(); flushList(); flushLog(); };
+  for (const raw of t.split('\n')) {
+    const line = raw.replace(/\s+$/, '');
+    let m;
+    if (!line.trim()) { flush(); continue; }
+    if ((m = line.match(/^\u0000(\d+)\u0000$/))) { flush(); out.push(`<pre>${code[+m[1]]}</pre>`); continue; }
+    if (LOG.test(line)) { flushPara(); flushList(); log.push(line.trim()); continue; }
+    flushLog();
+    if ((m = line.match(/^#{1,4}\s+(.+)$/))) { flush(); out.push(`<p class="h">${inline(m[1])}</p>`); continue; }
+    if ((m = line.match(ST))) {
+      flushPara(); flushList();
+      const k = /✓|✔/.test(m[1]) ? 'ok' : /⚠/.test(m[1]) ? 'warn' : m[1] === '·' ? 'skip' : 'bad';
+      out.push(`<div class="msl msl-${k}"><i>${m[1] === '·' ? '–' : m[1].replace('️', '')}</i><span>${inline(m[2])}</span></div>`); continue;
+    }
+    if ((m = line.match(/^\s*(?:[-*•])\s+(.+)$/))) { flushPara(); if (list?.t !== 'ul') { flushList(); list = { t: 'ul', items: [] }; } list.items.push(m[1]); continue; }
+    if ((m = line.match(/^\s*\d+[.)]\s+(.+)$/))) { flushPara(); if (list?.t !== 'ol') { flushList(); list = { t: 'ol', items: [] }; } list.items.push(m[1]); continue; }
+    if (list && /^\s{2,}\S/.test(raw)) { list.items[list.items.length - 1] += ' ' + line.trim(); continue; }
+    flushList(); para.push(line);
+  }
+  flush();
+  return out.join('').replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${code[+i]}</code>`);
 }
 
 /** Всегда видимая кнопка «Стоп», пока Claude работает. */

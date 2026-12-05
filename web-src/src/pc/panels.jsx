@@ -16,14 +16,25 @@ function usageText(u) {
   return ` · ${name}${tok ? ` · ${tok >= 1000 ? Math.round(tok / 1000) + 'k' : tok} tok` : ''}${u.cost ? ` · $${u.cost < 0.01 ? u.cost.toFixed(3) : u.cost.toFixed(2)}` : ''}`;
 }
 
+const LONG = 1600;
+function PlanTag({ id }) {
+  useCoreEvents('project');
+  const open = state.project?.meta?.plan?.id === id;
+  return <div className={'plan-tag' + (open ? '' : ' done')}>{open ? 'PLAN — needs your approval' : 'PLAN'}</div>;
+}
 const Message = memo(function Message({ m }) {
+  const [open, setOpen] = useState(false);
   if (m.divider) return <div className="chat-div"><span>New chat</span></div>;
+  const txt = m.text && !(m.images?.length && m.text === '📷') ? m.text : '';
+  const lines = txt ? txt.split('\n').length : 0;
+  const long = !m.plan && (txt.length > LONG || lines > 28); // a plan waiting for approval is always shown in full
   return (
     <div className={'msg ' + m.role + (m.plan ? ' plan' : '')}>
       <div className="b">
-        {m.plan && <div className="plan-tag">PLAN — needs your approval</div>}
+        {m.plan && <PlanTag id={m.plan} />}
         {m.images?.length > 0 && <div className="msg-imgs">{m.images.map((t, i) => <img key={i} src={t} alt="attachment" />)}</div>}
-        {(m.text && !(m.images?.length && m.text === '📷')) && <span dangerouslySetInnerHTML={{ __html: mdToHtml(m.text) }} />}
+        {txt && <div className={'md' + (long && !open ? ' clamp' : '')} dangerouslySetInnerHTML={{ __html: mdToHtml(txt) }} />}
+        {long && <button className="more" onClick={() => setOpen(v => !v)}>{open ? 'Show less' : `Show all · ${lines} lines`}</button>}
         {m.boardChanged && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>architecture updated</div>}
         {m.plan && <PlanActions planId={m.plan} />}
       </div>
@@ -73,14 +84,20 @@ export function ChatPanel({ dock }) {
   };
   const mic = async () => {
     try {
-      if (!C.recording()) { await C.startRec(); return; }
+      if (!C.recording()) {
+        const need = C.missingKey('voice');
+        if (need) { C.askKey(need.name, 'Voice input needs this key. Paste it once — it works right away, no restart.'); return; }
+        await C.startRec(); return;
+      }
       const { b64, seconds } = C.stopRec();
       if (seconds < 0.6) return;
       setSttBusy(true);
       const r = await C.api('/api/stt', { audio: b64 });
       setText(x => (x ? x + ' ' : '') + r.text); inRef.current?.focus();
-    } catch (e) { toast('Microphone', e.message, '#ff7b72'); }
-    finally { setSttBusy(false); }
+    } catch (e) {
+      const k = /gemini|settings → keys/i.test(e.message) && (state.keys || []).find(x => x.feature === 'voice');
+      if (k) C.askKey(k.name, 'Voice input needs this key. Paste it once — it works right away, no restart.'); else toast('Microphone', e.message, '#ff7b72');
+    } finally { setSttBusy(false); }
   };
   const fresh = () => setModal(
     <div className="confirm">
@@ -144,8 +161,8 @@ function UsageMeter() {
   const pr = u.project || { in: 0, out: 0, runs: 0 }, last = t.last;
   const models = Object.entries(t.byModel || {}).map(([m, n]) => `${m} ${k(n)}`).join(' · ');
   return (
-    <div className="usage" title={`Today, all projects: ${t.runs} runs, ${k(t.in)} in / ${k(t.out)} out${t.cost ? ` (≈ $${t.cost} at API prices)` : ''}\nBy model: ${models}\nThis project today: ${pr.runs} runs, ${k(pr.in + pr.out)} tokens\nLast run: ${last ? `${last.kind}, ${k(last.in + last.out)} tokens` : '—'}\nLast 7 days: ${k((u.week?.in || 0) + (u.week?.out || 0))} tokens`}>
-      <span>today {k(pr.in + pr.out)}</span><small className="muted">/ all {k(t.in + t.out)}</small>
+    <div className="usage-meter" title={`Today, all projects: ${t.runs} runs, ${k(t.in)} in / ${k(t.out)} out${t.cost ? ` (≈ $${t.cost} at API prices)` : ''}\nBy model: ${models}\nThis project today: ${pr.runs} runs, ${k(pr.in + pr.out)} tokens\nLast run: ${last ? `${last.kind}, ${k(last.in + last.out)} tokens` : '—'}\nLast 7 days: ${k((u.week?.in || 0) + (u.week?.out || 0))} tokens`}>
+      <span>{k(pr.in + pr.out)} today</span>
     </div>
   );
 }
@@ -160,7 +177,7 @@ function CtxMeter() {
     <div className={'ctx' + (c.compacting ? ' compacting' : pct >= 85 ? ' hot' : pct >= 60 ? ' mid' : '')}
       title={c.compacting ? 'Compacting the conversation: ' + (c.step || '…') : `The conversation uses ${k(c.tokens)} of ${k(c.limit)} tokens. Past that limit it is compacted into a short summary and continues in a fresh session.`}>
       <div className="ctx-bar"><i style={{ width: (c.compacting ? 100 : Math.max(2, pct)) + '%' }} /></div>
-      <span>{c.compacting ? (c.step || 'Compacting…') : `${k(c.tokens)} / ${k(c.limit)}`}</span>
+      {c.compacting && <span>{c.step || 'Compacting…'}</span>}
       <UsageMeter />
     </div>
   );
@@ -177,10 +194,10 @@ function Sheet({ title, footer, bodyRef, children, term, drop, fresh }) {
       onDragLeave={e => { if (drop && !e.currentTarget.contains(e.relatedTarget)) drop.setOver(false); }}
       onDrop={e => { if (drop) { e.preventDefault(); drop.setOver(false); drop.addFiles(e.dataTransfer.files); } }}>
       <div className="sh-head">
-        <div className="sh-title">{title}{busy && <span className="sh-busy"><i />{busy.title}</span>}</div>
+        <div className="sh-title">{title}</div>
         <CtxMeter />
         {busy && <StopBtn small />}
-        {fresh && <button className="ghost nc" title="New chat — clean context, saves tokens" disabled={!!busy} onClick={fresh}>＋ New chat</button>}
+        {fresh && !busy && <button className="ghost nc" title="New chat — clean context, saves tokens" onClick={fresh}>＋ New chat</button>}
         <button className="ghost" title="Continue in terminal" onClick={term}><Terminal /></button>
         <button className="ghost" title="Close" onClick={() => C.setChatOpen(false)}>✕</button>
       </div>
