@@ -302,7 +302,7 @@ export function createWorlds(X) {
         ln(x + w - r, y + h, x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r); s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y);
         this.slabMat = new THREE.MeshBasicMaterial({ color: 0x222222, transparent: true, opacity: 0 }); const sg = new THREE.ExtrudeGeometry(s, { depth: 1, bevelEnabled: false, curveSegments: 5 }); this.slab = new THREE.Mesh(sg, this.slabMat);
         { const arr = sg.attributes.position.array; this.ox = Float32Array.from({ length: arr.length / 3 }, (_, i) => arr[i * 3]); this.oz = Float32Array.from({ length: arr.length / 3 }, (_, i) => arr[i * 3 + 2]); } this.setDepth(this.d);
-        this.mesh = mkPlane(w - 0.003, h - 0.003); this.mesh.userData.tile = this; this.mesh.material.opacity = 0;
+        this.mesh = mkPlane(w - 0.003, h - 0.003); this.mesh.userData.tile = this; this.mesh.material.opacity = 0; Object.assign(this.mesh.material, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); this.mesh.renderOrder = 2; this.slab.renderOrder = 1;
         this.mats.push(this.slabMat, this.mesh.material); this.body.add(this.slab, this.mesh); this._click = () => { if (!this.fn) return; this.press = 0.16; this.fn(); this.redraw(); };
         this.redraw();
       }
@@ -310,20 +310,20 @@ export function createWorlds(X) {
       target() { const sp = this.sp; if (sp.disabled) return 0.003; if (this.press > 0 || (sp.active && sp.rail)) return 0.005; return this.hover ? 0.03 : this.D; }
       redraw() {
         const sp = this.sp, W = (this.w - 0.003) * LU, H = (this.h - 0.003) * LU, role = ROLE[sp.role] || ROLE.neutral, dis = !!sp.disabled, hov = this.hover && !dis, down = this.press > 0 || (sp.active && sp.rail);
-        const base = dis ? '#1a2332' : hov ? shade(role.b, 0.14) : down ? shade(role.b, -0.08) : role.b, c = begin(this.mesh, this.w - 0.003, this.h - 0.003), r = this.r * LU;
-        const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, dis ? '#1e2938' : shade(base, down ? 0.04 : 0.16)); g.addColorStop(0.55, base); g.addColorStop(1, shade(base, -0.12));
+        const base = dis ? '#2b3547' : hov ? shade(role.b, 0.14) : down ? shade(role.b, -0.08) : role.b, c = begin(this.mesh, this.w - 0.003, this.h - 0.003), r = this.r * LU;
+        const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, dis ? '#303b4e' : shade(base, down ? 0.04 : 0.16)); g.addColorStop(0.55, base); g.addColorStop(1, shade(base, -0.12));
         rrect(c, 1.5, 1.5, W - 3, H - 3, r, g, shade(base, -0.38), 2.5);
         if (!dis && !down) { c.beginPath(); c.moveTo(r, 5); c.lineTo(W - r, 5); c.lineWidth = 2.5; c.strokeStyle = 'rgba(255,255,255,0.32)'; c.stroke(); }
         let fs = Math.min(H * 0.4, 34); c.font = FONT(fs, true); while (fs > 16 && c.measureText(sp.title).width > W - 28) { fs -= 1; c.font = FONT(fs, true); }
-        c.fillStyle = dis ? '#5b6b80' : role.t; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(sp.title, W / 2, H / 2 + 2); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+        c.fillStyle = dis ? '#9aa8bc' : role.t; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(sp.title, W / 2, H / 2 + 2); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
         if (sp.active && sp.rail) { c.fillStyle = 'rgba(255,255,255,0.9)'; rrect(c, W * 0.3, H - 15, W * 0.4, 4, 2, 'rgba(255,255,255,0.9)'); }
-        this.slabMat.color.set(dis ? '#0e141d' : shade(role.b, -0.52)); this.mesh.userData.tex.needsUpdate = true;
+        this.slabMat.color.set(dis ? '#141b27' : shade(role.b, -0.52)); this.mesh.userData.tex.needsUpdate = true;
       }
       update(dt) {
         const k = this.enter(dt);
         if (this.press > 0) { this.press -= dt; if (this.press <= 0) this.redraw(); }
         this.d += (this.target() - this.d) * Math.min(1, dt * 16);
-        if (Math.abs((this.dd ?? -1) - this.d) > 2e-4) this.setDepth(Math.max(0.001, this.d)); this.mesh.position.z = this.d + 0.0008; this.body.position.z = (1 - k) * -0.07;
+        if (Math.abs((this.dd ?? -1) - this.d) > 2e-4) this.setDepth(Math.max(0.001, this.d)); this.mesh.position.z = this.d + 0.002; this.body.position.z = (1 - k) * -0.07;
         if (this.hover !== this.hv) { this.hv = this.hover; this.redraw(); }
       }
     }
