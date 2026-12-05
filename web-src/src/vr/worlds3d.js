@@ -218,47 +218,125 @@ export function createWorlds(X) {
   // DEVOPS: the selected section as a wall of 3D tiles (same look as the architecture); data and layout come from engine.js (dvScene)
   // =====================================================================
   const devops = (() => {
-    const G = groups.devops, tiles = new Map(), tubes = []; let edgeSig = '';
-    const UW = 0.40, UH = 0.30, GAP = 0.03, R = 2.1, TOP = 2.5, BASEW = 0.37;
-    function drawSpec(sp, uw) {
-      return (c, W0, H0) => {
-        c.save(); c.scale(1 / uw, 1 / uw); const W = W0 * uw, H = H0 * uw;
-        if (sp.dim) c.globalAlpha = 0.45;
-        if (sp.stripe) { c.fillStyle = sp.stripe; c.fillRect(0, 14, 9, H - 28); }
-        if (sp.small) {
-          c.font = FONT(sp.title.length > 14 ? 30 : 38, true); c.fillStyle = sp.active ? '#ffffff' : '#c9d1d9'; c.textAlign = 'center'; c.fillText(sp.title, W / 2, H / 2 + 13); c.textAlign = 'left'; c.restore(); return;
-        }
-        if (sp.label) { c.font = FONT(21, true); c.fillStyle = '#93a4b8'; c.fillText(String(sp.label).toUpperCase().slice(0, 46), 28, 44); }
-        if (sp.badge) { c.font = FONT(20, true); const bw = c.measureText(sp.badge).width + 26; rrect(c, W - bw - 22, 16, bw, 34, 10, sp.badgeColor || '#30363d'); c.fillStyle = '#0b0f17'; c.fillText(sp.badge, W - bw - 9, 40); }
-        let y = sp.label ? 52 : 28;
-        if (sp.title) { const fs = sp.titleSize || 36; c.font = FONT(fs, true, sp.mono); c.fillStyle = sp.color && sp.big ? sp.color : '#ffffff'; const n = lines(c, sp.title, 28, y + fs, W - 56, Math.round(fs * 1.15), sp.chart ? 1 : 2, FONT(fs, true, sp.mono), '#ffffff'); y += fs * 1.15 * n + 12; }
-        if (sp.text) { const fs = sp.textSize || 26; const room = Math.max(1, Math.floor((H - y - (sp.action ? 90 : 24)) / (fs * 1.3))); const n = lines(c, sp.text, 28, y + fs, W - 56, Math.round(fs * 1.3), room, FONT(fs, false, sp.mono), '#e6edf3'); y += fs * 1.3 * n + 8; }
-        if (sp.sub) { const fs = 21; const room = Math.max(1, Math.floor((H - y - (sp.action ? 90 : sp.bar ? 66 : 20)) / (fs * 1.3))); String(sp.sub).split('\n').forEach(line => { if (room <= 0) return; y += lines(c, line, 28, y + fs, W - 56, Math.round(fs * 1.3), Math.max(1, Math.min(room, 3)), FONT(fs, false, sp.mono), '#93a4b8') * fs * 1.3; }); }
-        if (sp.bar) { rrect(c, 28, H - 42, W - 56, 14, 7, '#16222f'); rrect(c, 28, H - 42, Math.max(10, (W - 56) * Math.min(100, sp.bar.pct) / 100), 14, 7, sp.bar.color); }
-        if (sp.chart && sp.chart.series.length > 1) {
-          const x0 = 28, x1 = W - 28, y1 = H - 26, y0 = Math.max(y + 4, H * 0.45), ser = [sp.chart.series, sp.chart.series2].filter(Boolean), mx = Math.max(1, ...ser.flat());
-          rrect(c, x0, y0, x1 - x0, y1 - y0, 12, '#0a111a', '#16222f', 2);
-          ser.forEach((arr, k) => { c.beginPath(); arr.forEach((v, i) => { const x = x0 + 8 + (x1 - x0 - 16) * i / (arr.length - 1), yy = y1 - 8 - (y1 - y0 - 16) * v / mx; i ? c.lineTo(x, yy) : c.moveTo(x, yy); }); c.strokeStyle = k ? sp.chart.color2 : sp.chart.color; c.lineWidth = 4; c.lineJoin = 'round'; c.stroke(); });
-        }
-        if (sp.action) { rrect(c, 28, H - 78, W - 56, 54, 27, sp.action.color); c.font = FONT(28, true); c.fillStyle = '#ffffff'; c.textAlign = 'center'; c.fillText(sp.action.text, W / 2, H - 41); c.textAlign = 'left'; }
-        c.restore();
-      };
+    const G = groups.devops, items = new Map(), tubes = []; let edgeSig = '';
+    const UW = 0.40, UH = 0.27, GAP = 0.028, R = 2.1, TOP = 2.55;
+    const LU = 833;                    // logical pixels per metre: 26 px text = 3.1 cm tall
+    const ROLE = { primary: { b: '#2f7cf6', t: '#ffffff' }, ok: { b: '#1fa971', t: '#04170f' }, warn: { b: '#e0a030', t: '#1a1100' }, danger: { b: '#e5484d', t: '#ffffff' }, neutral: { b: '#3b475a', t: '#e6edf3' } };
+    const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+    const shade = (h, f) => { const t = f < 0 ? 0 : 255, p = Math.abs(f); return '#' + hex(h).map(v => Math.round(v + (t - v) * p).toString(16).padStart(2, '0')).join(''); };
+    const ease = k => 1 - Math.pow(1 - k, 3);
+    const mkPlane = (w, h) => { const px = Math.min(1100, Math.floor(2048 / Math.max(1, w))) * w; return canvasPlane(w, h, Math.max(64, Math.round(px))); };
+    const begin = (mesh, w, h) => { const cv = mesh.userData.canvas, c = cv.getContext('2d'), sc = cv.width / (w * LU); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cv.width, cv.height); c.setTransform(sc, 0, 0, sc, 0, 0); return c; };
+
+    class Base {
+      constructor(sp, w, h, delay) {
+        this.sp = sp; this.w = w; this.h = h; this.hover = false; this.t = -delay; this.hv = false; this.grp = new THREE.Group(); this.body = new THREE.Group(); this.grp.add(this.body);
+        this.mats = []; this.fn = null; this.onClick = null; this.zk = 0;
+      }
+      fade(k) { for (const m of this.mats) m.opacity = k; }
+      enter(dt) { if (this.t >= 1) return 1; this.t += dt / 0.42; const k = ease(Math.max(0, Math.min(1, this.t))); this.fade(k); return k; }
+      dispose() {
+        this.grp.parent?.remove(this.grp);
+        this.grp.traverse(o => { o.geometry?.dispose(); if (o.material) { o.material.map?.dispose(); o.material.dispose(); } });
+      }
     }
-    const sigOf = sp => JSON.stringify([sp.title, sp.text, sp.sub, sp.label, sp.badge, sp.color, sp.bar, sp.active, sp.chart, sp.action, sp.dim, sp.stripe, !!sp.click]);
+
+    // ---- flat information rectangle ----
+    class Pane extends Base {
+      constructor(sp, w, h, delay) {
+        super(sp, w, h, delay);
+        this.mesh = mkPlane(w, h); this.mesh.userData.tile = this; this.mesh.material.opacity = 0; this.mats.push(this.mesh.material); this.body.add(this.mesh); this.redraw();
+      }
+      redraw() {
+        const sp = this.sp, c = begin(this.mesh, this.w, this.h), W = this.w * LU, H = this.h * LU, col = sp.color || '#5b6b80', act = !!sp.active, hov = this.hover && !!this.fn;
+        rrect(c, 1.5, 1.5, W - 3, H - 3, 12, act ? '#102033' : hov ? '#101b29' : '#0c141f', act ? col : hov ? '#3a5372' : '#1d2b3d', act ? 3 : 1.5);
+        rrect(c, 14, 18, 5, H - 36, 2.5, col);
+        const x = 34, mw = W - x - 22; let y = 30;
+        if (sp.badge) { c.font = FONT(20, true); const bw = c.measureText(sp.badge).width + 24; rrect(c, W - bw - 16, 14, bw, 32, 9, sp.badgeColor || '#30363d'); c.fillStyle = '#0b0f17'; c.fillText(sp.badge, W - bw - 4, 37); }
+        if (sp.label) { c.font = FONT(22, true); c.fillStyle = '#8fa1b8'; c.fillText(String(sp.label).slice(0, Math.floor(mw / 11)), x, y + 8); y += 18; }
+        if (sp.small) { c.font = FONT(26, true, sp.mono); c.fillStyle = act ? '#ffffff' : '#c9d1d9'; c.textBaseline = 'middle'; c.fillText(String(sp.title || sp.text || '').slice(0, Math.floor(mw / 13)), x, H / 2 + 1); c.textBaseline = 'alphabetic'; return this.done(); }
+        const reserve = sp.bar ? 52 : sp.chart ? 0 : 16;
+        if (sp.title) {
+          let fs = sp.titleSize || 38; c.font = FONT(fs, true, sp.mono);
+          while (fs > Math.max(20, (sp.titleSize || 38) * 0.6) && c.measureText(sp.title).width > mw) { fs -= 2; c.font = FONT(fs, true, sp.mono); }
+          const n = lines(c, sp.title, x, y + fs + 4, mw, Math.round(fs * 1.15), sp.chart || sp.bar ? 1 : 2, FONT(fs, true, sp.mono), '#ffffff'); y += fs * 1.15 * n + 10;
+        }
+        if (sp.text) { const fs = sp.textSize || 26, room = Math.max(1, Math.floor((H - y - reserve) / (fs * 1.32))); const n = lines(c, sp.text, x, y + fs - 4, mw, Math.round(fs * 1.32), room, FONT(fs, false, sp.mono), '#dbe3ee'); y += n * fs * 1.32 + 6; }
+        if (sp.sub) { const fs = 22; String(sp.sub).split('\n').forEach(ln => { const room = Math.floor((H - y - reserve) / (fs * 1.3)); if (room < 1) return; y += lines(c, ln, x, y + fs - 4, mw, Math.round(fs * 1.3), room, FONT(fs, false, sp.mono), '#93a4b8') * fs * 1.3; }); }
+        if (sp.bar) { rrect(c, x, H - 36, mw, 12, 6, '#1a2736'); rrect(c, x, H - 36, Math.max(12, mw * Math.min(100, Math.max(0, sp.bar.pct)) / 100), 12, 6, sp.bar.color); }
+        if (sp.chart && sp.chart.series.length > 1) this.chart(c, sp.chart, x, Math.max(y + 8, H * 0.4), W - 22, H - 24);
+        this.done();
+      }
+      chart(c, ch, x0, y0, x1, y1) {
+        const ser = [ch.series, ch.series2].filter(Boolean), cols = [ch.color, ch.color2], mx = Math.max(1, ...ser.flat()), n = ch.series.length;
+        c.lineWidth = 1; c.strokeStyle = '#1a2736';
+        for (const f of [0, 0.5, 1]) { const yy = y1 - (y1 - y0 - 18) * f - 2; c.beginPath(); c.moveTo(x0, yy); c.lineTo(x1, yy); c.stroke(); }
+        c.font = FONT(18, false); c.fillStyle = '#6e7f99'; c.fillText(`max ${Math.round(mx)}${ch.unit || ''}`, x0, y0 + 10);
+        ser.forEach((arr, k) => {
+          const px = i => x0 + (x1 - x0 - 10) * i / (n - 1), py = v => y1 - 4 - (y1 - y0 - 24) * v / mx;
+          if (ser.length === 1) { c.beginPath(); arr.forEach((v, i) => i ? c.lineTo(px(i), py(v)) : c.moveTo(px(i), py(v))); c.lineTo(px(n - 1), y1 - 4); c.lineTo(px(0), y1 - 4); c.closePath(); c.fillStyle = cols[0] + '24'; c.fill(); }
+          c.beginPath(); arr.forEach((v, i) => i ? c.lineTo(px(i), py(v)) : c.moveTo(px(i), py(v))); c.lineWidth = 3; c.lineJoin = 'round'; c.strokeStyle = cols[k]; c.stroke();
+          const lx = px(arr.length - 1), ly = py(arr[arr.length - 1]); c.beginPath(); c.arc(lx, ly, 6, 0, 7); c.fillStyle = cols[k]; c.fill(); c.lineWidth = 3; c.strokeStyle = '#0c141f'; c.stroke();
+        });
+        if (ch.names) { let lx = x1 - 6; c.font = FONT(20, true); [...ch.names].reverse().forEach((nm, ri) => { const k = ch.names.length - 1 - ri, tw = c.measureText(nm).width; lx -= tw; c.fillStyle = '#c9d1d9'; c.fillText(nm, lx, y0 + 10); lx -= 22; c.fillStyle = cols[k]; c.fillRect(lx, y0 + 1, 14, 4); c.fillRect(lx, y0 + 1, 14, 4); lx -= 22; }); }
+      }
+      done() { this.mesh.userData.tex.needsUpdate = true; }
+      update(dt) {
+        const k = this.enter(dt), zt = this.sp.active ? 0.014 : this.hover && this.fn ? 0.007 : 0;
+        this.zk += (zt - this.zk) * Math.min(1, dt * 12); this.body.position.z = (1 - k) * -0.07 + this.zk;
+        if (this.hover !== this.hv) { this.hv = this.hover; if (this.fn) this.redraw(); }
+      }
+    }
+
+    // ---- raised 3D button: rounded slab (real depth) + a face that lifts on hover and sinks when pressed ----
+    class Button extends Base {
+      constructor(sp, w, h, delay) {
+        super(sp, w, h, delay);
+        this.r = Math.min(h * 0.3, 0.032); this.D = 0.018; this.d = 0.018; this.press = 0;
+        const s = new THREE.Shape(), x = -w / 2, y = -h / 2, r = this.r;
+        s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r); s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r); s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y);
+        this.slabMat = new THREE.MeshBasicMaterial({ color: 0x222222, transparent: true, opacity: 0 }); this.slab = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: 1, bevelEnabled: false, curveSegments: 5 }), this.slabMat);
+        this.mesh = mkPlane(w - 0.003, h - 0.003); this.mesh.userData.tile = this; this.mesh.material.opacity = 0;
+        this.mats.push(this.slabMat, this.mesh.material); this.body.add(this.slab, this.mesh); this._click = () => { if (!this.fn) return; this.press = 0.16; this.fn(); this.redraw(); };
+        this.redraw();
+      }
+      target() { const sp = this.sp; if (sp.disabled) return 0.003; if (this.press > 0 || (sp.active && sp.rail)) return 0.005; return this.hover ? 0.03 : this.D; }
+      redraw() {
+        const sp = this.sp, W = (this.w - 0.003) * LU, H = (this.h - 0.003) * LU, role = ROLE[sp.role] || ROLE.neutral, dis = !!sp.disabled, hov = this.hover && !dis, down = this.press > 0 || (sp.active && sp.rail);
+        const base = dis ? '#1a2332' : hov ? shade(role.b, 0.14) : down ? shade(role.b, -0.08) : role.b, c = begin(this.mesh, this.w - 0.003, this.h - 0.003), r = this.r * LU;
+        const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, dis ? '#1e2938' : shade(base, down ? 0.04 : 0.16)); g.addColorStop(0.55, base); g.addColorStop(1, shade(base, -0.12));
+        rrect(c, 1.5, 1.5, W - 3, H - 3, r, g, shade(base, -0.38), 2.5);
+        if (!dis && !down) { c.beginPath(); c.moveTo(r, 5); c.lineTo(W - r, 5); c.lineWidth = 2.5; c.strokeStyle = 'rgba(255,255,255,0.32)'; c.stroke(); }
+        let fs = Math.min(H * 0.4, 34); c.font = FONT(fs, true); while (fs > 16 && c.measureText(sp.title).width > W - 28) { fs -= 1; c.font = FONT(fs, true); }
+        c.fillStyle = dis ? '#5b6b80' : role.t; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(sp.title, W / 2, H / 2 + 2); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+        if (sp.active && sp.rail) { c.fillStyle = 'rgba(255,255,255,0.9)'; rrect(c, W * 0.3, H - 15, W * 0.4, 4, 2, 'rgba(255,255,255,0.9)'); }
+        this.slabMat.color.set(dis ? '#0e141d' : shade(role.b, -0.52)); this.mesh.userData.tex.needsUpdate = true;
+      }
+      update(dt) {
+        const k = this.enter(dt);
+        if (this.press > 0) { this.press -= dt; if (this.press <= 0) this.redraw(); }
+        this.d += (this.target() - this.d) * Math.min(1, dt * 16);
+        this.slab.scale.z = Math.max(0.001, this.d); this.mesh.position.z = this.d + 0.0008; this.body.position.z = (1 - k) * -0.07;
+        if (this.hover !== this.hv) { this.hv = this.hover; this.redraw(); }
+      }
+    }
+
+    const sigOf = sp => JSON.stringify([sp.kind, sp.title, sp.text, sp.sub, sp.label, sp.badge, sp.badgeColor, sp.color, sp.bar, sp.active, sp.chart, sp.dim, sp.role, sp.disabled, sp.mono, sp.small, !!sp.click]);
     const pos = sp => { const x = (sp.col + sp.w / 2 - 4) * UW, y = TOP - (sp.row + sp.h / 2) * UH; return [x / R, y]; };
     function clearTubes() { for (const o of tubes.splice(0)) { G.remove(o); o.geometry.dispose(); o.material.dispose?.(); } }
     function rebuild() {
       const S = X.dvScene ? X.dvScene() : { tiles: [], edges: [] }, keep = new Set(), at = new Map();
       for (const sp of S.tiles) {
-        const tw = sp.w * UW - GAP, th = sp.h * UH - GAP, k = `${sp.key}|${tw.toFixed(2)}x${th.toFixed(2)}`, [a, y] = pos(sp);
-        keep.add(k); let t = tiles.get(k);
-        const click = sp.click ? () => X.act(sp.click) : null;
-        if (!t) { t = new Tile(G, tw, th, drawSpec(sp, tw / BASEW), { color: sp.color || HUD, delay: 0.02 * (sp.col + sp.row), onClick: click, px: tw > 0.8 ? 1024 : PX }); t.sigv = sigOf(sp); tiles.set(k, t); if (sp.active) { t.sel = true; t.redraw(); } }
-        else if (t.sigv !== sigOf(sp)) { t.sigv = sigOf(sp); t.draw = drawSpec(sp, tw / BASEW); t.color = sp.color || HUD; t.onClick = click; t.sel = !!sp.active; t.redraw(); }
-        else t.onClick = click;
-        t.sel = !!sp.active; place(t.mesh, a, R, y); at.set(sp.key, t.mesh.position.clone());
+        const w = sp.w * UW - GAP, h = sp.h * UH - GAP, k = `${sp.kind}:${sp.key}|${w.toFixed(2)}x${h.toFixed(2)}`, [a, y] = pos(sp);
+        keep.add(k); let it = items.get(k); const sg = sigOf(sp);
+        if (!it) { it = sp.kind === 'btn' ? new Button(sp, w, h, 0.02 * (sp.col + sp.row * 1.5)) : new Pane(sp, w, h, 0.02 * (sp.col + sp.row * 1.5)); it.sig = sg; items.set(k, it); G.add(it.grp); }
+        else if (it.sig !== sg) { it.sig = sg; it.sp = sp; it.redraw(); } else it.sp = sp;
+        it.fn = sp.click ? () => X.act(sp.click) : null;
+        it.onClick = it.fn ? (it._click || (() => { it.fn(); })) : null;
+        place(it.grp, a, R, y); at.set(sp.key, it.grp.position.clone());
       }
-      for (const [k, t] of tiles) if (!keep.has(k)) { t.dispose(); tiles.delete(k); }
+      for (const [k, it] of items) if (!keep.has(k)) { it.dispose(); items.delete(k); }
       const sig = JSON.stringify(S.edges) + [...at.values()].map(v => v.x.toFixed(2) + v.y.toFixed(2)).join();
       if (sig !== edgeSig) {
         edgeSig = sig; clearTubes();
@@ -270,10 +348,10 @@ export function createWorlds(X) {
       }
     }
     function update(dt, time) {
-      tiles.forEach(t => t.update(dt, time));
+      items.forEach(t => t.update(dt, time));
       for (const m of tubes) { const u = m.material.uniforms; if (u) { u.time.value = time; u.opacity.value = 0.9; } }
     }
-    return { G, rebuild, update, targets: () => [...tiles.values()].filter(t => t.onClick).map(t => t.mesh), get tiles() { return [...tiles.values()]; } };
+    return { G, rebuild, update, targets: () => [...items.values()].filter(t => t.onClick).map(t => t.mesh), get tiles() { return [...items.values()]; } };
   })();
 
   // =====================================================================

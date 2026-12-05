@@ -1273,151 +1273,160 @@ async function dvHandle(id) {
 // ---- the DevOps world: the selected section is drawn as a wall of 3D tiles (like the architecture), not a flat window
 function dvScene() {
   const p = state.project, D = dv.d, busy = state.busy, t = dv.tab, T = [], E = [];
-  const add = (key, col, row, w, h, o = {}) => { T.push({ key, col, row, w, h, ...o }); return key; };
+  const C0 = { blue: '#4c9aff', green: '#3ecf8e', amber: '#e0a030', red: '#ff6b6b', violet: '#a78bfa', grey: '#5b6b80', cyan: '#5ee7ff', gold: '#e6c34a' };
+  const P = (key, col, row, w, h, o = {}) => T.push({ kind: 'pane', key, col, row, w, h, ...o });
+  let r = 0, c = 0;
+  const band = h => { const y = r; r += h + 0.2; return y; };
+  const BTN = (key, col, row, w, title, role, click, o = {}) => T.push({ kind: 'btn', key, col, row, w, h: 0.55, title, role, click: click || '', ...o });
+  // a toolbar: buttons laid out left to right on one band
+  const bar = items => { let x = 0, row = band(0.55); for (const it of items) { const w = it.w || 2; if (x + w > 8.001) { x = 0; row = band(0.55); } BTN(it.key, x, row, w, it.title, it.role || 'neutral', it.disabled ? '' : it.click, { disabled: !!it.disabled, active: !!it.active }); x += w + 0.1; } };
   const tabs = [...DV_TABS, ['servers', 'Servers']];
-  tabs.forEach(([id, n], i) => add('tab:' + id, i, 0, 1, 0.5, { small: true, title: n, color: (t === id || (id === 'servers' && t === 'opt')) ? '#0a84ff' : '#48484a', active: t === id || (id === 'servers' && t === 'opt'), click: 'dv:tab:' + id }));
-  if (!p) { add('none', 2, 1, 4, 1, { label: 'DevOps', title: 'Open a project first', color: '#636366' }); return { cols: 8, tiles: T, edges: E }; }
-  let r0 = 0.7;
-  if (dv.err) { add('err', 0, r0, 8, 0.6, { label: 'Problem', text: dv.err, color: '#ff453a' }); r0 += 0.75; }
+  tabs.forEach(([id, n], i) => { const on = t === id || (id === 'servers' && t === 'opt'); BTN('tab:' + id, i, 0, 1, n, on ? 'primary' : 'neutral', 'dv:tab:' + id, { active: on, rail: true }); });
+  r = 0.78;
+  if (!p) { P('none', 2, band(1), 4, 1, { label: 'DevOps', title: 'Open a project first', color: C0.grey }); return { cols: 8, tiles: T, edges: E }; }
+  if (dv.err) P('err', 0, band(0.7), 8, 0.7, { label: 'Problem', text: dv.err, color: C0.red });
+  const loading = key => { P(key, 2.5, band(1), 3, 1, { title: 'Loading…', color: C0.grey }); return { cols: 8, tiles: T, edges: E }; };
   const ora = p.meta?.deploy?.oracle, ms = n => (n >= 1000 ? (n / 1000).toFixed(2) + ' s' : (n >= 100 ? Math.round(n) : (+n).toFixed(1)) + ' ms');
-  const pct = x => Math.round(x.used / x.total * 100), tone = v => v >= 90 ? badc : v >= 70 ? warnc : okc;
+  const pct = x => Math.round(x.used / x.total * 100), tone = v => v >= 90 ? C0.red : v >= 70 ? C0.amber : C0.green;
+  const lb = (a, n) => a.slice(0, n);
 
   if (t === 'deploy') {
     const ready = (D.hosts || []).filter(h => h.status === 'ready'), O = ready.find(h => h.active) || ready[0] || null;
     const M = ready.length ? C.deployBlock('docker') : 'Set up a server first (Servers)', plan = D.plan, ch = plan?.changes;
-    const live = !!(ora?.ok && ora.running !== false && !ora.deleted);
+    const live = !!(ora?.ok && ora.running !== false && !ora.deleted), bkOn = D.st?.backupBeforeDeploy !== false;
     const label = !ora?.ok || ora.deleted ? 'Deploy (AI)' : plan ? (plan.ai ? 'Update (AI)' : plan.kind === 'none' ? 'Redeploy (script)' : 'Update (script)') : 'Update';
     const parts = ch ? [ch.code?.length ? `✎ ${ch.code.length} code file(s)` : '', ...(ch.servicesAdded || []).map(x => '＋ ' + x), ...(ch.servicesRemoved || []).map(x => '－ ' + x)].filter(Boolean) : [];
-    add('dp', 0, r0, 3, 2, { label: 'Deploy', title: p.title || p.id, text: busy ? busy.title + '…' : O ? '→ ' + O.name : 'no server yet', sub: M && !busy ? M : parts.join('  ·  '), action: busy ? { text: '■ Stop', color: '#ff453a' } : { text: label, color: M ? '#3a3a3c' : '#0a84ff' }, click: busy ? 'stop' : M ? '' : 'dv:deploy', color: '#0a84ff' });
-    add('live', 3, r0, 3, 1, { label: live ? 'Live' : 'Address', title: ora?.url ? String(ora.url).replace('https://', '') : 'not deployed yet', mono: true, titleSize: 30, color: live ? okc : '#636366', badge: live ? 'running' : '', badgeColor: okc });
-    const bkOn = D.st?.backupBeforeDeploy !== false;
-    add('bk', 6, r0, 2, 1, { label: 'Backups', text: (bkOn ? '☑ ' : '☐ ') + 'before every update', sub: D.bk ? (D.bk.backups?.length ? `${D.bk.backups.length} backup(s), newest ${String(D.bk.backups[0].at).replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d).*/, '$1-$2-$3 $4:$5')}` : 'no backups yet') : '', click: 'dv:bk:toggle', color: '#bf5af2' });
-    add('bknow', 3, r0 + 1, 2, 1, { label: 'Backup', title: dv.busy === 'bk' ? 'Backing up…' : 'Backup now', color: '#bf5af2', click: (busy || dv.busy || !ora?.ok || !O) ? '' : 'dv:bk:now', dim: !!(busy || !ora?.ok || !O) });
+    const a = band(1.7);
+    P('dp', 0, a, 5, 1.7, { label: 'Deploy', title: p.title || p.id, text: busy ? busy.title + '…' : O ? 'to ' + O.name : 'no server yet', sub: M && !busy ? M : parts.join('   '), color: busy ? C0.amber : C0.blue });
+    P('live', 5, a, 3, 0.85, { label: live ? 'Live now' : 'Address', title: ora?.url ? String(ora.url).replace('https://', '') : 'not deployed yet', mono: true, titleSize: 30, color: live ? C0.green : C0.grey });
+    P('bk', 5, a + 0.85, 3, 0.85, { label: 'Backups', text: D.bk ? (D.bk.backups?.length ? `${D.bk.backups.length} saved, newest ${String(D.bk.backups[0].at).replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d).*/, '$1-$2-$3 $4:$5')}` : 'none yet') : '', color: C0.violet });
+    bar([busy ? { key: 'go', title: 'Stop', role: 'danger', click: 'stop', w: 2 } : { key: 'go', title: label, role: 'primary', click: 'dv:deploy', w: 2.4, disabled: !!M },
+      { key: 'bkn', title: dv.busy === 'bk' ? 'Backing up…' : 'Back up now', role: 'neutral', click: 'dv:bk:now', w: 2, disabled: !!(busy || dv.busy || !ora?.ok || !O) },
+      { key: 'bkt', title: (bkOn ? '☑' : '☐') + ' Back up before updates', role: 'neutral', click: 'dv:bk:toggle', w: 3.3 }]);
     if (D.app) {
-      ['start', 'stop', 'restart'].forEach((a, i) => add('app:' + a, 5 + i, r0 + 1, 1, 1, { label: 'App', title: a[0].toUpperCase() + a.slice(1), color: a === 'stop' ? warnc : okc, click: dv.busy ? '' : 'dv:app:' + a, dim: !!dv.busy }));
-      add('del', 0, r0 + 2.1, 2, 0.9, { label: 'Danger', title: dv.ask === 'del' ? 'Tap again: delete' : 'Delete from server', text: dv.ask === 'del' ? 'containers, data volumes and the address' : '', color: '#ff453a', click: dv.busy ? '' : dv.ask === 'del' ? 'dv:del!' : 'dv:del' });
-      (D.app || []).forEach((s, i) => {
-        const up = s.state === 'running', bad = s.health === 'unhealthy' || ['exited', 'dead', 'restarting'].includes(s.state);
-        add('svc:' + s.service, i % 8, r0 + 3.2 + Math.floor(i / 8) * 1.1, 1, 1, { label: 'Service', title: s.service, sub: s.status || s.state, color: bad ? badc : up && s.health !== 'starting' ? okc : warnc, stripe: bad ? badc : up ? okc : warnc, active: dv.svc === s.service, click: 'dv:svc:' + s.service });
-      });
-      if (dv.svc) { const s = (D.app || []).find(x => x.service === dv.svc), up = s?.state === 'running'; [up ? 'stop' : 'start', 'restart'].forEach((a, i) => add('sa:' + a, 2 + i, r0 + 2.1, 1, 0.9, { label: dv.svc, title: a[0].toUpperCase() + a.slice(1), color: '#58a6ff', click: dv.busy ? '' : `dv:app:${a}:${dv.svc}` })); }
+      bar([{ key: 'as', title: 'Start app', role: 'ok', click: 'dv:app:start', w: 1.6, disabled: !!dv.busy }, { key: 'ap', title: 'Stop app', role: 'warn', click: 'dv:app:stop', w: 1.6, disabled: !!dv.busy }, { key: 'ar', title: 'Restart app', role: 'neutral', click: 'dv:app:restart', w: 1.9, disabled: !!dv.busy },
+        { key: 'ad', title: dv.ask === 'del' ? 'Tap again: delete' : 'Delete from server', role: 'danger', click: dv.ask === 'del' ? 'dv:del!' : 'dv:del', w: 2.4, disabled: !!dv.busy }]);
+      const svcs = D.app.slice(0, 8), a2 = band(Math.ceil(svcs.length / 4) * 1.0 - 0.1 || 0.1);
+      svcs.forEach((s, i) => { const up = s.state === 'running', bad = s.health === 'unhealthy' || ['exited', 'dead', 'restarting'].includes(s.state);
+        P('svc:' + s.service, (i % 4) * 2, a2 + Math.floor(i / 4) * 1.0, 1.9, 0.9, { label: bad ? 'stopped' : up ? 'running' : 'starting', title: s.service, sub: s.status || s.state, color: bad ? C0.red : up && s.health !== 'starting' ? C0.green : C0.amber, active: dv.svc === s.service, click: 'dv:svc:' + s.service }); });
+      if (dv.svc) { const s = D.app.find(x => x.service === dv.svc), up = s?.state === 'running'; bar([{ key: 'sa1', title: (up ? 'Stop ' : 'Start ') + dv.svc, role: up ? 'warn' : 'ok', click: `dv:app:${up ? 'stop' : 'start'}:${dv.svc}`, w: 2.6, disabled: !!dv.busy }, { key: 'sa2', title: 'Restart ' + dv.svc, role: 'neutral', click: 'dv:app:restart:' + dv.svc, w: 2.6, disabled: !!dv.busy }]); }
     }
   } else if (t === 'secrets') {
-    const S = D.secrets; if (!S) { add('ld', 3, r0, 2, 1, { title: 'Loading…', color: '#636366' }); return { cols: 8, tiles: T, edges: E }; }
-    const rows = S.secrets || [];
-    add('sh', 0, r0, 3, 1, { label: 'Secrets', text: 'Keys, tokens and passwords of this app — only on this PC.', sub: 'Type new values on the PC (DevOps → Secrets).', color: '#bf5af2' });
-    if (S.git?.length) add('sg', 3, r0, 5, 1, { label: 'Warning', text: 'Secret files are inside the Git history: ' + S.git.join(', '), color: '#ff453a' });
-    rows.slice(0, 32).forEach((r, i) => add('sc:' + r.name, i % 8, r0 + 1.2 + Math.floor(i / 8) * 1.1, 1, 1, { label: r.source, title: r.name, titleSize: 24, mono: true, sub: dv.shown === r.name && dv.val != null ? dv.val : (r.state === 'set' || r.state === 'auto') ? (r.hint || '••••') : 'empty', color: r.state === 'needed' ? warnc : okc, badge: r.state === 'needed' ? 'needed' : '', badgeColor: warnc, active: dv.sel === r.name, click: 'dv:sc:' + r.name }));
-    const rowsN = Math.ceil(Math.min(rows.length, 32) / 8), ar = r0 + 1.2 + rowsN * 1.1, r = rows.find(x => x.name === dv.sel);
-    if (r) { let c = 0; const act = (k, title, color, id) => add('sa:' + k, c++, ar, 1, 0.8, { label: r.name, title, color, click: id });
-      if (r.state === 'set' || r.state === 'auto') act('show', dv.shown === r.name ? 'Hide' : 'Show 8 s', '#58a6ff', 'dv:sc:show'); if (r.sensitive) act('rand', 'Random', warnc, 'dv:sc:rand'); if (r.canDelete) act('del', dv.ask === 'sc' ? 'Really remove?' : 'Remove', '#ff453a', dv.ask === 'sc' ? 'dv:sc:del!' : 'dv:sc:del'); }
-    if (!rows.length) add('se', 0, r0 + 1.2, 4, 1, { label: 'Empty', text: 'No variables yet.', color: '#636366' });
+    const S = D.secrets; if (!S) return loading('ld');
+    const rows = S.secrets || [], a = band(0.95);
+    P('sh', 0, a, S.git?.length ? 5 : 8, 0.95, { label: 'Secrets', text: 'Keys, tokens and passwords of this app. They stay on this PC.', sub: 'Type a new value on the PC (DevOps → Secrets).', color: C0.violet });
+    if (S.git?.length) P('sg', 5, a, 3, 0.95, { label: 'Warning', text: 'Already in Git history: ' + S.git.join(', '), color: C0.red });
+    if (!rows.length) P('se', 0, band(0.9), 4, 0.9, { label: 'Empty', text: 'No variables yet.', color: C0.grey });
+    const shown = rows.slice(0, 16), a2 = band(Math.ceil(shown.length / 4) * 1.0 - 0.1 || 0.1);
+    shown.forEach((q, i) => P('sc:' + q.name, (i % 4) * 2, a2 + Math.floor(i / 4) * 1.0, 1.9, 0.9, { label: q.source, title: q.name, titleSize: 28, mono: true, sub: dv.shown === q.name && dv.val != null ? dv.val : (q.state === 'set' || q.state === 'auto') ? (q.hint || '••••') : 'still empty', badge: q.state === 'needed' ? 'needed' : '', badgeColor: C0.amber, color: q.state === 'needed' ? C0.amber : C0.green, active: dv.sel === q.name, click: 'dv:sc:' + q.name }));
+    if (rows.length > 16) P('smore', 0, band(0.6), 8, 0.6, { text: `+ ${rows.length - 16} more on the PC`, color: C0.grey });
+    const q = rows.find(x => x.name === dv.sel);
+    if (q) bar([...((q.state === 'set' || q.state === 'auto') ? [{ key: 'sa1', title: dv.shown === q.name ? 'Hide value' : 'Show value (8 s)', role: 'neutral', click: 'dv:sc:show', w: 2.8 }] : []), ...(q.sensitive ? [{ key: 'sa2', title: 'Make random', role: 'warn', click: 'dv:sc:rand', w: 2.4 }] : []), ...(q.canDelete ? [{ key: 'sa3', title: dv.ask === 'sc' ? 'Tap again: remove' : 'Remove', role: 'danger', click: dv.ask === 'sc' ? 'dv:sc:del!' : 'dv:sc:del', w: 2.6 }] : [])]);
   } else if (t === 'domain') {
-    const d = D.domain; if (!d) { add('ld', 3, r0, 2, 1, { title: 'Loading…', color: '#636366' }); return { cols: 8, tiles: T, edges: E }; }
+    const d = D.domain; if (!d) return loading('ld');
     const mode = dv.mode || d.current.mode || d.providers.find(x => !x.signup)?.id || 'sslip', needTyping = mode === 'own' || mode === 'duckdns', name = d.current.name || d.suggest || '';
-    add('dnow', 0, r0, 4, 1.6, { label: 'The address people open', title: d.url ? d.url.replace('https://', '') : 'no server yet', titleSize: 38, mono: true, text: !d.ip ? 'Make a server active and deploy the app first.' : d.current.host ? 'custom (' + d.current.mode + ')' : 'default address', color: d.url ? '#58a6ff' : '#636366' });
-    d.providers.forEach((pr, i) => add('dm:' + pr.id, 4 + (i % 2) * 2, r0 + Math.floor(i / 2) * 1.1, 2, 1, { label: pr.free ? 'free' : pr.signup ? 'account needed' : '', title: (mode === pr.id ? '◉ ' : '○ ') + pr.title, text: pr.text, color: mode === pr.id ? '#0a84ff' : '#48484a', active: mode === pr.id, click: 'dv:dom:mode:' + pr.id }));
-    add('dapply', 0, r0 + 1.8, 2, 0.9, { label: needTyping ? 'Needs the PC' : 'HTTPS is automatic', title: dv.busy === 'dom' ? 'Switching…' : 'Use this address', color: needTyping ? '#3a3a3c' : '#0a84ff', click: needTyping || !d.ip || !name || dv.busy ? '' : 'dv:dom:apply', dim: needTyping || !d.ip });
-    if (d.current.host) add('dreset', 2, r0 + 1.8, 2, 0.9, { label: 'Domain', title: 'Back to default', color: warnc, click: dv.busy ? '' : 'dv:dom:reset' });
+    const a = band(Math.max(1.7, d.providers.length * 0.9));
+    P('dnow', 0, a, 5, 1.7, { label: 'The address people open', title: d.url ? d.url.replace('https://', '') : 'no server yet', titleSize: 36, mono: true, text: !d.ip ? 'Make a server active and deploy the app first.' : d.current.host ? 'custom (' + d.current.mode + ')' : 'default address', sub: needTyping ? 'This option needs a name or token — set it on the PC.' : 'HTTPS is set up automatically.', color: d.url ? C0.blue : C0.grey });
+    d.providers.slice(0, 4).forEach((pr, i) => P('dm:' + pr.id, 5, a + i * 0.9, 3, 0.8, { label: pr.free ? 'free' : pr.signup ? 'needs an account' : '', title: pr.title, titleSize: 28, text: pr.text, color: mode === pr.id ? C0.blue : C0.grey, active: mode === pr.id, click: 'dv:dom:mode:' + pr.id }));
+    bar([{ key: 'da', title: dv.busy === 'dom' ? 'Switching…' : 'Use this address', role: 'primary', click: 'dv:dom:apply', w: 2.8, disabled: needTyping || !d.ip || !name || !!dv.busy }, ...(d.current.host ? [{ key: 'dr', title: 'Back to default', role: 'neutral', click: 'dv:dom:reset', w: 2.6, disabled: !!dv.busy }] : [])]);
   } else if (t === 'monitor') {
     const s = D.stats, A = D.arch;
-    add('mrefresh', 0, r0 + 3.1, 1, 0.75, { label: 'Server', title: 'Refresh', color: '#58a6ff', click: 'dv:mon:refresh' });
-    add('mclean', 1, r0 + 3.1, 1, 0.75, { label: 'Server', title: dv.ask === 'clean' ? 'Free up now' : 'Free space', sub: dv.ask === 'clean' ? (dv.clean ? (dv.clean.images?.length ? `${dv.clean.images.length} image(s), ${gbv(dv.clean.total)}` : 'nothing to remove') : 'looking…') : '', color: dv.ask === 'clean' ? '#ff453a' : warnc, click: dv.ask === 'clean' ? 'dv:mon:clean!' : 'dv:mon:clean' });
-    add('malert', 0, r0 + 3.9, 1, 0.75, { label: 'Alerts', title: D.st?.alerts !== false ? '☑ On' : '☐ Off', color: '#bf5af2', click: 'dv:mon:alert' });
-    if (A?.nodes?.length) add('msync', 1, r0 + 3.9, 1, 0.75, { label: 'Cards', title: 'Sync cards', color: '#bf5af2', click: 'dv:mon:sync' });
-    if (s?.error) add('mst', 0, r0, 2, 3, { label: 'Server load', text: /No server is selected/i.test(s.error) ? 'No server is selected — set one active in Servers.' : s.error, color: '#ff453a' });
+    bar([{ key: 'mr', title: 'Refresh', role: 'neutral', click: 'dv:mon:refresh', w: 1.5 }, { key: 'mc', title: dv.ask === 'clean' ? (dv.clean ? (dv.clean.images?.length ? `Free ${gbv(dv.clean.total)} now` : 'Nothing to free') : 'Looking…') : 'Free up space', role: dv.ask === 'clean' ? 'danger' : 'warn', click: dv.ask === 'clean' ? 'dv:mon:clean!' : 'dv:mon:clean', w: 2.4 },
+      { key: 'ma', title: (D.st?.alerts !== false ? '☑' : '☐') + ' Alert me', role: 'neutral', click: 'dv:mon:alert', w: 1.9 }, ...(A?.nodes?.length ? [{ key: 'ms', title: 'Sync cards', role: 'neutral', click: 'dv:mon:sync', w: 1.6 }] : [])]);
+    const nodes = A?.nodes || [];
+    let layers = new Map(), colsM = new Map(), keys = [], rowsMax = 1;
+    if (nodes.length) {
+      const ids = nodes.map(n => n.id), out = new Map(ids.map(i => [i, []])); for (const e of A.edges || []) if (out.has(e.from) && out.has(e.to)) out.get(e.from).push(e.to);
+      const roots = [A.entry, ...nodes.filter(n => n.public).map(n => n.id)].filter(Boolean); let q = [...new Set(roots)]; q.forEach(x => layers.set(x, 0));
+      while (q.length) { const nx = []; for (const a of q) for (const b of out.get(a) || []) if ((!layers.has(b) || layers.get(b) < layers.get(a) + 1) && layers.get(a) + 1 < 3) { layers.set(b, layers.get(a) + 1); nx.push(b); } q = nx; }
+      const maxL = Math.max(0, ...layers.values()); for (const n of nodes) if (!layers.has(n.id)) layers.set(n.id, n.kind === 'tools' || n.kind === 'assets' ? Math.min(2, maxL + 1) : Math.max(1, maxL));
+      for (const n of nodes) { const l = layers.get(n.id); if (!colsM.has(l)) colsM.set(l, []); colsM.get(l).push(n); }
+      keys = [...colsM.keys()].sort((a, b) => a - b); rowsMax = Math.min(4, Math.max(...[...colsM.values()].map(x => x.length)));
+    }
+    const a = band(Math.max(3.05, rowsMax * 1.15));
+    if (s?.error) P('mst', 0, a, 2.4, 3.05, { label: 'Server load', text: /No server is selected/i.test(s.error) ? 'No server is selected. Make one active in Servers.' : s.error, color: C0.red });
     else if (s) {
       const m = s.mem, dk = s.disk;
-      add('mcpu', 0, r0, 2, 1, { label: 'CPU' + (s.cpus ? ` · ${s.cpus} vCPU` : ''), title: s.cpuPct != null ? s.cpuPct + ' %' : '—', titleSize: 46, bar: s.cpuPct != null ? { pct: s.cpuPct, color: tone(s.cpuPct) } : null, color: tone(s.cpuPct || 0) });
-      if (m) add('mmem', 0, r0 + 1, 2, 1, { label: 'Memory', title: `${gbv(m.used)} of ${gbv(m.total)}`, titleSize: 34, bar: { pct: pct(m), color: tone(pct(m)) }, color: tone(pct(m)) });
-      if (dk) add('mdisk', 0, r0 + 2, 2, 1, { label: 'Disk', title: `${gbv(dk.used)} of ${gbv(dk.total)}`, titleSize: 34, bar: { pct: pct(dk), color: tone(pct(dk)) }, color: tone(pct(dk)) });
+      P('mcpu', 0, a, 2.4, 0.95, { label: 'CPU' + (s.cpus ? ` · ${s.cpus} vCPU` : ''), title: s.cpuPct != null ? s.cpuPct + ' %' : '—', titleSize: 44, bar: s.cpuPct != null ? { pct: s.cpuPct, color: tone(s.cpuPct) } : null, color: tone(s.cpuPct || 0) });
+      if (m) P('mmem', 0, a + 1.05, 2.4, 0.95, { label: 'Memory', title: `${gbv(m.used)} / ${gbv(m.total)}`, titleSize: 32, bar: { pct: pct(m), color: tone(pct(m)) }, color: tone(pct(m)) });
+      if (dk) P('mdisk', 0, a + 2.1, 2.4, 0.95, { label: 'Disk', title: `${gbv(dk.used)} / ${gbv(dk.total)}`, titleSize: 32, bar: { pct: pct(dk), color: tone(pct(dk)) }, color: tone(pct(dk)) });
     }
-    if (A?.nodes?.length) {
-      const nodes = A.nodes, ids = nodes.map(n => n.id), out = new Map(ids.map(i => [i, []])); for (const e of A.edges || []) if (out.has(e.from) && out.has(e.to)) out.get(e.from).push(e.to);
-      const layer = new Map(), roots = [A.entry, ...nodes.filter(n => n.public).map(n => n.id)].filter(Boolean); let q = [...new Set(roots)]; q.forEach(r => layer.set(r, 0));
-      while (q.length) { const nx = []; for (const a of q) for (const b of out.get(a) || []) if ((!layer.has(b) || layer.get(b) < layer.get(a) + 1) && layer.get(a) + 1 < 4) { layer.set(b, layer.get(a) + 1); nx.push(b); } q = nx; }
-      const maxL = Math.max(0, ...layer.values()); for (const n of nodes) if (!layer.has(n.id)) layer.set(n.id, n.kind === 'tools' || n.kind === 'assets' ? Math.min(3, maxL + 1) : Math.max(1, maxL));
-      const colsM = new Map(); for (const n of nodes) { const l = layer.get(n.id); if (!colsM.has(l)) colsM.set(l, []); colsM.get(l).push(n); }
-      const keys = [...colsM.keys()].sort((a, b) => a - b), rowsMax = Math.max(...[...colsM.values()].map(c => c.length));
-      keys.forEach((k, ki) => colsM.get(k).forEach((n, ri) => {
+    if (nodes.length) {
+      keys.forEach((k, ki) => colsM.get(k).slice(0, 4).forEach((n, ri) => {
         const l = n.live, cls = !l ? 'idle' : l.state === 'running' ? (l.health === 'unhealthy' ? 'bad' : l.health === 'starting' ? 'warn' : 'ok') : l.state === 'missing' ? 'bad' : l.state === 'restarting' ? 'warn' : 'off';
-        const col = { ok: okc, warn: warnc, bad: badc, off: '#636366', idle: '#636366' }[cls], ports = [...new Set(nodePorts(n))], rr = (rowsMax - colsM.get(k).length) / 2 + ri;
-        add('nd:' + n.id, 2.2 + ki * 1.45, r0 + rr * 1.15, 1.3, 1.05, { label: n.kind || 'service', title: n.label || n.id, titleSize: 30, sub: `${l?.status || (n.planned ? 'planned' : 'not running')}${ports.length ? ' · :' + ports.join(' :') : ' · internal'}${l?.cpu ? '\nCPU ' + l.cpu : ''}${l?.mem ? ' · ' + String(l.mem).split('/')[0].trim() : ''}`, color: col, stripe: col, active: dv.sel === n.id, click: 'dv:mon:' + n.id });
+        const col = { ok: C0.green, warn: C0.amber, bad: C0.red, off: C0.grey, idle: C0.grey }[cls], ports = [...new Set(nodePorts(n))], rr = (rowsMax - Math.min(4, colsM.get(k).length)) / 2 + ri;
+        P('nd:' + n.id, 2.7 + ki * 1.8, a + rr * 1.15, 1.6, 1.05, { label: n.kind || 'service', title: n.label || n.id, titleSize: 30, sub: `${l?.status || (n.planned ? 'planned' : 'not running')}${ports.length ? ' · :' + ports.join(' :') : ''}`, color: col, active: dv.sel === n.id, click: 'dv:mon:' + n.id });
       }));
-      for (const e of A.edges || []) if (ids.includes(e.from) && ids.includes(e.to)) E.push(['nd:' + e.from, 'nd:' + e.to]);
-      if (dv.sel && ids.includes(dv.sel)) {
-        const ar = r0 + rowsMax * 1.15 + 0.1; ['start', 'stop', 'restart'].forEach((a, i) => add('na:' + a, 2.2 + i * 1.1, ar, 1, 0.8, { label: dv.sel, title: dv.busy === a ? '…' : a[0].toUpperCase() + a.slice(1), color: a === 'stop' ? warnc : okc, click: dv.busy ? '' : 'dv:mon:act:' + a }));
-        add('na:logs', 5.5, ar, 1, 0.8, { label: dv.sel, title: dv.log == null ? 'Logs' : 'Refresh', color: '#58a6ff', click: 'dv:mon:logs' });
-        if (dv.log != null) add('nlog', 2.2, ar + 0.9, 5.8, 1.7, { label: 'Logs · ' + dv.sel, text: String(dv.log).split('\n').slice(-9).join('\n'), mono: true, textSize: 19, color: '#636366' });
+      for (const e of A.edges || []) if (nodes.some(n => n.id === e.from) && nodes.some(n => n.id === e.to)) E.push(['nd:' + e.from, 'nd:' + e.to]);
+      if (dv.sel && nodes.some(n => n.id === dv.sel)) {
+        bar(['start', 'stop', 'restart'].map(x => ({ key: 'na:' + x, title: (dv.busy === x ? '…' : x[0].toUpperCase() + x.slice(1)) + ' ' + dv.sel, role: x === 'stop' ? 'warn' : x === 'start' ? 'ok' : 'neutral', click: 'dv:mon:act:' + x, w: 1.8, disabled: !!dv.busy })).concat([{ key: 'na:logs', title: dv.log == null ? 'Show logs' : 'Refresh logs', role: 'primary', click: 'dv:mon:logs', w: 1.9 }]));
+        if (dv.log != null) P('nlog', 0, band(1.5), 8, 1.5, { label: 'Logs · ' + dv.sel, text: String(dv.log).split('\n').slice(-7).join('\n'), mono: true, textSize: 21, color: C0.grey });
       }
-    } else add('mnone', 2.2, r0, 5, 1, { label: 'Containers', text: A ? 'No containers yet — deploy the app first.' : 'Reading containers…', color: '#636366' });
+    } else P('mnone', 2.7, a, 5.3, 1, { label: 'Containers', text: A ? 'No containers yet. Deploy the app first.' : 'Reading containers…', color: C0.grey });
   } else if (t === 'load') {
-    const r = D.load, running = r?.state === 'running', eps = (D.endpoints || []).slice(0, 8);
-    LT_PRESETS.forEach((x, i) => add('lp:' + x.id, i, r0, 1, 1, { label: 'Load', title: x.name, sub: x.hint, color: dv.preset === x.id ? '#0a84ff' : '#48484a', active: dv.preset === x.id, click: running ? '' : 'dv:lt:p:' + x.id, dim: running }));
-    add('lgo', 4, r0, 2, 1, { label: 'Load test', title: running ? 'Running…' : 'Start the test', action: running ? { text: '■ Stop test', color: '#ff453a' } : { text: dv.busy === 'lt' ? 'Starting…' : '▶ Start', color: dv.picks.size ? '#30d158' : '#3a3a3c' }, color: running ? warnc : okc, click: running ? 'dv:lt:stop' : (dv.busy || !dv.picks.size ? '' : 'dv:lt:start'), badge: running ? Math.round(r.elapsed) + ' / ' + r.cfg?.duration + ' s' : '', badgeColor: warnc });
-    add('lt0', 6, r0, 1, 0.5, { small: true, title: (dv.picks.has(0) ? '☑ ' : '☐ ') + 'GET /', color: dv.picks.has(0) ? '#0a84ff' : '#48484a', active: dv.picks.has(0), click: 'dv:lt:pick:0' });
-    eps.forEach((e, i) => add('lt:' + i, 6 + ((i + 1) % 2), r0 + Math.floor((i + 1) / 2) * 0.5 + (i === 0 ? 0 : 0), 1, 0.5, { small: true, title: `${dv.picks.has(i + 1) ? '☑' : '☐'} ${e.method} ${e.path}`.slice(0, 22), color: dv.picks.has(i + 1) ? '#0a84ff' : '#48484a', active: dv.picks.has(i + 1), click: 'dv:lt:pick:' + (i + 1) }));
-    if (r && r.total != null) {
-      const ser = r.series || [], rr = r0 + 1.4;
-      add('lrps', 0, rr, 2, 1.6, { label: 'Requests / s', title: String(Math.round(r.rps)), titleSize: 66, sub: `avg ${r.rpsAvg} · peak ${r.rpsPeak}\n${r.total} requests`, chart: ser.length > 1 ? { series: ser.map(x => x.rps || 0), color: '#0a84ff' } : null, color: '#0a84ff' });
-      add('lerr', 2, rr, 1, 0.8, { label: 'Errors', title: r.errPct + ' %', titleSize: 48, sub: `${r.failed} failed`, color: r.errPct >= 5 ? badc : r.errPct >= 1 ? warnc : okc });
-      if (r.lat) { add('lp50', 3, rr, 1, 0.8, { label: 'typical (p50)', title: ms(r.lat.p50), titleSize: 40, color: okc }); add('lp95', 2, rr + 0.8, 1, 0.8, { label: 'p95', title: ms(r.lat.p95), titleSize: 40, sub: '5% are slower', color: r.lat.p95 > 1500 ? warnc : okc }); add('lp99', 3, rr + 0.8, 1, 0.8, { label: 'p99', title: ms(r.lat.p99), titleSize: 40, sub: 'max ' + ms(r.lat.max), color: '#58a6ff' }); }
-      add('llat', 4, rr, 3, 1.6, { label: 'Response time', title: r.lat ? 'avg ' + ms(r.lat.avg) : '', titleSize: 34, chart: ser.length > 1 ? { series: ser.map(x => x.avg || 0), series2: ser.map(x => x.p95 || 0), color: '#30d158', color2: '#ff9f0a' } : null, color: '#30d158' });
-      const codes = Object.entries(r.status || {}).sort((a, b) => b[1] - a[1]).slice(0, 5), errs = Object.entries(r.errors || {}).sort((a, b) => b[1] - a[1]).slice(0, 3);
-      add('lcode', 7, rr, 1, 1.6, { label: 'Status codes', text: codes.map(([k, v]) => `${k}  ×${v}`).join('\n') + (errs.length ? '\n' + errs.map(([k, v]) => `✗ ${k} ×${v}`).join('\n') : ''), mono: true, textSize: 22, color: '#636366' });
-      if (!running && r.total > 0) add('lv', 0, rr + 1.7, 8, 0.7, { label: 'Verdict', title: r.errPct >= 20 ? 'Many requests failed — overloaded or a wrong request' : r.errPct >= 1 ? 'Some requests failed — look at the error types' : r.lat?.p95 > 1500 ? 'Works, but the slowest requests are slow' : 'Looks healthy at this load', titleSize: 34, color: r.errPct >= 1 ? warnc : okc });
-    } else add('lhint', 0, r0 + 1.4, 8, 1, { label: 'Load test', text: 'Many requests from this PC to the app’s public address. Pick a size and the requests, then start — speed, errors and response time appear here live.', color: '#636366' });
+    const rs = D.load, running = rs?.state === 'running', eps = (D.endpoints || []).slice(0, 7);
+    bar([...LT_PRESETS.map(x => ({ key: 'lp:' + x.id, title: x.name, role: dv.preset === x.id ? 'primary' : 'neutral', click: 'dv:lt:p:' + x.id, w: 1.1, disabled: running, active: dv.preset === x.id })),
+      running ? { key: 'lgo', title: `Stop (${Math.round(rs.elapsed)}/${rs.cfg?.duration} s)`, role: 'danger', click: 'dv:lt:stop', w: 2.7 } : { key: 'lgo', title: dv.busy === 'lt' ? 'Starting…' : 'Start the test', role: 'ok', click: 'dv:lt:start', w: 2.7, disabled: !!dv.busy || !dv.picks.size }]);
+    const targets = [{ i: 0, t: 'GET /' }, ...eps.map((e, i) => ({ i: i + 1, t: `${e.method} ${e.path}` }))], a = band(Math.ceil(targets.length / 4) * 0.6 - 0.1);
+    targets.forEach((x, k) => P('lt:' + x.i, (k % 4) * 2, a + Math.floor(k / 4) * 0.6, 1.9, 0.5, { small: true, title: (dv.picks.has(x.i) ? '☑ ' : '☐ ') + x.t.slice(0, 26), mono: true, color: dv.picks.has(x.i) ? C0.blue : C0.grey, active: dv.picks.has(x.i), click: running ? '' : 'dv:lt:pick:' + x.i }));
+    P('lpre', 0, band(0.55), 8, 0.55, { small: true, text: (LT_PRESETS.find(x => x.id === dv.preset)?.hint || '') + ' — requests go to the app’s public address from this PC.', color: C0.grey });
+    if (rs && rs.total != null) {
+      const ser = rs.series || [], a3 = band(2.1);
+      P('lrps', 0, a3, 3, 2.1, { label: 'Requests per second', title: String(Math.round(rs.rps)), titleSize: 60, sub: `avg ${rs.rpsAvg} · peak ${rs.rpsPeak} · ${rs.total} total`, chart: ser.length > 1 ? { series: ser.map(x => x.rps || 0), color: '#4c9aff', unit: '/s' } : null, color: C0.blue });
+      P('lerr', 3, a3, 2, 1.0, { label: 'Errors', title: rs.errPct + ' %', titleSize: 44, sub: `${rs.failed} failed`, color: rs.errPct >= 5 ? C0.red : rs.errPct >= 1 ? C0.amber : C0.green });
+      P('lstat', 3, a3 + 1.1, 2, 1.0, { label: 'Status codes', text: Object.entries(rs.status || {}).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([k, v]) => `${k} ×${v}`).join('   ') || '—', mono: true, textSize: 24, color: C0.grey });
+      P('llat', 5, a3, 3, 2.1, { label: 'Response time', title: rs.lat ? `p95 ${ms(rs.lat.p95)}` : '', titleSize: 36, sub: rs.lat ? `typical ${ms(rs.lat.p50)} · slowest 1% ${ms(rs.lat.p99)}` : '', chart: ser.length > 1 ? { series: ser.map(x => x.p95 || 0), series2: ser.map(x => x.avg || 0), color: '#cc8420', color2: '#4c9aff', names: ['p95', 'avg'], unit: ' ms' } : null, color: rs.lat?.p95 > 1500 ? C0.amber : C0.green });
+      if (!running && rs.total > 0) P('lv', 0, band(0.7), 8, 0.7, { label: 'Verdict', title: rs.errPct >= 20 ? 'Many requests failed: overloaded, or a request is wrong' : rs.errPct >= 1 ? 'Some requests failed: look at the error types' : rs.lat?.p95 > 1500 ? 'Works, but the slowest requests are slow' : 'Looks healthy at this load', titleSize: 32, color: rs.errPct >= 1 ? C0.amber : C0.green });
+    }
   } else if (t === 'memory') {
-    const m = D.mem; if (!m) { add('ld', 3, r0, 2, 1, { title: 'Loading…', color: '#636366' }); return { cols: 8, tiles: T, edges: E }; }
-    add('mtext', 0, r0, 6, 3.2, { label: 'Project memory · ' + (m.path || ''), text: m.text || '(empty)', mono: true, textSize: 21, color: '#bf5af2' });
-    add('mtalk', 6, r0, 2, 1, { label: 'Add a line', title: C.recording() ? '⏹ Send' : 'Talk', text: 'say “запомни …” / “remember …”', color: C.recording() ? '#ff453a' : '#0a84ff', click: 'rec' });
-    add('mreload', 6, r0 + 1.1, 2, 0.8, { label: 'File', title: 'Reload', color: '#58a6ff', click: 'dv:mem:reload' });
+    const m = D.mem; if (!m) return loading('ld');
+    bar([{ key: 'mt', title: C.recording() ? 'Send' : 'Say a line to remember', role: C.recording() ? 'danger' : 'primary', click: 'rec', w: 3.4 }, { key: 'mrl', title: 'Reload file', role: 'neutral', click: 'dv:mem:reload', w: 2.2 }]);
+    P('mtext', 0, band(3.6), 8, 3.6, { label: 'Project memory · ' + (m.path || ''), text: m.text || '(empty)', mono: true, textSize: 23, color: C0.violet });
   } else if (t === 'tidy') {
-    const h = D.hyg; if (!h) { add('ld', 3, r0, 2, 1, { title: 'Loading…', color: '#636366' }); return { cols: 8, tiles: T, edges: E }; }
+    const h = D.hyg; if (!h) return loading('ld');
     const items = h.items || [], v = h.verdicts || {}, sure = items.filter(f => (v[f.id] || {}).verdict === 'remove');
-    add('thead', 0, r0, 3, 1, { label: 'Tidy', title: items.length ? `${items.length} leftover(s)` : 'Nothing left over ✓', text: h.at ? 'checked ' + new Date(h.at * 1000).toLocaleString() : 'not checked yet', color: items.length ? warnc : okc });
-    add('tscan', 3, r0, 2, 1, { label: 'Tidy', title: dv.busy === 'scan' ? 'Checking…' : 'Check now', color: '#0a84ff', click: dv.busy ? '' : 'dv:ty:scan' });
-    if (sure.length) add('tall', 5, r0, 3, 1, { label: 'AI marked', title: `Remove all (${sure.length})`, color: '#ff453a', click: dv.busy ? '' : 'dv:ty:all' });
-    items.slice(0, 16).forEach((f, i) => { const a = v[f.id]; add('ty:' + f.id, (i % 4) * 2, r0 + 1.2 + Math.floor(i / 4) * 1.15, 2, 1.05, { label: a ? (a.verdict === 'remove' ? 'looks like a leftover' : 'kept on purpose?') : 'leftover', title: f.title, titleSize: 26, sub: f.detail, color: a?.verdict === 'remove' ? warnc : '#636366', active: dv.sel === f.id, click: 'dv:ty:' + f.id }); });
-    if (dv.sel) { const ar = r0 + 1.2 + Math.ceil(Math.min(items.length, 16) / 4) * 1.15; add('tkeep', 0, ar, 1, 0.8, { label: 'Selected', title: 'Keep', color: okc, click: dv.busy ? '' : 'dv:ty:keep' }); add('tfix', 1, ar, 1, 0.8, { label: 'Selected', title: 'Remove', color: '#ff453a', click: dv.busy ? '' : 'dv:ty:fix' }); }
+    P('thead', 0, band(0.95), 8, 0.95, { label: 'Tidy', title: items.length ? `${items.length} leftover${items.length > 1 ? 's' : ''}` : 'Nothing left over', text: h.at ? 'checked ' + new Date(h.at * 1000).toLocaleString() : 'not checked yet', color: items.length ? C0.amber : C0.green });
+    bar([{ key: 'ts', title: dv.busy === 'scan' ? 'Checking…' : 'Check now', role: 'primary', click: 'dv:ty:scan', w: 2.2, disabled: !!dv.busy }, ...(sure.length ? [{ key: 'ta', title: `Remove all AI marked (${sure.length})`, role: 'danger', click: 'dv:ty:all', w: 3.6, disabled: !!dv.busy }] : [])]);
+    const shown = items.slice(0, 8), a = band(Math.ceil(shown.length / 4) * 1.2 - 0.1 || 0.1);
+    shown.forEach((f, i) => { const x = v[f.id]; P('ty:' + f.id, (i % 4) * 2, a + Math.floor(i / 4) * 1.2, 1.9, 1.1, { label: x ? (x.verdict === 'remove' ? 'looks like a leftover' : 'maybe on purpose') : 'leftover', title: f.title, titleSize: 26, sub: f.detail, color: x?.verdict === 'remove' ? C0.amber : C0.grey, active: dv.sel === f.id, click: 'dv:ty:' + f.id }); });
+    if (dv.sel) bar([{ key: 'tk', title: 'Keep it', role: 'ok', click: 'dv:ty:keep', w: 2, disabled: !!dv.busy }, { key: 'tf', title: 'Remove it', role: 'danger', click: 'dv:ty:fix', w: 2, disabled: !!dv.busy }]);
   } else if (t === 'servers') {
-    const hs = D.hosts; if (!hs) { add('ld', 3, r0, 2, 1, { title: 'Loading…', color: '#636366' }); return { cols: 8, tiles: T, edges: E }; }
-    add('sopt', 6, r0, 2, 0.8, { label: 'Shared database', title: '⚡ Optimize', color: '#ffd60a', click: 'dv:tab:opt' });
-    if (!hs.length) add('snone', 0, r0, 6, 1.4, { label: 'Servers', text: 'No servers yet. Adding one needs typing (address, login, key) — do it once on the PC: Servers → Add server. Then pick it here.', color: warnc });
-    hs.forEach((h, i) => add('sh:' + h.id, (i % 3) * 2, r0 + Math.floor(i / 3) * 1.25, 2, 1.15, { label: h.active ? 'ACTIVE' : 'Server', title: h.name, titleSize: 34, text: `${h.deployUser || h.user}@${h.host}`, sub: h.error ? '⚠ ' + h.error : '', badge: HOST_ST[h.status] || h.status, badgeColor: h.status === 'ready' ? okc : h.status === 'error' ? badc : warnc, color: h.active ? '#0a84ff' : h.status === 'ready' ? okc : '#636366', active: dv.sel === h.id, click: 'dv:srv:sel:' + h.id }));
+    const hs = D.hosts; if (!hs) return loading('ld');
+    bar([{ key: 'so', title: 'Optimize a server', role: 'primary', click: 'dv:tab:opt', w: 2.8 }, { key: 'sr', title: 'Refresh', role: 'neutral', click: 'dv:srv:reload', w: 1.7 }]);
+    if (!hs.length) P('snone', 0, band(1.2), 8, 1.2, { label: 'Servers', text: 'No servers yet. Adding one needs typing (address, login, key): do it once on the PC under Servers → Add server. Then pick it here.', color: C0.amber });
+    const shown = hs.slice(0, 6), a = band(Math.ceil(shown.length / 3) * 1.3 - 0.1 || 0.1);
+    shown.forEach((h, i) => P('sh:' + h.id, (i % 3) * 2.7, a + Math.floor(i / 3) * 1.3, 2.6, 1.2, { label: h.active ? 'active server' : 'server', title: h.name, titleSize: 32, text: `${h.deployUser || h.user}@${h.host}`, sub: h.error ? '⚠ ' + h.error : '', badge: HOST_ST[h.status] || h.status, badgeColor: h.status === 'ready' ? C0.green : h.status === 'error' ? C0.red : C0.amber, color: h.active ? C0.blue : h.status === 'ready' ? C0.green : C0.grey, active: dv.sel === h.id, click: 'dv:srv:sel:' + h.id }));
     const h = hs.find(x => x.id === dv.sel);
     if (h) {
-      const ar = r0 + Math.ceil(hs.length / 3) * 1.25, bad = (h.report || []).some(x => x.level === 'bad'); let c = 0; const act = (k, title, color, id) => add('sa:' + k, c++, ar, 1, 0.8, { label: h.name, title, color, click: dv.busy ? '' : id });
-      if (!h.trusted) add('strust', 0, ar, 4, 0.9, { label: h.name, text: 'Confirm the fingerprint on the PC first.', color: warnc });
+      const bad = (h.report || []).some(x => x.level === 'bad'), btns = [];
+      if (!h.trusted) P('strust', 0, band(0.7), 8, 0.7, { label: h.name, text: 'Confirm the fingerprint on the PC first.', color: C0.amber });
       else {
-        if (h.status === 'ready' && !h.active) act('act', 'Make active', okc, 'dv:srv:act:' + h.id);
-        if (['new', 'error', 'checked', 'ready'].includes(h.status) && !(h.authMode === 'password' && !h.keyReady && h.status === 'new')) act('chk', 'Check', '#58a6ff', 'dv:srv:chk:' + h.id);
-        if (['checked', 'error'].includes(h.status) && h.report && !bad) act('set', 'Set up', '#0a84ff', 'dv:srv:set:' + h.id);
-        if (h.status === 'ready') act('opt', 'Optimize', '#ffd60a', 'dv:opt:' + h.id);
+        if (h.status === 'ready' && !h.active) btns.push({ key: 'x1', title: 'Make active', role: 'ok', click: 'dv:srv:act:' + h.id, w: 2.2, disabled: !!dv.busy });
+        if (['new', 'error', 'checked', 'ready'].includes(h.status) && !(h.authMode === 'password' && !h.keyReady && h.status === 'new')) btns.push({ key: 'x2', title: 'Check server', role: 'neutral', click: 'dv:srv:chk:' + h.id, w: 2.2, disabled: !!dv.busy });
+        if (['checked', 'error'].includes(h.status) && h.report && !bad) btns.push({ key: 'x3', title: 'Set up server', role: 'primary', click: 'dv:srv:set:' + h.id, w: 2.4, disabled: !!dv.busy });
+        if (h.status === 'ready') btns.push({ key: 'x4', title: 'Optimize', role: 'warn', click: 'dv:opt:' + h.id, w: 1.8 });
+        if (btns.length) bar(btns);
       }
-      const rep = h.report || []; if (rep.length) add('srep', 4, ar, 4, 1.5, { label: 'Check report', text: rep.slice(0, 7).map(x => `${x.level === 'ok' ? '✓' : x.level === 'warn' ? '⚠' : '✗'} ${x.title}`).join('\n'), mono: true, textSize: 20, color: bad ? badc : okc });
+      const rep = h.report || []; if (rep.length) P('srep', 0, band(1.5), 8, 1.5, { label: 'Check report', text: rep.slice(0, 5).map(x => `${x.level === 'ok' ? '✓' : x.level === 'warn' ? '⚠' : '✗'} ${x.title}`).join('\n'), mono: true, textSize: 23, color: bad ? C0.red : C0.green });
     }
   } else if (t === 'opt') {
     const hs = (D.hosts || []).filter(h => h.status === 'ready'), sc = dv.scan, j = dv.job, host = (D.hosts || []).find(x => x.id === dv.sid);
-    add('oback', 0, r0, 1, 0.8, { label: 'Back', title: '← Servers', color: '#58a6ff', click: 'dv:tab:servers' });
-    hs.forEach((h, i) => add('oh:' + h.id, 1 + i, r0, 1, 0.8, { label: 'Server', title: h.name, color: h.id === dv.sid ? '#ffd60a' : '#48484a', active: h.id === dv.sid, click: 'dv:opt:' + h.id }));
-    add('oinfo', 5, r0, 3, 0.8, { label: 'Optimize', text: 'One shared database and cache for all apps on a server.', color: '#ffd60a' });
-    const r1 = r0 + 1;
-    if (dv.scanErr) add('oerr', 0, r1, 6, 1, { label: 'Could not read the server', text: dv.scanErr, color: '#ff453a' });
+    bar([{ key: 'ob', title: '← Servers', role: 'neutral', click: 'dv:tab:servers', w: 1.8 }, ...hs.slice(0, 4).map(h => ({ key: 'oh:' + h.id, title: h.name, role: h.id === dv.sid ? 'primary' : 'neutral', click: 'dv:opt:' + h.id, w: 1.8, active: h.id === dv.sid }))]);
+    if (dv.scanErr) P('oerr', 0, band(1), 8, 1, { label: 'Could not read the server', text: dv.scanErr, color: C0.red });
     else if (j && j.status !== 'none' && (j.status === 'running' || !sc)) {
       const ic = { wait: '○', run: '◔', ok: '✓', bad: '✗', skip: '–' };
-      add('ojob', 0, r1, 6, 3, { label: j.status === 'running' ? 'Optimizing…' : j.status === 'done' ? 'Finished' : 'Stopped with an error', text: (j.error ? j.error + '\n' : '') + (j.steps || []).map(st => `${ic[st.state] || '○'} ${st.title}`).join('\n'), textSize: 24, color: j.status === 'running' ? warnc : j.status === 'done' ? okc : badc });
-      add('ostop', 6, r1, 2, 1, { label: 'Optimize', title: j.status === 'running' ? '■ Stop' : 'Scan again', color: j.status === 'running' ? '#ff453a' : '#58a6ff', click: j.status === 'running' ? 'dv:opt:stop' : 'dv:opt:' + dv.sid });
-    } else if (dv.sid && !sc) add('oload', 0, r1, 5, 1, { label: 'Optimize', text: 'Reading the server… nothing is changed.', color: '#636366' });
+      P('ojob', 0, band(3), 8, 3, { label: j.status === 'running' ? 'Optimizing…' : j.status === 'done' ? 'Finished' : 'Stopped with an error', text: (j.error ? j.error + '\n' : '') + (j.steps || []).slice(0, 8).map(st => `${ic[st.state] || '○'} ${st.title}`).join('\n'), textSize: 25, color: j.status === 'running' ? C0.amber : j.status === 'done' ? C0.green : C0.red });
+      bar([j.status === 'running' ? { key: 'os', title: 'Stop', role: 'danger', click: 'dv:opt:stop', w: 1.8 } : { key: 'os', title: 'Scan again', role: 'primary', click: 'dv:opt:' + dv.sid, w: 2.2 }]);
+    } else if (dv.sid && !sc) P('oload', 0, band(0.9), 8, 0.9, { label: 'Optimize', text: 'Reading the server. Nothing is changed.', color: C0.grey });
     else if (sc) {
-      const tt = sc.totals, chosen = sc.variants.filter(v => dv.vs?.[v.id]);
-      add('omem', 0, r1, 2, 1, { label: 'Memory', title: `${mbv(tt.memUsed)} of ${mbv(tt.memTotal)}`, titleSize: 32, bar: { pct: tt.memUsed / tt.memTotal * 100, color: tone(tt.memUsed / tt.memTotal * 100) }, color: '#58a6ff' });
-      add('odisk', 2, r1, 2, 1, { label: 'Disk', title: `${mbv(tt.diskUsed)} of ${mbv(tt.diskTotal)}`, titleSize: 32, bar: { pct: tt.diskUsed / tt.diskTotal * 100, color: tone(tt.diskUsed / tt.diskTotal * 100) }, color: '#58a6ff' });
-      add('oapps', 4, r1, 1, 1, { label: 'Immersa apps', title: String(sc.apps.length), titleSize: 52, color: '#bf5af2' });
-      sc.variants.forEach((v, i) => add('ov:' + v.id, (i % 3) * 2, r1 + 1.2 + Math.floor(i / 3) * 1.4, 2, 1.3, { label: v.recommended ? 'recommended' : v.running ? 'already running' : '', title: (dv.vs?.[v.id] ? '☑ ' : '☐ ') + v.title, titleSize: 28, sub: v.text + (v.savesMb > 0 ? `\nsaves ≈ ${mbv(v.savesMb)}` : ''), color: dv.vs?.[v.id] ? '#0a84ff' : '#48484a', active: !!dv.vs?.[v.id], click: 'dv:var:' + v.id }));
-      const ar = r1 + 1.2 + Math.ceil(sc.variants.length / 3) * 1.4;
-      add('ogo', 0, ar, 2, 0.9, { label: !host?.active ? 'Make the server active first' : 'Optimize', title: chosen.length ? `Start (${chosen.length})` : 'Nothing selected', color: chosen.length && host?.active ? '#30d158' : '#3a3a3c', click: !chosen.length || !host?.active || dv.busy ? '' : 'dv:opt:go' });
-      add('oscan', 2, ar, 2, 0.9, { label: 'Server', title: 'Scan again', color: '#58a6ff', click: 'dv:opt:' + dv.sid });
+      const tt = sc.totals, chosen = sc.variants.filter(v => dv.vs?.[v.id]), a = band(1.1);
+      P('omem', 0, a, 3, 1.1, { label: 'Memory', title: `${mbv(tt.memUsed)} / ${mbv(tt.memTotal)}`, titleSize: 32, bar: { pct: tt.memUsed / tt.memTotal * 100, color: tone(tt.memUsed / tt.memTotal * 100) }, color: C0.blue });
+      P('odisk', 3, a, 3, 1.1, { label: 'Disk', title: `${mbv(tt.diskUsed)} / ${mbv(tt.diskTotal)}`, titleSize: 32, bar: { pct: tt.diskUsed / tt.diskTotal * 100, color: tone(tt.diskUsed / tt.diskTotal * 100) }, color: C0.blue });
+      P('oapps', 6, a, 2, 1.1, { label: 'Immersa apps', title: String(sc.apps.length), titleSize: 52, color: C0.violet });
+      const vs = sc.variants.slice(0, 6), a2 = band(Math.ceil(vs.length / 3) * 1.5 - 0.1 || 0.1);
+      vs.forEach((v, i) => P('ov:' + v.id, (i % 3) * 2.7, a2 + Math.floor(i / 3) * 1.5, 2.6, 1.4, { label: v.recommended ? 'recommended' : v.running ? 'already running' : '', title: (dv.vs?.[v.id] ? '☑ ' : '☐ ') + v.title, titleSize: 28, sub: v.text + (v.savesMb > 0 ? `  Saves about ${mbv(v.savesMb)}.` : ''), color: dv.vs?.[v.id] ? C0.blue : C0.grey, active: !!dv.vs?.[v.id], click: 'dv:var:' + v.id }));
+      if (host && !host.active) P('onote', 0, band(0.6), 8, 0.6, { small: true, text: 'This server is not active yet. Make it active on the Servers tab first.', color: C0.amber });
+      bar([{ key: 'og', title: chosen.length ? `Start optimizing (${chosen.length})` : 'Pick what to share', role: 'ok', click: 'dv:opt:go', w: 3.4, disabled: !chosen.length || !host?.active || !!dv.busy }, { key: 'oc', title: 'Scan again', role: 'neutral', click: 'dv:opt:' + dv.sid, w: 2 }]);
     }
   }
   return { cols: 8, tiles: T, edges: E };
