@@ -11,6 +11,7 @@ from shared.schemas import for_ai
 from .catalog import prompt_block as _catalog
 from . import secrets_store as _SS
 from . import memory as _MEM
+from . import hygiene as _HY
 
 CATALOG = _catalog()
 
@@ -128,7 +129,7 @@ def header(p: dict) -> str:
                   if isinstance(x, dict) and x.get("name") and x.get("state") in ("set", "auto") and x.get("sensitive")]
     except Exception:  # noqa: BLE001
         _names = []
-    secrets = secrets + "\n" + _MEM.prompt_block(p, _names)
+    secrets = secrets + "\n" + _MEM.prompt_block(p, _names) + ("" if is_ro(p) else "\n" + _HY.rule())
     if p.get("sessionId"):  # the session already holds the long rules from the first message — repeat only what can change (saves tokens every turn)
         return f"[Immersa] Project “{p['title']}” ({p['workDir']}). {access_line(p)}\n{imp}{srv}{secrets}"
     git = "" if is_ro(p) else "The project is under Git: Immersa commits after each of your steps — do not commit yourself.\n"

@@ -568,6 +568,26 @@ async def frontend_set(pid: str, b: dict):
     return await call("agent", "PUT", f"/deploy/{pid}/frontend", json=b)
 
 
+@app.get("/api/hygiene/{pid}")
+async def hygiene_get(pid: str):
+    return await call("agent", "GET", f"/hygiene/{pid}")
+
+
+@app.post("/api/hygiene/{pid}/scan")
+async def hygiene_scan(pid: str):
+    return await call("agent", "POST", f"/hygiene/{pid}/scan", timeout=180)
+
+
+@app.post("/api/hygiene/{pid}/fix")
+async def hygiene_fix(pid: str, b: dict):
+    return await call("agent", "POST", f"/hygiene/{pid}/fix", json=b)
+
+
+@app.post("/api/hygiene/{pid}/keep")
+async def hygiene_keep(pid: str, b: dict):
+    return await call("agent", "POST", f"/hygiene/{pid}/keep", json=b)
+
+
 @app.get("/api/memory/{pid}")
 async def memory_get(pid: str):
     return await call("agent", "GET", f"/memory/{pid}")

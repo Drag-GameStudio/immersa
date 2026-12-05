@@ -32,6 +32,8 @@ from . import devtool as DT
 from . import catalog as CAT
 from . import servers as SV
 from . import memory as MEM
+from . import cleanup as CL
+from . import hygiene as HY
 from . import optimize as OP
 from . import scripted as SC
 from . import domains as DM
@@ -49,6 +51,26 @@ async def _diag_watch():
     _tasks.add(t2)
     t3 = asyncio.create_task(_alerts_watch())
     _tasks.add(t3)
+    t4 = asyncio.create_task(_tidy())
+    _tasks.add(t4)
+
+
+async def _tidy() -> None:
+    """Once at start: remove what older versions left behind (see cleanup.py) and old project settings of removed features."""
+    await asyncio.sleep(10)  # let the projects service come up
+    try:
+        ps = await _all_projects()
+        done = await asyncio.to_thread(CL.tidy_files, {p["id"] for p in ps})
+        for p in ps:
+            if "addons" in (p.get("meta") or {}):  # settings of the removed Add-ons feature
+                await set_meta(p["id"], "addons", None)
+                done.append(f"old add-on settings of {p.get('title') or p['id']}")
+        for p in ps:  # periodic safety net: script scan of every project (no AI at start — it costs tokens)
+            await _hy_scan(p, auto=True)
+        if done:
+            print("tidy: removed " + "; ".join(done), flush=True)
+    except Exception as e:  # noqa: BLE001  — tidying must never stop the service
+        print(f"tidy skipped: {e}", flush=True)
 
 
 # ---------------- alerts: a container stopped, memory or disk almost full ----------------
@@ -826,6 +848,10 @@ async def execute(run: Run, b: "RunIn") -> None:
     finally:
         running.pop(pid, None)
         await set_busy(pid, None)
+        if kind in ("chat", "approve", "implement", "build", "deploy"):  # after every task: look for leftovers (script, then AI)
+            t = asyncio.create_task(_hy_after(pid))
+            _tasks.add(t)
+            t.add_done_callback(_tasks.discard)
 
 
 class RunIn(BaseModel):
@@ -1716,6 +1742,10 @@ async def project_remove(pid: str, b: RemoveIn):
             raise AppError(400, "Could not remove it from the server, so the project was NOT deleted: " + str(e))
         DM.reset(pid)
     r = await call("projects", "DELETE", f"/projects/{pid}")
+    try:
+        (MEM.DATA_DIR / "memory" / f"{pid}.md").unlink(missing_ok=True)  # the memory kept outside the project folder
+    except OSError:
+        pass
     return {"ok": True, "server": msg, "workDir": r.get("workDir", "")}
 
 
@@ -2011,6 +2041,142 @@ async def _mem_names(p: dict) -> list[str]:
         return [x["name"] for x in SS.list_all(p["workDir"], w)["secrets"] if x.get("sensitive") and x.get("state") in ("set", "auto")]
     except Exception:  # noqa: BLE001
         return []
+
+
+# ---------------- hygiene: no leftovers, ever ----------------
+class HyIn(BaseModel):
+    ids: list[str] = []
+
+
+def _compose_services(p: dict) -> set[str] | None:
+    try:
+        f = DT.target_of(p, "oracle").w / "docker-compose.yml"
+        if not f.exists():
+            return None
+        txt = f.read_text(encoding="utf-8", errors="ignore")
+        m = re.search(r"^services:\s*\n((?:[ \t]+.*\n?|\n)*)", txt, re.M)
+        return set(re.findall(r"^  ([A-Za-z0-9_.-]+):\s*$", m.group(1), re.M)) if m else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+async def _user_secret_names(p: dict) -> list[str]:
+    try:
+        return list(SS.load_user(DT.target_of(p, "oracle").w))
+    except Exception:  # noqa: BLE001
+        return []
+
+
+async def _hy_scan(p: dict, auto: bool = False) -> dict:
+    """Script layer. Safe Immersa leftovers are removed on the spot; the rest is saved as findings for the user (and the AI layer)."""
+    pid = p["id"]
+    ids = {x["id"] for x in await _all_projects()} if auto else None
+    items = await asyncio.to_thread(HY.scan_project, p, await _user_secret_names(p), _compose_services(p))
+    if auto:
+        items += await asyncio.to_thread(HY.scan_immersa, ids)
+    hy = dict((p.get("meta") or {}).get("hygiene") or {})
+    ign = set(hy.get("ignore") or [])
+    gone = []
+    for f in list(items):
+        if f["safe"] and f["id"] not in ign:  # Immersa's own leftovers and dead settings: removed automatically
+            try:
+                if f["fix"] == "drop_meta":
+                    await set_meta(pid, f["target"], None)
+                else:
+                    await asyncio.to_thread(HY.apply, p, f)
+                gone.append(f["title"])
+                items.remove(f)
+            except Exception:  # noqa: BLE001
+                pass
+    items = [f for f in items if f["id"] not in ign]
+    verd = {k: v for k, v in (hy.get("verdicts") or {}).items() if k in {f["id"] for f in items}}
+    new = {"ignore": sorted(ign), "verdicts": verd, "items": items, "at": int(time.time()), "removed": gone[-10:]}
+    if any(new[k] != hy.get(k) for k in ("items", "verdicts", "ignore")) or gone:
+        await set_meta(pid, "hygiene", new)
+    return new
+
+
+async def _hy_ai(p: dict, hy: dict) -> dict:
+    """AI layer: one short call without tools — real rudiment or kept on purpose. Only findings without a verdict yet are sent."""
+    todo = [f for f in hy.get("items") or [] if f["id"] not in (hy.get("verdicts") or {})]
+    if not todo:
+        return hy
+    run = Run(pid=p["id"], kind="hygiene", title="Checking for leftovers")
+    try:
+        res = await run_claude(run, p, HY.ai_prompt(p, todo, MEM.read(p)), "none", model=LIGHT, session=False)
+    except ClaudeError:
+        return hy
+    verd = {**(hy.get("verdicts") or {}), **HY.parse_verdicts(res)}
+    hy = {**hy, "verdicts": verd}
+    await set_meta(p["id"], "hygiene", hy)
+    return hy
+
+
+async def _hy_after(pid: str) -> None:
+    try:
+        p = await project(pid)
+        if (p.get("meta") or {}).get("readonly"):
+            return
+        hy = await _hy_scan(p)
+        if hy["items"]:
+            hy = await _hy_ai(p, hy)
+            n = sum(1 for f in hy["items"] if (hy["verdicts"].get(f["id"]) or {}).get("verdict") == "remove")
+            if n:
+                await message(pid, "system", f"Found {n} leftover(s) — see DevOps → Tidy")
+    except Exception as e:  # noqa: BLE001  — hygiene must never break a task
+        print(f"hygiene skipped: {e}", flush=True)
+
+
+@app.get("/hygiene/{pid}")
+async def hygiene_get(pid: str):
+    p = await project(pid)
+    return (p.get("meta") or {}).get("hygiene") or {"items": [], "verdicts": {}, "ignore": [], "at": 0}
+
+
+@app.post("/hygiene/{pid}/scan")
+async def hygiene_scan(pid: str, ai: bool = True):
+    p = await project(pid)
+    hy = await _hy_scan(p, auto=True)
+    if ai and hy["items"]:
+        hy = await _hy_ai(p, hy)
+    return hy
+
+
+@app.post("/hygiene/{pid}/fix")
+async def hygiene_fix(pid: str, b: HyIn):
+    p = await project(pid)
+    hy = dict((p.get("meta") or {}).get("hygiene") or {})
+    by = {f["id"]: f for f in hy.get("items") or []}
+    done, failed = [], []
+    for i in b.ids:
+        f = by.get(i)
+        if not f:
+            continue
+        try:
+            if f["fix"] == "drop_meta":
+                await set_meta(pid, f["target"], None)
+            elif f["fix"] == "delete_secret":
+                SS.remove(p["workDir"], DT.target_of(p, "oracle").w, f["target"])
+            else:
+                await asyncio.to_thread(HY.apply, p, f)
+            done.append(i)
+        except Exception as e:  # noqa: BLE001
+            failed.append(f"{f['title']}: {e}")
+    hy["items"] = [f for f in hy.get("items") or [] if f["id"] not in done]
+    await set_meta(pid, "hygiene", hy)
+    if done:
+        MEM.add(p, f"Tidy: removed {len(done)} leftover(s)")
+    return {**hy, "done": len(done), "failed": failed}
+
+
+@app.post("/hygiene/{pid}/keep")
+async def hygiene_keep(pid: str, b: HyIn):
+    p = await project(pid)
+    hy = dict((p.get("meta") or {}).get("hygiene") or {})
+    hy["ignore"] = sorted(set(hy.get("ignore") or []) | set(b.ids))
+    hy["items"] = [f for f in hy.get("items") or [] if f["id"] not in b.ids]
+    await set_meta(pid, "hygiene", hy)
+    return hy
 
 
 @app.get("/memory/{pid}")
