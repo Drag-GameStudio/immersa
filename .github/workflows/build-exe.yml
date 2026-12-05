@@ -26,17 +26,22 @@ jobs:
         run: |
           $env:IMMERSA_HOME = "$env:RUNNER_TEMP\immersa-home"
           $env:HTTP_PORT = '8290'
-          $p = Start-Process -FilePath dist\Immersa\Immersa.exe -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\out.log" -RedirectStandardError "$env:RUNNER_TEMP\err.log"
+          $p = Start-Process -FilePath dist\Immersa\Immersa-cli.exe -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\out.log" -RedirectStandardError "$env:RUNNER_TEMP\err.log"
           $ok = $false
           foreach ($i in 1..40) { Start-Sleep 2; try { if ((Invoke-WebRequest http://127.0.0.1:8290/api/version -UseBasicParsing).StatusCode -eq 200) { $ok = $true; break } } catch { } }
           Get-Content "$env:RUNNER_TEMP\out.log" -ErrorAction SilentlyContinue | Select-Object -Last 30
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-          Get-Process -Name Immersa -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process -Name Immersa, Immersa-cli -ErrorAction SilentlyContinue | Stop-Process -Force
           if (-not $ok) { throw 'Immersa.exe did not start' }
+      - name: Portable zip (Immersa.exe window + Immersa-cli.exe console)
+        shell: pwsh
+        run: Compress-Archive -Path dist\Immersa\* -DestinationPath dist\Immersa-Portable.zip -Force
       - uses: actions/upload-artifact@v4
         with:
           name: Immersa-Setup
-          path: dist/Immersa-Setup.exe
+          path: |
+            dist/Immersa-Setup.exe
+            dist/Immersa-Portable.zip
       # Every push to main: the fresh installer replaces the files of the release "latest" - the site's Download button always gets the newest build.
       - name: Publish release "latest" (push to main)
         if: github.ref == 'refs/heads/main'
@@ -49,11 +54,15 @@ jobs:
           tag_name: latest
           name: Immersa (latest build)
           body: Automatic build of the current main branch. Run Immersa-Setup.exe.
-          files: dist/Immersa-Setup.exe
+          files: |
+            dist/Immersa-Setup.exe
+            dist/Immersa-Portable.zip
           make_latest: true
       # A version tag (git tag v1.2.0 && git push origin v1.2.0) makes a named release with the same installer.
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/v')
         with:
-          files: dist/Immersa-Setup.exe
+          files: |
+            dist/Immersa-Setup.exe
+            dist/Immersa-Portable.zip
           make_latest: true

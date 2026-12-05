@@ -335,6 +335,7 @@ export const hostCheck = (id, password = '') => api(`/api/hosts/${id}/check`, { 
 export const hostSetup = id => api(`/api/hosts/${id}/setup`, {});
 export const hostHarden = id => api(`/api/hosts/${id}/harden`, {});
 export const hostActivate = id => api(`/api/hosts/${id}/activate`, {});
+export const renameProject = (pid, title) => api(`/api/p/${pid}`, { title }, 'PATCH');
 export const deleteProject = (pid, server = false) => api(`/api/p/${pid}${server ? '?server=1' : ''}`, undefined, 'DELETE');
 export const newChat = () => api(`/api/p/${state.project.id}/newchat`, {});
 export const setFrontend = (pid, url) => api(`/api/p/${pid}/frontend`, { url }, 'PUT').then(r => (reloadProject(), r));

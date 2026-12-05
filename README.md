@@ -201,3 +201,9 @@ Branch `exe`: Immersa as a normal Windows program - one `Immersa-Setup.exe`, no 
 
 ### Windows warnings (SmartScreen / antivirus)
 Unsigned programs from a new publisher always show "Windows protected your PC". What the build already does to look less suspicious: onedir (not a self-extracting single file), no UPX packing, file version info and an icon, installer without an admin prompt. The warning itself disappears only with a code-signing certificate: free for open source via SignPath Foundation (signpath.org), or Azure Trusted Signing. If Defender flags a build by mistake, send it to https://www.microsoft.com/wdsi/filesubmission (false positive).
+
+### Three ways to get it (site)
+- **.exe** (`Immersa-Setup.exe`): installer, Immersa opens in its own window (no console).
+- **Portable .zip** (`Immersa-Portable.zip`): unzip and run; `Immersa.exe` = window, `Immersa-cli.exe` = server in a console.
+- **.bat** (`immersa-setup.bat`): downloads the source and installs the dependencies.
+The two files are built on every push to `main` and attached to the release `latest`.

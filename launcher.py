@@ -148,7 +148,7 @@ def banner() -> None:
         f"Git: {'found — versions are saved automatically' if i.get('git') else 'NOT FOUND — version history is off'}",
         "",
         f"On PC:     http://localhost:{i['httpPort']}/pc",
-        *[f"Headset:   http://{ip}:{i['httpPort']}" for ip in i.get("ips", [])],
+        *[f"Headset:   https://{ip}:{i.get('httpsPort', 8443)}  (accept the certificate warning once)" for ip in i.get("ips", [])],
         f"Headset PIN: {i.get('pin')}",
         f"Projects:  {i.get('projectsRoot')}{'' if i.get('rootChosen') else '  (not chosen — pick it in ⚙ on the PC)'}",
         "",
@@ -162,6 +162,9 @@ def port_busy(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(0.5)
         return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+STOP = threading.Event()  # set by the window version (Immersa.exe) when its window is closed
 
 
 def hold() -> None:
@@ -217,7 +220,7 @@ def main() -> None:
     out("launcher", "restart without closing this window: create data/restart.request (service names or all)")
     req = ROOT / "data" / "restart.request"
     try:
-        while True:
+        while not STOP.is_set():
             time.sleep(1)
             if req.exists():
                 try:

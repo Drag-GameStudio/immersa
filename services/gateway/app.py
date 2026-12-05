@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from shared.app import AppError, make_app
 from shared.client import ServiceError, activity, call
-from shared.config import DATA, FROZEN, FULL_ACCESS, HOME, HTTP_PORT, INTERNAL_TOKEN, KEYS, ROOT, VERSION, WEB, env_value, set_env
+from shared.config import DATA, FROZEN, FULL_ACCESS, HOME, HTTP_PORT, HTTPS_PORT, INTERNAL_TOKEN, KEYS, ROOT, VERSION, WEB, env_value, set_env
 
 DEFAULT_REPO = "Drag-GameStudio/immersa"
 from shared.util import lan_ips, now_ms
@@ -153,7 +153,7 @@ async def info(request: Request):
     settings, speech, git = await asyncio.gather(call("projects", "GET", "/settings"), _safe(call("speech", "GET", "/info")),
                                                  _safe(call("vcs", "GET", "/health/git")))
     return {"engine": "Claude Code", "fullAccess": FULL_ACCESS, "stt": (speech or {}).get("model"), "hasKey": bool((speech or {}).get("ready")),
-            "ips": lan_ips(), "httpPort": HTTP_PORT, "pin": PIN if is_local(request) else None, "home": str(HOME),
+            "ips": lan_ips(), "httpPort": HTTP_PORT, "httpsPort": HTTPS_PORT, "pin": PIN if is_local(request) else None, "home": str(HOME),
             "git": bool((git or {}).get("git")), "architecture": "FastAPI · 5 services", **settings}
 
 

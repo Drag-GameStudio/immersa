@@ -261,10 +261,36 @@ function DeleteProject({ p }) {
   );
 }
 
+function RenameProject({ p }) {
+  const { closeModal, toast } = useUi();
+  const [name, setName] = useState(p.title), [wait, setWait] = useState(false), ref = useRef(null);
+  useEffect(() => { ref.current?.focus(); ref.current?.select(); }, []);
+  const go = async () => {
+    const t = name.trim();
+    if (!t || t === p.title) return closeModal();
+    setWait(true);
+    try { await C.renameProject(p.id, t); closeModal(); toast('Project', `Renamed to “${t.slice(0, 60)}”`, '#30d158'); C.refreshProjects && C.refreshProjects(); }
+    catch (e) { setWait(false); toast('Error', e.message, '#ff7b72'); }
+  };
+  return (
+    <div className="confirm">
+      <h3>Rename project</h3>
+      <input ref={ref} className="rn-input" value={name} maxLength={60} spellCheck={false} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') go(); }} />
+      <div className="row dp-actions">
+        <button className="ghost-btn" onClick={closeModal} disabled={wait}>Cancel</button>
+        <button className="primary-btn" onClick={go} disabled={wait || !name.trim()}>{wait ? 'Saving…' : 'Rename'}</button>
+      </div>
+    </div>
+  );
+}
+
 const ProjectTile = memo(function ProjectTile({ p, i, cur, onOpen }) {
   const { setModal } = useUi();
   return (
     <div className={'ptile' + (cur ? ' cur' : '')} style={{ '--i': i }} onClick={onOpen}>
+      <button className="pt-del pt-ren" title="Rename project" aria-label="Rename project" disabled={!!p.busy} onClick={e => { e.stopPropagation(); setModal(<RenameProject p={p} />); }}>
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 00-3-3L5 17v3zM13.5 8.5l3 3" /></svg>
+      </button>
       <button className="pt-del" title="Delete project" aria-label="Delete project" disabled={!!p.busy} onClick={e => { e.stopPropagation(); setModal(<DeleteProject p={p} />); }}>
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3" /></svg></button>
       <div className="pt-head">
@@ -352,7 +378,7 @@ export function AppSettings({ onRoot, tab: tab0 = 'general', focus = null, why =
         <span><b>Read Claude’s short replies aloud</b><br /><small className="muted">Short replies (up to ~2–3 sentences) and new plans are spoken. Set separately on PC and headset.</small></span>
         <Switch on={s.voice} set={v => C.setSetting('voice', v)} />
       </label>
-      {i && <div className="set-row"><span><b>Headset</b><br /><small className="muted">{i.ips.map(ip => `http://${ip}:${i.httpPort}`).join('  ·  ')}</small></span>{i.pin && <b className="pin">PIN {i.pin}</b>}</div>}
+      {i && <div className="set-row"><span><b>Headset</b><br /><small className="muted">{i.ips.map(ip => `https://${ip}:${i.httpsPort || 8443}`).join('  ·  ')}</small></span>{i.pin && <b className="pin">PIN {i.pin}</b>}</div>}
       {onRoot && <div className="set-row"><span><b>Projects folder</b><br /><small className="muted">{i?.projectsRoot}</small></span><button onClick={onRoot}>Change</button></div>}
       {i?.fullAccess && <div className="set-row"><span><b>⚠ Full PC access</b><br /><small className="muted">Claude can work across the whole computer — but only changes things after you approve a plan.</small></span></div>}
       <div className="row" style={{ marginTop: 10 }}>

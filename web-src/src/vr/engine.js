@@ -158,7 +158,7 @@ let savedLayout = JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}');
 const DEFAULTS = { // угол (рад, минус — слева), дистанция, высота шапки
   dock: [0, 0.7, 1.0], details: [0.62, 0.85, 1.45], chat: [-0.62, 0.85, 1.45], code: [0.62, 0.85, 1.45], console: [-1.3, 0.95, 1.42],
   history: [-2.5, 1.0, 1.45], prompt: [0.55, 0.78, 1.35], import: [0, 0.8, 1.2],
-  logic: [0.62, 0.85, 1.45], devopsw: [0.62, 0.85, 1.45], warnings: [0.68 + 0.55, 0.9, 1.45], endpoints: [1.85, 0.95, 1.45], sim: [2.45, 1.0, 1.45],
+  logic: [0.62, 0.85, 1.45], devopsw: [0.62, 0.85, 1.45], menu_hub: [1.15, 0.9, 1.35], menu_arch: [1.15, 0.9, 1.35], menu_logic: [1.15, 0.9, 1.35], menu_code: [1.15, 0.9, 1.35], menu_devops: [0, 1.5, 2.0], warnings: [0.68 + 0.55, 0.9, 1.45], endpoints: [1.85, 0.95, 1.45], sim: [2.45, 1.0, 1.45],
 };
 function headPos() { const p = V(); camera.getWorldPosition(p); if (!renderer.xr.isPresenting) p.set(0, 1.6, 0); return p; }
 
@@ -702,13 +702,17 @@ function updateToasts(dt) {
 // =====================================================================
 // СОДЕРЖИМОЕ ОКОН
 // =====================================================================
+var menusReady = false;
 let archTab = null, devTier = false, codeTab = 'tree';
 const control = new Win('dock', 'Immersa', '◎', { w: 0.6, maxH: 0.42, onClick: handle, everywhere: true });
 const chatW = new Win('chat', 'Claude', '💬', { w: 0.58, maxH: 0.8, follow: true, onClick: handle, when: () => state.chatOpen });
 const detailsW = new Win('details', 'Component', '🔍', { w: 0.52, maxH: 0.8, onClick: handle, world: 'arch', when: () => !!archTab });
 const importW = new Win('import', 'Import project', '📥', { w: 0.6, maxH: 0.75, onClick: handle, world: 'hub' }); importW.hidden = true;
 const logicW = new Win('logic', 'Module', '🧠', { w: 0.6, maxH: 0.85, onClick: handle, world: 'logic', when: () => !!logicMod });
-const devopsW = new Win('devopsw', 'Load test', '⚡', { w: 0.54, maxH: 0.8, onClick: handle, world: 'devops', when: () => devTier });
+const devopsW = new Win('devopsw', 'Load test', '⚡', { w: 0.54, maxH: 0.8, onClick: handle, world: 'devops', when: () => false });
+const menuWs = Object.fromEntries([['hub', 'Home', '◎'], ['arch', 'Architecture', '1'], ['logic', 'Logic', '2'], ['code', 'Code', '3']].map(([w, t, i]) => [w, new Win('menu_' + w, t + ' · menu', i, { w: 0.46, maxH: 0.6, onClick: handle, world: w })]));
+const devopsM = new Win('menu_devops', 'DevOps', '4', { w: 0.7, maxH: 0.9, onClick: handle, world: 'devops', when: () => false });
+menusReady = true;
 const codeW = new Win('code', 'Project files', '🗂', { w: 0.62, maxH: 0.9, onClick: handle, world: 'code' });
 // старые имена ведут в общие инспекторы: каждое окно показывает только свою вкладку
 const warningsW = detailsW, endpointsW = detailsW, simW = devopsW, historyW = codeW, treeW = codeW, fileW = codeW, consoleW = chatW;
@@ -727,7 +731,8 @@ W3 = createWorlds({ C, state, groups: worldGroups, canvasPlane, solid, FONT, rre
   newProject: async () => { selectedId = null; C.sim.running = false; await C.newProject(); goWorld('arch'); setStatus('New project. Press “Talk” and describe your idea — Claude will show a plan first.', '#79b8ff'); },
   openImport: () => { importW.hidden = false; renderImport(); },
   run: kind => handle('run:' + kind),
-  chooseTier: id => { devTier = true; handle('tier:' + id); },
+  chooseTier: () => {},
+  dvScene: () => dvScene(), act: id => handle(id),
   showModule: mod => { logicMod = mod?.id || null; renderLogicW(); if (logicW.collapsed) { logicW.collapsed = false; logicW.dirty = true; } },
   showFile: i => { codeTab = i == null ? 'tree' : 'file'; openFile(i); },
 });
@@ -802,21 +807,7 @@ function renderHistory() {
 
 function renderControl() {
   const busy = state.busy, rec = C.recording(), pl = C.plan(), hasP = !!state.project, w = state.world, b = C.board();
-  const ctx = {
-    arch: [{ id: 'arch:risks', label: `⚠ Risks · ${b.warnings.length}` }, { id: 'arch:api', label: `Requests · ${b.endpoints.length}` }],
-    logic: [{ id: 'run:logic', label: C.logic().length ? 'Refresh logic' : 'Map the logic', disabled: !!busy || !b.cards.length }],
-    devops: [{ id: 'run:devops', label: C.devops()?.tiers?.length ? 'Prices' : 'Find prices', disabled: !!busy || !b.cards.length },
-      { id: 'deploy', label: 'Go live · PC', disabled: !!busy || !!C.deployBlock('docker') },
-      { id: 'oracle', label: 'Go live · Server', disabled: !!busy || !!C.deployBlock('docker') },
-      ...(state.project?.meta?.deploy?.oracle?.ok || state.project?.meta?.deploy?.docker?.ok ? [{ id: 'test:deployed', label: 'Test', disabled: !!busy }] : []),
-      ...(state.project?.meta?.deploy?.docker?.ok && state.project.meta.deploy.docker.running !== false ? [{ id: 'hostdown', label: '⏹ Stop hosting', disabled: !!busy }] : []),
-      ...(state.project?.meta?.deploy?.docker ? [{ id: 'free:local', label: 'Free up · PC', disabled: !!busy }] : []),
-      ...(state.project?.meta?.deploy?.oracle && !state.project.meta.deploy.oracle.deleted ? [{ id: 'free:oracle', label: 'Free up · Server', disabled: !!busy }] : [])],
-    code: [{ id: 'impl', label: 'Write the code', disabled: !!busy || !b.cards.length || !!state.project?.meta?.readonly }],
-    hub: [],
-  }[w] || [];
-  const fcard = state.focusCard && C.cardById(state.focusCard);
-  if (fcard && (w === 'logic' || w === 'code')) ctx.push({ id: 'unfocus', label: `◉ ${C.choiceFor(fcard).name} ✕`, active: true });
+  const ctx = [];
   control.set([
     { t: 'btns', size: 26, items: C.WORLDS.filter(x => !x.pcOnly).map(x => ({ id: 'world:' + x.id, label: x.title, active: x.id === w, disabled: x.id !== 'hub' && !hasP })) },
     ...(pl ? [{ t: 'btns', size: 26, items: [{ id: 'chat:open', label: 'Plan waiting — open', active: true }] }] : []),
@@ -824,14 +815,12 @@ function renderControl() {
       { id: 'rec', label: rec ? '⏹ Send' : 'Talk', danger: rec },
       { id: 'chat', label: state.chatOpen ? 'Hide' : `Claude${state.unread ? ` · ${state.unread}` : ''}`, active: state.chatOpen },
       ...ctx] }] : []),
-    ...(w === 'devops' && !busy && C.deployBlock('docker') ? [{ t: 'text', text: C.deployBlock('docker'), color: '#8fb3c7', size: 19 }] : []),
-    ...(w === 'devops' && state.project?.meta?.deploy?.oracle?.url && state.project.meta.deploy.oracle.running !== false ? [{ t: 'text', text: '' + state.project.meta.deploy.oracle.url, color: '#8ab4ff', size: 19, mono: true }] : []),
-    ...(w === 'devops' && state.project?.meta?.deploy?.cloud?.urls?.length ? [{ t: 'text', text: state.project.meta.deploy.cloud.urls.map(u => `${u.ok ? '●' : '○'} ${u.service}: ${u.url}`).join('\n'), color: '#8ab4ff', size: 19, mono: true }] : []),
     ...(busy ? [{ t: 'btns', size: 26, items: [{ id: 'stop', label: '■ Stop Claude', danger: true }] }] : []),
     { t: 'text', text: busy ? `${busy.title}…` : statusText, color: busy ? '#e3b341' : statusColor, size: 20 },
   ]);
   control.title = w === 'hub' ? 'Immersa' : (state.project?.title || 'Immersa');
   control.badge = rec ? 'REC' : pl ? 'PLAN' : ''; control.badgeColor = rec ? '#da3633' : '#0e7490';
+  if (menusReady) renderMenus();
 }
 function setStatus(t, color = '#c9d1d9') { statusText = t; statusColor = color; ui.status(t.replace(/\n/g, ' · '), color); renderControl(); }
 
@@ -912,7 +901,7 @@ function renderDetails() {
   ]);
   detailsW.badge = ws.length ? `⚠ ${ws.length}` : ''; detailsW.badgeColor = ws[0] ? C.SEV[ws[0].severity].color : '#2f81f7';
 }
-function renderAllWindows() { renderControl(); renderChat(); renderConsole(); renderWarnings(); renderEndpoints(); renderSim(); renderDetails(); renderHistory(); renderLogicW(); renderDevopsW(); renderTree(); renderFileW(); }
+function renderAllWindows() { renderControl(); renderChat(); renderConsole(); renderWarnings(); renderEndpoints(); renderSim(); renderDetails(); renderHistory(); renderLogicW(); renderDevopsW(); renderMenus(); renderTree(); renderFileW(); }
 
 // ---------------- окна миров ----------------
 let logicMod = null;
@@ -934,53 +923,8 @@ function renderLogicW() {
   }
   logicW.set(blocks); logicW.badge = `${m.functions.length} fn`;
 }
-let vrServers = null;
-function renderDevopsW() {
-  const b = C.board(), m = C.metrics(), dv = C.devops();
-  if (!m) { devopsW.set([{ t: 'text', text: 'Needs an architecture with three tiers — describe your idea.', color: '#8b949e', size: 23 }]); return; }
-  const col = m.u > 1 ? '#ff7b72' : m.u > 0.7 ? '#e3b341' : '#3fb950';
-  const blocks = [
-    { t: 'text', text: `Tier “${m.s.title}” · ${m.s.monthlyCost || '?'}/mo`, bold: true, size: 26 },
-    { t: 'text', text: 'Will it handle your load? Change the load with the buttons.', size: 21, color: '#93a4b8' },
-    { t: 'kv', rows: [['Load', `${m.L.toLocaleString()} req/s`], ['Capacity', `${m.s.capacityRps.toLocaleString()} req/s`], ['Utilization', `${Math.round(m.u * 100)}%`, col],
-      ['Latency', `~${Math.round(m.lat)} ms`], ['Errors', `${(m.err * 100).toFixed(1)}%`, m.err ? '#ff7b72' : '#3fb950'], ['Verdict', m.status, col]] },
-    { t: 'btns', size: 28, items: [{ id: 'load:-', label: '  −  ' }, { id: 'load:+', label: '  +  ' }, { id: 'dev:close', label: '✕' }] },
-  ];
-  const L = state.testLive;
-  if (L && !L.ended) {
-    const done = L.checks.filter(Boolean).length, total = Math.max(L.total || 0, done);
-    const ic = { ok: '✓', warn: '⚠', fail: '✗', skip: '·' }, cl = { ok: '#30d158', warn: '#ff9f0a', fail: '#ff453a', skip: '#636366' };
-    blocks.push({ t: 'hdr', text: `Testing · ${L.target === 'oracle' ? 'Server' : 'PC'} · ${done}${total ? ' of ' + total : ''}` },
-      { t: 'text', text: '▰'.repeat(Math.round(total ? done / total * 20 : 1)) + '▱'.repeat(20 - Math.round(total ? done / total * 20 : 1)), size: 20, color: '#0a84ff' },
-      { t: 'text', text: L.phase || '', size: 18, color: '#98989d' });
-    for (const c of L.checks.filter(Boolean).slice(-14)) blocks.push({ t: 'text', text: `${ic[c.level]} ${c.name}: ${String(c.detail).split('\n')[0].slice(0, 100)}`, size: 16, mono: true, color: cl[c.level], mb: 2 });
-  }
-  const lt = state.project?.meta?.deploy?.lastTest;
-  if (lt && !(L && !L.ended)) {
-    const n = lt.counts || {}, ic = { ok: '✓', warn: '⚠', fail: '✗', skip: '·' }, cl = { ok: '#7ee787', warn: '#e3b341', fail: '#ff7b72', skip: '#6e7681' };
-    blocks.push({ t: 'hdr', text: `Test · ${lt.target === 'oracle' ? 'Server' : 'PC'} · ${C.fmtTime(lt.at)}` },
-      { t: 'text', text: `${lt.ok ? 'PASSED' : 'FAILED'} — ✓ ${n.ok || 0} · ⚠ ${n.warn || 0} · ✗ ${n.fail || 0}${n.skip ? ' · skipped ' + n.skip : ''}`, bold: true, size: 22, color: lt.ok ? '#3fb950' : '#ff7b72' });
-    const order = { fail: 0, warn: 1, ok: 2, skip: 3 };
-    for (const c of [...(lt.checks || [])].sort((a, b) => order[a.level] - order[b.level]).slice(0, 30))
-      blocks.push({ t: 'text', text: `${ic[c.level]} ${c.name}: ${String(c.detail).split('\n')[0].slice(0, 120)}`, size: 16, mono: true, color: cl[c.level], mb: 2 });
-    blocks.push({ t: 'btns', size: 20, items: [{ id: 'test:deployed', label: 'Run tests', disabled: !!state.busy }, { id: 'tests:write', label: 'Claude: write tests', disabled: !!state.busy }] });
-  }
-  if (vrServers) {
-    blocks.push({ t: 'hdr', text: 'Servers' });
-    for (const sv of vrServers.servers) {
-      blocks.push({ t: 'text', text: `${sv.online ? '●' : '○'} ${sv.title} — ${sv.detail}`, size: 20, color: sv.online ? '#3fb950' : '#8b949e', bold: true });
-      for (const pr of sv.projects) {
-        blocks.push({ t: 'text', text: `   ${pr.running ? '▶' : '■'} ${pr.title}${pr.url ? '  ' + pr.url : ''}${pr.test?.ok != null ? (pr.test.ok ? '  · test ✓' : '  · test ✗') : ''}`, size: 18, color: '#c9d1d9' });
-        const g = pr.graph || {};
-        if (g.nodes?.length) blocks.push({ t: 'text', text: '      ' + [g.entry, ...(g.edges || []).map(e => `${e.from}→${e.to}`)].join('  ·  '), size: 16, color: '#8ab4ff', mono: true });
-        for (const c of pr.containers || []) blocks.push({ t: 'text', text: `      ${c.state === 'running' ? (c.health === 'unhealthy' ? '✗' : '✓') : '✗'} ${c.service}: ${c.status}`, size: 16, mono: true, color: c.state === 'running' && c.health !== 'unhealthy' ? '#7ee787' : '#ff7b72' });
-      }
-    }
-    blocks.push({ t: 'btns', size: 20, items: [{ id: 'srv:refresh', label: 'Refresh servers' }] });
-  } else blocks.push({ t: 'btns', size: 20, items: [{ id: 'srv:refresh', label: 'Show servers' }] });
-  if (dv?.sources?.length) blocks.push({ t: 'hdr', text: 'Price sources' }, ...dv.sources.slice(0, 8).map(x => ({ t: 'text', text: `${x.title || ''}\n${x.url}`, size: 17, color: '#79c0ff', mono: true })));
-  devopsW.set(blocks); devopsW.badge = m.status.toUpperCase(); devopsW.badgeColor = m.u > 1 ? '#da3633' : m.u > 0.7 ? '#9e6a03' : '#238636';
-}
+// (the old price/tier window was removed: the PC DevOps has no such section)
+function renderDevopsW() {}
 const openDirs = new Set();
 function renderTree() {
   if (codeTab !== 'tree') return;
@@ -1039,6 +983,466 @@ async function renderImport(path) {
 // =====================================================================
 // ДЕЙСТВИЯ
 // =====================================================================
+
+// ---- Section menus. Every world has its own pop-up menu with the actions of that section only.
+// DevOps has the same sections and functions as the PC: Deploy, Secrets, Domain, Containers, Load test, Memory, Tidy (+ Servers, Optimize).
+const DV_TABS = [['deploy', 'Deploy'], ['secrets', 'Secrets'], ['domain', 'Domain'], ['monitor', 'Containers'], ['load', 'Load test'], ['memory', 'Memory'], ['tidy', 'Tidy']];
+const dv = { tab: localStorage.getItem('vrsb-vr-dvtab') || 'deploy', d: {}, busy: '', err: '', sel: '', svc: '', log: null, ask: '', shown: '', preset: 'light', picks: new Set([0]), mode: '', at: {}, sid: '', scan: null, scanErr: '', vs: null, job: null };
+const okc = '#3fb950', warnc = '#e3b341', badc = '#ff7b72', mutc = '#8b949e';
+const gbv = b => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.round(b / 1e6) + ' MB');
+const mbv = mb => (mb / 1024).toFixed(1) + ' GB';
+const safe = (p, d = null) => p.catch(() => d);
+const HOST_ST = { new: 'New', checking: 'Checking…', checked: 'Checked', setting_up: 'Setting up…', ready: 'Ready', updating: 'Updating…', error: 'Error' };
+const LT_PRESETS = [{ id: 'light', name: 'Light', hint: '5 users · 15 s', users: 5, duration: 15, ramp: 0 }, { id: 'medium', name: 'Medium', hint: '25 users · 30 s', users: 25, duration: 30, ramp: 5 },
+  { id: 'heavy', name: 'Heavy', hint: '100 users · 60 s', users: 100, duration: 60, ramp: 10 }, { id: 'spike', name: 'Spike', hint: '200 users · 20 s', users: 200, duration: 20, ramp: 0 }];
+const nodePorts = n => (n.live?.published?.length ? n.live.published.map(x => String(x).split('→')[0]) : (n.ports || []).map(String));
+
+async function dvFetch(tab = dv.tab) {
+  const p = state.project, D = dv.d; if (!p) return;
+  const ora = p.meta?.deploy?.oracle; dv.at[tab] = Date.now();
+  try {
+    if (tab === 'deploy') {
+      const [plan, hosts, st] = await Promise.all([safe(C.deployPlan()), safe(C.hosts().then(x => x.hosts || []), []), safe(C.deploySettings())]);
+      Object.assign(D, { plan, hosts, st });
+      if (ora?.ok && !ora.deleted) { const [app, bk] = await Promise.all([safe(C.appState().then(x => x.services || []), []), safe(C.backupList())]); Object.assign(D, { app, bk }); } else Object.assign(D, { app: null, bk: null });
+    } else if (tab === 'secrets') D.secrets = await C.secretsList();
+    else if (tab === 'domain') D.domain = await C.domainGet();
+    else if (tab === 'monitor') {
+      const [stats, arch, st] = await Promise.all([C.serverStats().catch(e => ({ error: e.message })), safe(C.deployArch(1)), safe(C.deploySettings())]);
+      Object.assign(D, { stats, arch, st });
+    } else if (tab === 'load') {
+      const [load, arch] = await Promise.all([safe(C.loadStatus()), D.endpoints ? D.arch : safe(C.deployArch(0))]);
+      D.load = load && load.state !== 'idle' ? load : null; if (arch) { D.arch = arch; D.endpoints = arch.endpoints || []; }
+    } else if (tab === 'memory') D.mem = await C.memoryGet();
+    else if (tab === 'tidy') D.hyg = await C.hygieneGet();
+    else if (tab === 'servers') D.hosts = (await C.hosts()).hosts || [];
+    else if (tab === 'opt') { D.hosts = (await C.hosts()).hosts || []; if (dv.sid) dv.job = await safe(C.optJob(dv.sid)); }
+    dv.err = '';
+  } catch (e) { dv.err = e.message; }
+  renderDvMenu();
+}
+async function dvScan(sid) {
+  dv.tab = 'opt'; dv.sid = sid; dv.scan = null; dv.scanErr = ''; dv.job = null; dv.vs = null; renderDvMenu();
+  try {
+    const j = await C.optJob(sid); if (j.status && j.status !== 'none') { dv.job = j; if (j.status === 'running') return renderDvMenu(); }
+    dv.scan = await C.optScan(sid); dv.vs = Object.fromEntries(dv.scan.variants.filter(v => v.recommended).map(v => [v.id, true]));
+  } catch (e) { dv.scanErr = e.message; }
+  renderDvMenu();
+}
+setInterval(() => {
+  if (state.world !== 'devops' || !state.project || document.hidden) return;
+  const t = dv.tab, age = Date.now() - (dv.at[t] || 0), L = dv.d.load, fast = (t === 'load' && L?.state === 'running') || (t === 'opt' && dv.job?.status === 'running');
+  if (age > (fast ? 1500 : 8000)) dvFetch(t);
+}, 1000);
+
+function dvBlocks() {
+  const p = state.project, D = dv.d, busy = state.busy, t = dv.tab, B = [];
+  B.push({ t: 'btns', size: 21, items: [...DV_TABS.map(([id, n]) => ({ id: 'dv:tab:' + id, label: n, active: t === id })), { id: 'dv:tab:servers', label: 'Servers →', active: t === 'servers' || t === 'opt' }] });
+  if (!p) return [...B, { t: 'text', text: 'Open a project first.', color: mutc, size: 22 }];
+  if (dv.err) B.push({ t: 'text', text: '⚠ ' + dv.err, size: 19, color: badc });
+  const T = (text, o = {}) => B.push({ t: 'text', text, size: 20, ...o });
+  const ora = p.meta?.deploy?.oracle;
+
+  if (t === 'deploy') {
+    const ready = (D.hosts || []).filter(h => h.status === 'ready'), O = ready.find(h => h.active) || ready[0] || null;
+    const M = ready.length ? C.deployBlock('docker') : 'Set up a server first (Servers →)', plan = D.plan;
+    const live = !!(ora?.ok && ora.running !== false && !ora.deleted);
+    T(`Project “${p.title || p.id}”${O ? ' → ' + O.name : ''}`, { bold: true, size: 23 });
+    if (busy) { T(`${busy.title}…`, { color: warnc }); B.push({ t: 'btns', size: 22, items: [{ id: 'chat:open', label: 'Details' }, { id: 'stop', label: '■ Stop', danger: true }] }); }
+    else {
+      const label = !ora?.ok || ora.deleted ? 'Deploy (AI)' : plan ? (plan.ai ? 'Update (AI)' : plan.kind === 'none' ? 'Redeploy (script)' : 'Update (script)') : 'Update';
+      B.push({ t: 'btns', size: 24, items: [{ id: 'dv:deploy', label, active: true, disabled: !!M }] });
+      if (M) T(M, { size: 18, color: warnc });
+      const ch = plan?.changes;
+      if (ch) { const parts = [ch.code?.length ? `✎ ${ch.code.length} code file(s)` : '', ...(ch.servicesAdded || []).map(x => '＋ ' + x), ...(ch.servicesRemoved || []).map(x => '－ ' + x), ...(ch.cardsAdded || []).map(x => '＋ card ' + x)].filter(Boolean); if (parts.length) T('Changes: ' + parts.join('  ·  '), { size: 17, color: '#93a4b8', mono: true }); }
+    }
+    if (live) T(ora.url, { color: '#8ab4ff', mono: true, size: 19 });
+    if (D.app) {
+      B.push({ t: 'hdr', text: 'App on the server' });
+      B.push({ t: 'btns', size: 20, items: [{ id: 'dv:app:start', label: 'Start', disabled: !!dv.busy }, { id: 'dv:app:stop', label: 'Stop', disabled: !!dv.busy }, { id: 'dv:app:restart', label: 'Restart', disabled: !!dv.busy }, { id: dv.ask === 'del' ? 'dv:del!' : 'dv:del', label: dv.ask === 'del' ? 'Really delete?' : 'Delete from server', danger: dv.ask === 'del', disabled: !!dv.busy }] });
+      if (dv.ask === 'del') T('Deletes containers, images, data volumes, uploaded files and the HTTPS address from the server. The project on the PC stays; Deploy puts the app back (with empty data).', { size: 17, color: warnc });
+      for (const s of D.app) {
+        const up = s.state === 'running', bad = s.health === 'unhealthy' || ['exited', 'dead', 'restarting'].includes(s.state);
+        B.push({ t: 'item', title: s.service, sub: s.status || s.state, stripe: bad ? badc : up && s.health !== 'starting' ? okc : warnc, click: 'dv:svc:' + s.service, active: dv.svc === s.service, titleSize: 23, subSize: 17, mb: 4 });
+        if (dv.svc === s.service) B.push({ t: 'btns', size: 19, items: [...(!up ? [{ id: 'dv:app:start:' + s.service, label: 'Start' }] : [{ id: 'dv:app:stop:' + s.service, label: 'Stop' }]), { id: 'dv:app:restart:' + s.service, label: 'Restart' }].map(x => ({ ...x, disabled: !!dv.busy })) });
+      }
+    }
+    B.push({ t: 'hdr', text: 'Backups' });
+    const bkOn = D.st?.backupBeforeDeploy !== false;
+    B.push({ t: 'btns', size: 20, items: [{ id: 'dv:bk:toggle', label: (bkOn ? '☑ ' : '☐ ') + 'Back up before every update' }, { id: 'dv:bk:now', label: dv.busy === 'bk' ? 'Backing up…' : 'Backup now', disabled: !!busy || !!dv.busy || !ora?.ok || !O }] });
+    if (D.bk) T(D.bk.backups?.length ? `${D.bk.backups.length} backup(s), newest ${String(D.bk.backups[0].at).replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d).*/, '$1-$2-$3 $4:$5')} UTC` : 'No backups yet', { size: 17, color: mutc });
+  } else if (t === 'secrets') {
+    const S = D.secrets; if (!S) { T('Loading…', { color: mutc }); return B; }
+    const rows = S.secrets || [], needed = rows.filter(r => r.state === 'needed').length;
+    T('API keys, tokens and passwords of this app — saved only on this PC, never in Git or in the chat.', { size: 18, color: '#93a4b8' });
+    if (S.git?.length) T('⚠ Secret files are already in this project’s Git history: ' + S.git.join(', '), { size: 18, color: badc });
+    if (needed) T(`${needed} variable(s) are read by the app but still empty.`, { size: 18, color: warnc });
+    if (!rows.length) T('No variables yet.', { color: mutc });
+    for (const r of rows) {
+      B.push({ t: 'item', title: r.name, sub: `${r.source}${dv.shown === r.name && dv.val != null ? '\n' + dv.val : (r.state === 'set' || r.state === 'auto') ? '  ' + (r.hint || '••••') : ''}`, badge: r.state, badgeColor: r.state === 'needed' ? warnc : okc, click: 'dv:sc:' + r.name, active: dv.sel === r.name, mono: true, titleSize: 22, subSize: 17, mb: 4 });
+      if (dv.sel === r.name) B.push({ t: 'btns', size: 19, items: [...((r.state === 'set' || r.state === 'auto') ? [{ id: 'dv:sc:show', label: dv.shown === r.name ? 'Hide' : 'Show (8 s)' }] : []), ...(r.sensitive ? [{ id: 'dv:sc:rand', label: 'Random' }] : []), ...(r.canDelete ? [{ id: dv.ask === 'sc' ? 'dv:sc:del!' : 'dv:sc:del', label: dv.ask === 'sc' ? 'Really remove?' : 'Remove', danger: dv.ask === 'sc' }] : [])] });
+    }
+    T('To type a new value or paste a .env file use the PC (Secrets) — typing is awkward in the headset. A key you say or paste in the chat is saved here automatically.', { size: 17, color: '#6e7f99' });
+  } else if (t === 'domain') {
+    const d = D.domain; if (!d) { T('Loading…', { color: mutc }); return B; }
+    const mode = dv.mode || d.current.mode || d.providers.find(x => !x.signup)?.id || 'sslip';
+    T(d.url ? `Now: ${d.url.replace('https://', '')}` : 'No server yet — deploy the app first.', { bold: true, size: 22, color: d.url ? '#8ab4ff' : mutc, mono: true });
+    if (!d.ip) T('Make a server active and deploy the app first — the address is attached to the app on the server.', { size: 18, color: warnc });
+    for (const pr of d.providers) B.push({ t: 'item', title: (mode === pr.id ? '◉ ' : '○ ') + pr.title, sub: pr.text, badge: pr.free ? 'free' : '', badgeColor: okc, click: 'dv:dom:mode:' + pr.id, active: mode === pr.id, titleSize: 22, subSize: 17, mb: 5 });
+    const needTyping = mode === 'own' || mode === 'duckdns', name = d.current.name || d.suggest || '';
+    if (needTyping) T('This option needs a name or token typed in — do it once on the PC (DevOps → Domain).', { size: 18, color: warnc });
+    else T(`Address: https://${name || 'myapp'}.${(d.ip || 'IP').replace(/\./g, '-')}.${d.providers.find(x => x.id === mode)?.suffix || ''}`, { size: 18, mono: true, color: '#93a4b8' });
+    B.push({ t: 'btns', size: 21, items: [{ id: 'dv:dom:apply', label: dv.busy === 'dom' ? 'Switching…' : 'Use this address', active: true, disabled: needTyping || !d.ip || !name || !!dv.busy }, ...(d.current.host ? [{ id: 'dv:dom:reset', label: 'Back to default', disabled: !!dv.busy }] : [])] });
+    T('HTTPS is set up automatically (a free certificate). The old address stops working.', { size: 17, color: '#6e7f99' });
+  } else if (t === 'monitor') {
+    const s = D.stats, A = D.arch;
+    B.push({ t: 'btns', size: 20, items: [{ id: 'dv:mon:refresh', label: 'Refresh' }, { id: dv.ask === 'clean' ? 'dv:mon:clean!' : 'dv:mon:clean', label: dv.ask === 'clean' ? 'Free up now' : 'Free up space', danger: dv.ask === 'clean' }, { id: 'dv:mon:alert', label: (D.st?.alerts !== false ? '☑ ' : '☐ ') + 'Alert me' }, ...(A?.nodes?.length ? [{ id: 'dv:mon:sync', label: 'Sync cards' }] : [])] });
+    if (dv.ask === 'clean') T(dv.clean ? (dv.clean.images?.length ? `Removes ${dv.clean.images.length} unused Docker image(s), about ${gbv(dv.clean.total)}. Data, databases and the previous version of every app are kept.` : 'No unused images — nothing to remove.') : 'Looking for unused images…', { size: 18, color: warnc });
+    if (s?.error && !/No server is selected/i.test(s.error)) T('⚠ ' + s.error, { size: 18, color: badc });
+    if (s?.error && /No server is selected/i.test(s.error)) T('No server is selected — set one active in Servers.', { size: 19, color: warnc });
+    if (s && !s.error) {
+      const m = s.mem, dk = s.disk, sw = s.swap, pc = x => Math.round(x.used / x.total * 100);
+      B.push({ t: 'kv', rows: [['CPU', s.cpuPct != null ? s.cpuPct + ' %' : '—', s.cpuPct >= 90 ? badc : undefined], ...(m ? [['Memory', `${gbv(m.used)} of ${gbv(m.total)} (${pc(m)}%)`, pc(m) >= 90 ? badc : pc(m) >= 70 ? warnc : undefined]] : []), ...(dk ? [['Disk', `${gbv(dk.used)} of ${gbv(dk.total)} (${pc(dk)}%)`, pc(dk) >= 90 ? badc : pc(dk) >= 70 ? warnc : undefined]] : []), ...(sw && sw.total > 0 ? [['Swap', `${gbv(sw.used)} of ${gbv(sw.total)}`]] : []), ...(s.load ? [['Load', `${s.load.join(' · ')} on ${s.cpus} vCPU`]] : [])] });
+      if (s.docker?.length) T('Docker: ' + s.docker.map(x => `${x.type} ${x.size}`).join(' · '), { size: 16, color: mutc });
+    }
+    if (!A) T('Reading containers…', { color: mutc });
+    else if (!A.nodes?.length) T('No containers yet — deploy the app first.', { color: mutc });
+    else {
+      B.push({ t: 'hdr', text: 'What runs where' });
+      for (const n of A.nodes) {
+        const l = n.live, cls = !l ? 'idle' : l.state === 'running' ? (l.health === 'unhealthy' ? 'bad' : l.health === 'starting' ? 'warn' : 'ok') : l.state === 'missing' ? 'bad' : l.state === 'restarting' ? 'warn' : 'off';
+        const ports = [...new Set(nodePorts(n))];
+        B.push({ t: 'item', title: n.label || n.id, sub: `${n.kind || ''} · ${l?.status || (n.planned ? 'planned' : 'not running')}${ports.length ? ' · :' + ports.join(' :') : ' · internal'}`, stripe: { ok: okc, warn: warnc, bad: badc, off: '#636366', idle: '#636366' }[cls], click: 'dv:mon:' + n.id, active: dv.sel === n.id, titleSize: 22, subSize: 17, mb: 4 });
+        if (dv.sel === n.id) {
+          const f = []; if (l?.cpu) f.push('CPU ' + l.cpu); if (l?.mem) f.push('memory ' + String(l.mem).split('/')[0].trim()); if (n.image) f.push(String(n.image).replace('build: ', '')); if (n.volumes?.length) f.push('data: ' + n.volumes.join(', '));
+          if (f.length) T(f.join(' · '), { size: 16, color: '#93a4b8', mono: true });
+          B.push({ t: 'btns', size: 19, items: ['start', 'stop', 'restart'].map(a => ({ id: 'dv:mon:act:' + a, label: dv.busy === a ? '…' : a[0].toUpperCase() + a.slice(1), disabled: !!dv.busy })).concat([{ id: 'dv:mon:logs', label: dv.log == null ? 'Logs' : 'Refresh logs' }]) });
+          if (dv.log != null) T(String(dv.log).split('\n').slice(-18).join('\n'), { size: 14, mono: true, color: '#c9d1d9', bg: '#0b0f17' });
+        }
+      }
+    }
+  } else if (t === 'load') {
+    const r = D.load, running = r?.state === 'running', eps = (D.endpoints || []).slice(0, 8);
+    T('Many requests from this PC to the app’s public address — speed, errors and server load.', { size: 18, color: '#93a4b8' });
+    B.push({ t: 'btns', size: 21, items: LT_PRESETS.map(x => ({ id: 'dv:lt:p:' + x.id, label: x.name, active: dv.preset === x.id, disabled: running })) });
+    T(LT_PRESETS.find(x => x.id === dv.preset)?.hint || '', { size: 17, color: mutc });
+    B.push({ t: 'hdr', text: 'What to request' });
+    B.push({ t: 'item', title: (dv.picks.has(0) ? '☑ ' : '☐ ') + 'GET /', sub: 'the main page', click: 'dv:lt:pick:0', active: dv.picks.has(0), titleSize: 21, subSize: 16, mb: 3 });
+    eps.forEach((e, i) => B.push({ t: 'item', title: (dv.picks.has(i + 1) ? '☑ ' : '☐ ') + `${e.method} ${e.path}`, click: 'dv:lt:pick:' + (i + 1), active: dv.picks.has(i + 1), titleSize: 21, mb: 3, mono: true }));
+    B.push({ t: 'btns', size: 24, items: running ? [{ id: 'dv:lt:stop', label: '■ Stop test', danger: true }] : [{ id: 'dv:lt:start', label: dv.busy === 'lt' ? 'Starting…' : 'Start the test', active: true, disabled: !!dv.busy || !dv.picks.size }] });
+    if (r) {
+      const ms = n => (n >= 1000 ? (n / 1000).toFixed(2) + ' s' : (n >= 100 ? Math.round(n) : (+n).toFixed(1)) + ' ms');
+      B.push({ t: 'hdr', text: running ? `Running · ${Math.round(r.elapsed)} of ${r.cfg?.duration} s` : 'Result' });
+      if (r.total != null) B.push({ t: 'kv', rows: [['Requests / s', `${Math.round(r.rps)}  (avg ${r.rpsAvg}, peak ${r.rpsPeak})`], ['Requests', `${r.total}  ·  ${r.failed} failed`], ['Errors', r.errPct + ' %', r.errPct >= 5 ? badc : r.errPct >= 1 ? warnc : okc], ...(r.lat ? [['Response avg', ms(r.lat.avg)], ['p50 / p95 / p99', `${ms(r.lat.p50)} / ${ms(r.lat.p95)} / ${ms(r.lat.p99)}`, r.lat.p95 > 1500 ? warnc : undefined]] : [])] });
+      const codes = Object.entries(r.status || {}).sort((a, b) => b[1] - a[1]).slice(0, 6); if (codes.length) T('Status codes: ' + codes.map(([k, v]) => `${k}×${v}`).join('  '), { size: 17, mono: true, color: '#93a4b8' });
+      const errs = Object.entries(r.errors || {}).sort((a, b) => b[1] - a[1]).slice(0, 4); if (errs.length) T('Errors: ' + errs.map(([k, v]) => `${k}×${v}`).join('  '), { size: 17, mono: true, color: badc });
+      if (!running && r.total > 0) T(r.errPct >= 20 ? 'Many requests failed — the site is overloaded or a request is wrong.' : r.errPct >= 1 ? 'Some requests failed — look at the error types.' : r.lat?.p95 > 1500 ? 'It works, but the slowest requests are slow.' : 'Looks healthy at this load.', { size: 19, bold: true, color: r.errPct >= 1 ? warnc : okc });
+    }
+  } else if (t === 'memory') {
+    const m = D.mem; if (!m) { T('Loading…', { color: mutc }); return B; }
+    T('Claude reads this file at the start of every task, so decisions are not forgotten between chats. Say “запомни …” (or “remember …”) to add a line.', { size: 18, color: '#93a4b8' });
+    B.push({ t: 'btns', size: 22, items: [{ id: 'rec', label: C.recording() ? '⏹ Send' : 'Talk', danger: C.recording() }, { id: 'dv:mem:reload', label: 'Reload' }] });
+    T(m.text || '(empty)', { size: 17, mono: true, bg: '#0b0f17', color: '#c9d1d9' });
+    T(m.path || '', { size: 15, color: '#6e7f99', mono: true });
+  } else if (t === 'tidy') {
+    const h = D.hyg; if (!h) { T('Loading…', { color: mutc }); return B; }
+    const items = h.items || [], v = h.verdicts || {}, sure = items.filter(f => (v[f.id] || {}).verdict === 'remove');
+    T(h.at ? 'checked ' + new Date(h.at * 1000).toLocaleString() : 'not checked yet', { size: 17, color: mutc });
+    T('Leftovers after tasks (temp and backup files, empty folders, unused secrets). Nothing is removed without your tap.', { size: 18, color: '#93a4b8' });
+    if ((h.removed || []).length) T('Removed automatically: ' + h.removed.join('; '), { size: 16, color: mutc });
+    if (!items.length) T('Nothing left over ✓', { bold: true, color: okc });
+    for (const f of items) {
+      const a = v[f.id];
+      B.push({ t: 'item', title: f.title, sub: f.detail + (a ? `\nAI: ${a.verdict === 'remove' ? 'looks like a leftover' : 'probably kept on purpose'} — ${a.why}` : ''), stripe: a?.verdict === 'remove' ? warnc : undefined, click: 'dv:ty:' + f.id, active: dv.sel === f.id, titleSize: 21, subSize: 16, mb: 4 });
+      if (dv.sel === f.id) B.push({ t: 'btns', size: 19, items: [{ id: 'dv:ty:keep', label: 'Keep', disabled: !!dv.busy }, { id: 'dv:ty:fix', label: 'Remove', disabled: !!dv.busy }] });
+    }
+    B.push({ t: 'btns', size: 21, items: [...(sure.length ? [{ id: 'dv:ty:all', label: `Remove all AI marked (${sure.length})`, disabled: !!dv.busy }] : []), { id: 'dv:ty:scan', label: dv.busy === 'scan' ? 'Checking…' : 'Check now', active: true, disabled: !!dv.busy }] });
+  } else if (t === 'servers') {
+    const hs = D.hosts; if (!hs) { T('Loading servers…', { color: mutc }); return B; }
+    B.push({ t: 'btns', size: 21, items: [{ id: 'dv:tab:opt', label: '⚡ Optimize a server' }, { id: 'dv:srv:reload', label: 'Refresh' }] });
+    if (!hs.length) T('No servers yet. Adding a server needs typing (address, login, key) — do it once on the PC: Servers → Add server. After that you can pick it here in VR.', { size: 19, color: warnc });
+    for (const h of hs) {
+      const bad = (h.report || []).some(x => x.level === 'bad');
+      B.push({ t: 'item', title: h.name + (h.active ? '  · ACTIVE' : ''), sub: `${h.deployUser || h.user}@${h.host}:${h.port}${h.error ? '\n⚠ ' + h.error : ''}`, badge: HOST_ST[h.status] || h.status, badgeColor: h.status === 'ready' ? okc : h.status === 'error' ? badc : warnc, active: h.active, titleSize: 23, subSize: 17, mb: 4 });
+      const it = [];
+      if (!h.trusted) T('Confirm the fingerprint on the PC first (Servers → “Yes, this is my server”).', { size: 17, color: warnc });
+      else {
+        if (h.status === 'ready' && !h.active) it.push({ id: 'dv:srv:act:' + h.id, label: 'Make active' });
+        if (['new', 'error', 'checked', 'ready'].includes(h.status) && !(h.authMode === 'password' && !h.keyReady && h.status === 'new')) it.push({ id: 'dv:srv:chk:' + h.id, label: 'Check' });
+        if (['checked', 'error'].includes(h.status) && h.report && !bad) it.push({ id: 'dv:srv:set:' + h.id, label: 'Set up' });
+        if (h.status === 'ready') it.push({ id: 'dv:opt:' + h.id, label: 'Optimize…' });
+      }
+      if (it.length) B.push({ t: 'btns', size: 20, items: it.map(x => ({ ...x, disabled: !!dv.busy })) });
+      for (const r of h.report || []) T(`${r.level === 'ok' ? '✓' : r.level === 'warn' ? '⚠' : '✗'} ${r.title}: ${r.detail || ''}`, { size: 15, mono: true, color: r.level === 'ok' ? '#7ee787' : r.level === 'warn' ? warnc : badc, mb: 2 });
+      B.push({ t: 'gap', h: 8 });
+    }
+  } else if (t === 'opt') {
+    const hs = D.hosts || [];
+    B.push({ t: 'btns', size: 21, items: [{ id: 'dv:tab:servers', label: '← Servers' }, ...hs.filter(h => h.status === 'ready').map(h => ({ id: 'dv:opt:' + h.id, label: h.name, active: h.id === dv.sid }))] });
+    T('One shared database and cache for all apps on a server (saves memory).', { size: 18, color: '#93a4b8' });
+    const h = hs.find(x => x.id === dv.sid), j = dv.job, sc = dv.scan;
+    if (dv.scanErr) { T('Could not read the server: ' + dv.scanErr, { color: badc }); B.push({ t: 'btns', size: 21, items: [{ id: 'dv:opt:' + dv.sid, label: 'Try again' }] }); }
+    else if (j && j.status !== 'none' && (j.status === 'running' || !sc)) {
+      B.push({ t: 'hdr', text: j.status === 'running' ? 'Optimizing…' : j.status === 'done' ? 'Finished' : 'Stopped with an error' });
+      if (j.error) T(j.error, { size: 18, color: badc });
+      const ic = { wait: '○', run: '◔', ok: '✓', bad: '✗', skip: '–' };
+      for (const st of j.steps || []) T(`${ic[st.state] || '○'} ${st.title}${st.detail ? ' — ' + String(st.detail).split('\n')[0].slice(0, 110) : ''}`, { size: 17, color: st.state === 'bad' ? badc : st.state === 'ok' ? '#7ee787' : '#c9d1d9', mb: 3 });
+      B.push({ t: 'btns', size: 21, items: j.status === 'running' ? [{ id: 'dv:opt:stop', label: 'Stop', danger: true }] : [{ id: 'dv:opt:' + dv.sid, label: 'Scan again' }] });
+    } else if (dv.sid && !sc) T('Reading the server… nothing is changed.', { color: mutc });
+    else if (sc) {
+      const tt = sc.totals, chosen = sc.variants.filter(v => dv.vs?.[v.id]);
+      B.push({ t: 'kv', rows: [['Memory', `${mbv(tt.memUsed)} of ${mbv(tt.memTotal)}`], ['Disk', `${mbv(tt.diskUsed)} of ${mbv(tt.diskTotal)}`], ['Immersa apps', String(sc.apps.length)]] });
+      if (h && !h.active) T('This server is not active yet — make it active on the Servers tab first.', { size: 18, color: warnc });
+      for (const v of sc.variants) B.push({ t: 'item', title: (dv.vs?.[v.id] ? '☑ ' : '☐ ') + v.title, sub: v.text + (v.savesMb > 0 ? `\nsaves ≈ ${mbv(v.savesMb)}` : ''), badge: v.recommended ? 'recommended' : v.running ? 'running' : '', badgeColor: okc, click: 'dv:var:' + v.id, active: !!dv.vs?.[v.id], subSize: 17, titleSize: 22, mb: 5 });
+      for (const n of sc.notes || []) T(n, { size: 16, color: '#93a4b8' });
+      T('Claude may change every app that is not blocked. A backup is taken first; old data is not deleted.', { size: 16, color: '#6e7f99' });
+      B.push({ t: 'btns', size: 22, items: [{ id: 'dv:opt:go', label: chosen.length ? `Start (${chosen.length})` : 'Nothing selected', active: true, disabled: !chosen.length || !h?.active || !!dv.busy }, { id: 'dv:opt:' + dv.sid, label: 'Scan again' }] });
+    }
+  }
+  return B;
+}
+function renderDvMenu() { if (state.world === 'devops') W3?.devops.rebuild(); devopsM.set(dvBlocks()); const h = (dv.d.hosts || []).find(x => x.active); devopsM.badge = dv.tab === 'servers' || dv.tab === 'opt' ? (h?.name || '') : ''; devopsM.badgeColor = '#238636'; }
+
+async function dvRun(key, fn) { dv.busy = key; renderDvMenu(); try { return await fn(); } catch (e) { setStatus(e.message, badc); } finally { dv.busy = ''; await dvFetch(); } }
+async function dvHandle(id) {
+  const D = dv.d, a = id.slice(3);
+  if (a.startsWith('tab:')) { dv.tab = a.slice(4); dv.ask = ''; dv.sel = ''; dv.log = null; if (!['servers', 'opt'].includes(dv.tab)) try { localStorage.setItem('vrsb-vr-dvtab', dv.tab); } catch { /* ignore */ } renderDvMenu(); devopsM.scroll = devopsM.scrollT = 0; await dvFetch(dv.tab); if (dv.tab === 'opt' && !dv.sid) { const r = (D.hosts || []).find(x => x.active && x.status === 'ready') || (D.hosts || []).find(x => x.status === 'ready'); if (r) dvScan(r.id); } return; }
+  if (a === 'deploy') {
+    const ready = (D.hosts || []).filter(h => h.status === 'ready'), O = ready.find(h => h.active) || ready[0];
+    if (!O) return;
+    if (!O.active) await C.hostActivate(O.id);
+    await C.runOracle(); C.setChatOpen(true); setStatus(`Deploying to ${O.name}: build, start, test, publish.`, okc); return dvFetch('deploy');
+  }
+  if (a.startsWith('svc:')) { dv.svc = dv.svc === a.slice(4) ? '' : a.slice(4); return renderDvMenu(); }
+  if (a.startsWith('app:')) { const [, act, svc] = a.split(':'); return dvRun(act, async () => { const r = await C.appAction(act, svc || ''); setStatus(r.message, okc); }); }
+  if (a === 'del') { dv.ask = 'del'; return renderDvMenu(); }
+  if (a === 'del!') { dv.ask = ''; return dvRun('del', async () => { const r = await C.cleanup('oracle', 'delete'); setStatus(r.message || 'Deleted from the server', '#4c8dff'); }); }
+  if (a === 'bk:toggle') { const on = !(D.st?.backupBeforeDeploy !== false); D.st = { ...(D.st || {}), backupBeforeDeploy: on }; renderDvMenu(); return C.setDeploySettings({ backupBeforeDeploy: on }).catch(e => setStatus(e.message, badc)); }
+  if (a === 'bk:now') return dvRun('bk', async () => { const r = await C.backupNow(); setStatus(r.message, okc); });
+  // secrets
+  if (a === 'sc:show') { const n = dv.sel; if (dv.shown === n) { dv.shown = ''; return renderDvMenu(); } const r = await C.secretReveal(n); dv.shown = n; dv.val = r.value || '(empty)'; renderDvMenu(); setTimeout(() => { if (dv.shown === n) { dv.shown = ''; dv.val = null; renderDvMenu(); } }, 8000); return; }
+  if (a === 'sc:rand') return dvRun('sc', async () => { await C.secretGenerate(dv.sel); setStatus(dv.sel + ' regenerated — the site gets it with the next update', okc); });
+  if (a === 'sc:del') { dv.ask = 'sc'; return renderDvMenu(); }
+  if (a === 'sc:del!') { dv.ask = ''; const n = dv.sel; dv.sel = ''; return dvRun('sc', async () => { await C.secretDelete(n); setStatus(n + ' removed', okc); }); }
+  if (a.startsWith('sc:')) { const n = a.slice(3); dv.sel = dv.sel === n ? '' : n; dv.ask = ''; dv.shown = ''; return renderDvMenu(); }
+  // domain
+  if (a.startsWith('dom:mode:')) { dv.mode = a.slice(9); return renderDvMenu(); }
+  if (a === 'dom:apply') { const d = D.domain, mode = dv.mode || d.current.mode || 'sslip'; return dvRun('dom', async () => { const r = await C.domainSet({ mode, name: d.current.name || d.suggest || '', token: '' }); setStatus(`${r.url}\n${r.note}`, r.ok ? okc : warnc); }); }
+  if (a === 'dom:reset') return dvRun('dom', async () => { await C.domainReset(); setStatus('Back to the default address', mutc); });
+  // containers
+  if (a === 'mon:refresh') { setStatus('Reading the server…', '#5ee7ff'); return dvFetch('monitor'); }
+  if (a === 'mon:alert') { const on = !(D.st?.alerts !== false); D.st = { ...(D.st || {}), alerts: on }; renderDvMenu(); return C.setDeploySettings({ alerts: on }).catch(e => setStatus(e.message, badc)); }
+  if (a === 'mon:sync') return dvRun('sync', async () => { await C.archSync(); setStatus('Cards added for every container', okc); });
+  if (a === 'mon:clean') { dv.ask = 'clean'; dv.clean = null; renderDvMenu(); try { dv.clean = await C.serverCleanup(true); } catch (e) { dv.ask = ''; setStatus(e.message, badc); } return renderDvMenu(); }
+  if (a === 'mon:clean!') { dv.ask = ''; return dvRun('clean', async () => { const r = await C.serverCleanup(false); setStatus(`Space freed${r.disk ? `. Disk: ${gbv(r.disk.used)} of ${gbv(r.disk.total)}` : ''}`, okc); }); }
+  if (a === 'mon:logs') return dvRun('logs', async () => { const r = await C.deployLogs(dv.sel, 150); dv.log = r.log || '(empty)'; });
+  if (a.startsWith('mon:act:')) { const act = a.slice(8); return dvRun(act, async () => { const r = await C.appAction(act, dv.sel); setStatus(r.message, okc); }); }
+  if (a.startsWith('mon:')) { const n = a.slice(4); dv.sel = dv.sel === n ? '' : n; dv.log = null; return renderDvMenu(); }
+  // load test
+  if (a.startsWith('lt:p:')) { dv.preset = a.slice(5); return renderDvMenu(); }
+  if (a.startsWith('lt:pick:')) { const i = +a.slice(8); dv.picks.has(i) ? dv.picks.delete(i) : dv.picks.add(i); return renderDvMenu(); }
+  if (a === 'lt:stop') return dvRun('lt', async () => { D.load = await C.loadStop(); });
+  if (a === 'lt:start') {
+    const P = LT_PRESETS.find(x => x.id === dv.preset), eps = D.endpoints || [];
+    const targets = [...dv.picks].sort((x, y) => x - y).map(i => i === 0 ? { method: 'GET', path: '/' } : eps[i - 1] && { method: eps[i - 1].method, path: eps[i - 1].path }).filter(Boolean);
+    return dvRun('lt', async () => { D.load = await C.loadStart({ targets, headers: {}, users: P.users, duration: P.duration, ramp: P.ramp, rps: 0, timeout: 10, stopErr: 50 }); });
+  }
+  if (a === 'mem:reload') return dvFetch('memory');
+  // tidy
+  if (a === 'ty:scan') return dvRun('scan', async () => { D.hyg = await C.hygieneScan(); });
+  if (a === 'ty:keep') return dvRun('ty', async () => { D.hyg = await C.hygieneKeep([dv.sel]); dv.sel = ''; });
+  if (a === 'ty:fix') return dvRun('ty', async () => { D.hyg = await C.hygieneFix([dv.sel]); dv.sel = ''; });
+  if (a === 'ty:all') return dvRun('ty', async () => { const v = D.hyg.verdicts || {}; D.hyg = await C.hygieneFix((D.hyg.items || []).filter(f => (v[f.id] || {}).verdict === 'remove').map(f => f.id)); });
+  if (a.startsWith('ty:')) { const n = a.slice(3); dv.sel = dv.sel === n ? '' : n; return renderDvMenu(); }
+  // servers and optimize
+  if (a === 'srv:reload') return dvFetch('servers');
+  if (a.startsWith('srv:sel:')) { const n = a.slice(8); dv.sel = dv.sel === n ? '' : n; return renderDvMenu(); }
+  const m = a.match(/^srv:(act|chk|set):(.+)$/);
+  if (m) { const [, op, hid] = m; return dvRun(op, async () => { if (op === 'act') { await C.hostActivate(hid); setStatus('Server is now active', okc); } else if (op === 'chk') { setStatus('Reading the server… nothing is changed.', '#5ee7ff'); await C.hostCheck(hid, ''); } else { await C.hostSetup(hid); setStatus('Setting up the server — this takes a few minutes.', '#5ee7ff'); } }); }
+  if (a === 'opt:stop') { await C.optStop(dv.sid); return setStatus('Stopping after the current step…', warnc); }
+  if (a === 'opt:go') {
+    const chosen = dv.scan.variants.filter(v => dv.vs?.[v.id]), touched = {};
+    for (const v of chosen) for (const p of v.projects) if (!p.blocked) (touched[p.pid] = touched[p.pid] || []).push(v.id);
+    return dvRun('opt', async () => { await C.optApply(dv.sid, { variants: chosen.map(v => v.id), projects: touched }); dv.job = await C.optJob(dv.sid); setStatus('Optimization started.', okc); });
+  }
+  if (a.startsWith('opt:')) { dv.tab = 'opt'; return dvScan(a.slice(4)); }
+  if (a.startsWith('var:')) { const k = a.slice(4); dv.vs = { ...(dv.vs || {}), [k]: !dv.vs?.[k] }; return renderDvMenu(); }
+}
+
+
+// ---- the DevOps world: the selected section is drawn as a wall of 3D tiles (like the architecture), not a flat window
+function dvScene() {
+  const p = state.project, D = dv.d, busy = state.busy, t = dv.tab, T = [], E = [];
+  const C0 = { blue: '#4c9aff', green: '#3ecf8e', amber: '#e0a030', red: '#ff6b6b', violet: '#a78bfa', grey: '#5b6b80', cyan: '#5ee7ff', gold: '#e6c34a' };
+  const P = (key, col, row, w, h, o = {}) => T.push({ kind: 'pane', key, col, row, w, h, ...o });
+  let r = 0, c = 0;
+  const band = h => { const y = r; r += h + 0.2; return y; };
+  const BTN = (key, col, row, w, title, role, click, o = {}) => T.push({ kind: 'btn', key, col, row, w, h: 0.55, title, role, click: click || '', ...o });
+  // a toolbar: buttons laid out left to right on one band
+  const bar = items => { let x = 0, row = band(0.55); for (const it of items) { const w = it.w || 2; if (x + w > 8.001) { x = 0; row = band(0.55); } BTN(it.key, x, row, w, it.title, it.role || 'neutral', it.disabled ? '' : it.click, { disabled: !!it.disabled, active: !!it.active }); x += w + 0.1; } };
+  const tabs = [...DV_TABS, ['servers', 'Servers']];
+  tabs.forEach(([id, n], i) => { const on = t === id || (id === 'servers' && t === 'opt'); BTN('tab:' + id, i, 0, 1, n, on ? 'primary' : 'neutral', 'dv:tab:' + id, { active: on, rail: true }); });
+  r = 0.78;
+  if (!p) { P('none', 2, band(1), 4, 1, { label: 'DevOps', title: 'Open a project first', color: C0.grey }); return { cols: 8, tiles: T, edges: E }; }
+  if (dv.err) P('err', 0, band(0.7), 8, 0.7, { label: 'Problem', text: dv.err, color: C0.red });
+  const loading = key => { P(key, 2.5, band(1), 3, 1, { title: 'Loading…', color: C0.grey }); return { cols: 8, tiles: T, edges: E }; };
+  const ora = p.meta?.deploy?.oracle, ms = n => (n >= 1000 ? (n / 1000).toFixed(2) + ' s' : (n >= 100 ? Math.round(n) : (+n).toFixed(1)) + ' ms');
+  const pct = x => Math.round(x.used / x.total * 100), tone = v => v >= 90 ? C0.red : v >= 70 ? C0.amber : C0.green;
+  const lb = (a, n) => a.slice(0, n);
+
+  if (t === 'deploy') {
+    const ready = (D.hosts || []).filter(h => h.status === 'ready'), O = ready.find(h => h.active) || ready[0] || null;
+    const M = ready.length ? C.deployBlock('docker') : 'Set up a server first (Servers)', plan = D.plan, ch = plan?.changes;
+    const live = !!(ora?.ok && ora.running !== false && !ora.deleted), bkOn = D.st?.backupBeforeDeploy !== false;
+    const label = !ora?.ok || ora.deleted ? 'Deploy (AI)' : plan ? (plan.ai ? 'Update (AI)' : plan.kind === 'none' ? 'Redeploy (script)' : 'Update (script)') : 'Update';
+    const parts = ch ? [ch.code?.length ? `✎ ${ch.code.length} code file(s)` : '', ...(ch.servicesAdded || []).map(x => '＋ ' + x), ...(ch.servicesRemoved || []).map(x => '－ ' + x)].filter(Boolean) : [];
+    const a = band(1.7);
+    P('dp', 0, a, 5, 1.7, { label: 'Deploy', title: p.title || p.id, text: busy ? busy.title + '…' : O ? 'to ' + O.name : 'no server yet', sub: M && !busy ? M : parts.join('   '), color: busy ? C0.amber : C0.blue });
+    P('live', 5, a, 3, 0.85, { label: live ? 'Live now' : 'Address', title: ora?.url ? String(ora.url).replace('https://', '') : 'not deployed yet', mono: true, titleSize: 30, color: live ? C0.green : C0.grey });
+    P('bk', 5, a + 0.85, 3, 0.85, { label: 'Backups', text: D.bk ? (D.bk.backups?.length ? `${D.bk.backups.length} saved, newest ${String(D.bk.backups[0].at).replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d).*/, '$1-$2-$3 $4:$5')}` : 'none yet') : '', color: C0.violet });
+    bar([busy ? { key: 'go', title: 'Stop', role: 'danger', click: 'stop', w: 2 } : { key: 'go', title: label, role: 'primary', click: 'dv:deploy', w: 2.4, disabled: !!M },
+      { key: 'bkn', title: dv.busy === 'bk' ? 'Backing up…' : 'Back up now', role: 'neutral', click: 'dv:bk:now', w: 2, disabled: !!(busy || dv.busy || !ora?.ok || !O) },
+      { key: 'bkt', title: (bkOn ? '☑' : '☐') + ' Back up before updates', role: 'neutral', click: 'dv:bk:toggle', w: 3.3 }]);
+    if (D.app) {
+      bar([{ key: 'as', title: 'Start app', role: 'ok', click: 'dv:app:start', w: 1.6, disabled: !!dv.busy }, { key: 'ap', title: 'Stop app', role: 'warn', click: 'dv:app:stop', w: 1.6, disabled: !!dv.busy }, { key: 'ar', title: 'Restart app', role: 'neutral', click: 'dv:app:restart', w: 1.9, disabled: !!dv.busy },
+        { key: 'ad', title: dv.ask === 'del' ? 'Tap again: delete' : 'Delete from server', role: 'danger', click: dv.ask === 'del' ? 'dv:del!' : 'dv:del', w: 2.4, disabled: !!dv.busy }]);
+      const svcs = D.app.slice(0, 8), a2 = band(Math.ceil(svcs.length / 4) * 1.0 - 0.1 || 0.1);
+      svcs.forEach((s, i) => { const up = s.state === 'running', bad = s.health === 'unhealthy' || ['exited', 'dead', 'restarting'].includes(s.state);
+        P('svc:' + s.service, (i % 4) * 2, a2 + Math.floor(i / 4) * 1.0, 1.9, 0.9, { label: bad ? 'stopped' : up ? 'running' : 'starting', title: s.service, sub: s.status || s.state, color: bad ? C0.red : up && s.health !== 'starting' ? C0.green : C0.amber, active: dv.svc === s.service, click: 'dv:svc:' + s.service }); });
+      if (dv.svc) { const s = D.app.find(x => x.service === dv.svc), up = s?.state === 'running'; bar([{ key: 'sa1', title: (up ? 'Stop ' : 'Start ') + dv.svc, role: up ? 'warn' : 'ok', click: `dv:app:${up ? 'stop' : 'start'}:${dv.svc}`, w: 2.6, disabled: !!dv.busy }, { key: 'sa2', title: 'Restart ' + dv.svc, role: 'neutral', click: 'dv:app:restart:' + dv.svc, w: 2.6, disabled: !!dv.busy }]); }
+    }
+  } else if (t === 'secrets') {
+    const S = D.secrets; if (!S) return loading('ld');
+    const rows = S.secrets || [], a = band(0.95);
+    P('sh', 0, a, S.git?.length ? 5 : 8, 0.95, { label: 'Secrets', text: 'Keys, tokens and passwords of this app. They stay on this PC.', sub: 'Type a new value on the PC (DevOps → Secrets).', color: C0.violet });
+    if (S.git?.length) P('sg', 5, a, 3, 0.95, { label: 'Warning', text: 'Already in Git history: ' + S.git.join(', '), color: C0.red });
+    if (!rows.length) P('se', 0, band(0.9), 4, 0.9, { label: 'Empty', text: 'No variables yet.', color: C0.grey });
+    const shown = rows.slice(0, 16), a2 = band(Math.ceil(shown.length / 4) * 1.0 - 0.1 || 0.1);
+    shown.forEach((q, i) => P('sc:' + q.name, (i % 4) * 2, a2 + Math.floor(i / 4) * 1.0, 1.9, 0.9, { label: q.source, title: q.name, titleSize: 28, mono: true, sub: dv.shown === q.name && dv.val != null ? dv.val : (q.state === 'set' || q.state === 'auto') ? (q.hint || '••••') : 'still empty', badge: q.state === 'needed' ? 'needed' : '', badgeColor: C0.amber, color: q.state === 'needed' ? C0.amber : C0.green, active: dv.sel === q.name, click: 'dv:sc:' + q.name }));
+    if (rows.length > 16) P('smore', 0, band(0.6), 8, 0.6, { text: `+ ${rows.length - 16} more on the PC`, color: C0.grey });
+    const q = rows.find(x => x.name === dv.sel);
+    if (q) bar([...((q.state === 'set' || q.state === 'auto') ? [{ key: 'sa1', title: dv.shown === q.name ? 'Hide value' : 'Show value (8 s)', role: 'neutral', click: 'dv:sc:show', w: 2.8 }] : []), ...(q.sensitive ? [{ key: 'sa2', title: 'Make random', role: 'warn', click: 'dv:sc:rand', w: 2.4 }] : []), ...(q.canDelete ? [{ key: 'sa3', title: dv.ask === 'sc' ? 'Tap again: remove' : 'Remove', role: 'danger', click: dv.ask === 'sc' ? 'dv:sc:del!' : 'dv:sc:del', w: 2.6 }] : [])]);
+  } else if (t === 'domain') {
+    const d = D.domain; if (!d) return loading('ld');
+    const mode = dv.mode || d.current.mode || d.providers.find(x => !x.signup)?.id || 'sslip', needTyping = mode === 'own' || mode === 'duckdns', name = d.current.name || d.suggest || '';
+    const a = band(Math.max(1.7, d.providers.length * 0.9));
+    P('dnow', 0, a, 5, 1.7, { label: 'The address people open', title: d.url ? d.url.replace('https://', '') : 'no server yet', titleSize: 36, mono: true, text: !d.ip ? 'Make a server active and deploy the app first.' : d.current.host ? 'custom (' + d.current.mode + ')' : 'default address', sub: needTyping ? 'This option needs a name or token — set it on the PC.' : 'HTTPS is set up automatically.', color: d.url ? C0.blue : C0.grey });
+    d.providers.slice(0, 4).forEach((pr, i) => P('dm:' + pr.id, 5, a + i * 0.9, 3, 0.8, { label: pr.free ? 'free' : pr.signup ? 'needs an account' : '', title: pr.title, titleSize: 28, text: pr.text, color: mode === pr.id ? C0.blue : C0.grey, active: mode === pr.id, click: 'dv:dom:mode:' + pr.id }));
+    bar([{ key: 'da', title: dv.busy === 'dom' ? 'Switching…' : 'Use this address', role: 'primary', click: 'dv:dom:apply', w: 2.8, disabled: needTyping || !d.ip || !name || !!dv.busy }, ...(d.current.host ? [{ key: 'dr', title: 'Back to default', role: 'neutral', click: 'dv:dom:reset', w: 2.6, disabled: !!dv.busy }] : [])]);
+  } else if (t === 'monitor') {
+    const s = D.stats, A = D.arch;
+    bar([{ key: 'mr', title: 'Refresh', role: 'neutral', click: 'dv:mon:refresh', w: 1.5 }, { key: 'mc', title: dv.ask === 'clean' ? (dv.clean ? (dv.clean.images?.length ? `Free ${gbv(dv.clean.total)} now` : 'Nothing to free') : 'Looking…') : 'Free up space', role: dv.ask === 'clean' ? 'danger' : 'warn', click: dv.ask === 'clean' ? 'dv:mon:clean!' : 'dv:mon:clean', w: 2.4 },
+      { key: 'ma', title: (D.st?.alerts !== false ? '☑' : '☐') + ' Alert me', role: 'neutral', click: 'dv:mon:alert', w: 1.9 }, ...(A?.nodes?.length ? [{ key: 'ms', title: 'Sync cards', role: 'neutral', click: 'dv:mon:sync', w: 1.6 }] : [])]);
+    const nodes = A?.nodes || [];
+    let layers = new Map(), colsM = new Map(), keys = [], rowsMax = 1;
+    if (nodes.length) {
+      const ids = nodes.map(n => n.id), out = new Map(ids.map(i => [i, []])); for (const e of A.edges || []) if (out.has(e.from) && out.has(e.to)) out.get(e.from).push(e.to);
+      const roots = [A.entry, ...nodes.filter(n => n.public).map(n => n.id)].filter(Boolean); let q = [...new Set(roots)]; q.forEach(x => layers.set(x, 0));
+      while (q.length) { const nx = []; for (const a of q) for (const b of out.get(a) || []) if ((!layers.has(b) || layers.get(b) < layers.get(a) + 1) && layers.get(a) + 1 < 3) { layers.set(b, layers.get(a) + 1); nx.push(b); } q = nx; }
+      const maxL = Math.max(0, ...layers.values()); for (const n of nodes) if (!layers.has(n.id)) layers.set(n.id, n.kind === 'tools' || n.kind === 'assets' ? Math.min(2, maxL + 1) : Math.max(1, maxL));
+      for (const n of nodes) { const l = layers.get(n.id); if (!colsM.has(l)) colsM.set(l, []); colsM.get(l).push(n); }
+      keys = [...colsM.keys()].sort((a, b) => a - b); rowsMax = Math.min(4, Math.max(...[...colsM.values()].map(x => x.length)));
+    }
+    const a = band(Math.max(3.05, rowsMax * 1.15));
+    if (s?.error) P('mst', 0, a, 2.4, 3.05, { label: 'Server load', text: /No server is selected/i.test(s.error) ? 'No server is selected. Make one active in Servers.' : s.error, color: C0.red });
+    else if (s) {
+      const m = s.mem, dk = s.disk;
+      P('mcpu', 0, a, 2.4, 0.95, { label: 'CPU' + (s.cpus ? ` · ${s.cpus} vCPU` : ''), title: s.cpuPct != null ? s.cpuPct + ' %' : '—', titleSize: 44, bar: s.cpuPct != null ? { pct: s.cpuPct, color: tone(s.cpuPct) } : null, color: tone(s.cpuPct || 0) });
+      if (m) P('mmem', 0, a + 1.05, 2.4, 0.95, { label: 'Memory', title: `${gbv(m.used)} / ${gbv(m.total)}`, titleSize: 32, bar: { pct: pct(m), color: tone(pct(m)) }, color: tone(pct(m)) });
+      if (dk) P('mdisk', 0, a + 2.1, 2.4, 0.95, { label: 'Disk', title: `${gbv(dk.used)} / ${gbv(dk.total)}`, titleSize: 32, bar: { pct: pct(dk), color: tone(pct(dk)) }, color: tone(pct(dk)) });
+    }
+    if (nodes.length) {
+      keys.forEach((k, ki) => colsM.get(k).slice(0, 4).forEach((n, ri) => {
+        const l = n.live, cls = !l ? 'idle' : l.state === 'running' ? (l.health === 'unhealthy' ? 'bad' : l.health === 'starting' ? 'warn' : 'ok') : l.state === 'missing' ? 'bad' : l.state === 'restarting' ? 'warn' : 'off';
+        const col = { ok: C0.green, warn: C0.amber, bad: C0.red, off: C0.grey, idle: C0.grey }[cls], ports = [...new Set(nodePorts(n))], rr = (rowsMax - Math.min(4, colsM.get(k).length)) / 2 + ri;
+        P('nd:' + n.id, 2.7 + ki * 1.8, a + rr * 1.15, 1.6, 1.05, { label: n.kind || 'service', title: n.label || n.id, titleSize: 30, sub: `${l?.status || (n.planned ? 'planned' : 'not running')}${ports.length ? ' · :' + ports.join(' :') : ''}`, color: col, active: dv.sel === n.id, click: 'dv:mon:' + n.id });
+      }));
+      for (const e of A.edges || []) if (nodes.some(n => n.id === e.from) && nodes.some(n => n.id === e.to)) E.push(['nd:' + e.from, 'nd:' + e.to]);
+      if (dv.sel && nodes.some(n => n.id === dv.sel)) {
+        bar(['start', 'stop', 'restart'].map(x => ({ key: 'na:' + x, title: (dv.busy === x ? '…' : x[0].toUpperCase() + x.slice(1)) + ' ' + dv.sel, role: x === 'stop' ? 'warn' : x === 'start' ? 'ok' : 'neutral', click: 'dv:mon:act:' + x, w: 1.8, disabled: !!dv.busy })).concat([{ key: 'na:logs', title: dv.log == null ? 'Show logs' : 'Refresh logs', role: 'primary', click: 'dv:mon:logs', w: 1.9 }]));
+        if (dv.log != null) P('nlog', 0, band(1.5), 8, 1.5, { label: 'Logs · ' + dv.sel, text: String(dv.log).split('\n').slice(-7).join('\n'), mono: true, textSize: 21, color: C0.grey });
+      }
+    } else P('mnone', 2.7, a, 5.3, 1, { label: 'Containers', text: A ? 'No containers yet. Deploy the app first.' : 'Reading containers…', color: C0.grey });
+  } else if (t === 'load') {
+    const rs = D.load, running = rs?.state === 'running', eps = (D.endpoints || []).slice(0, 7);
+    bar([...LT_PRESETS.map(x => ({ key: 'lp:' + x.id, title: x.name, role: dv.preset === x.id ? 'primary' : 'neutral', click: 'dv:lt:p:' + x.id, w: 1.1, disabled: running, active: dv.preset === x.id })),
+      running ? { key: 'lgo', title: `Stop (${Math.round(rs.elapsed)}/${rs.cfg?.duration} s)`, role: 'danger', click: 'dv:lt:stop', w: 2.7 } : { key: 'lgo', title: dv.busy === 'lt' ? 'Starting…' : 'Start the test', role: 'ok', click: 'dv:lt:start', w: 2.7, disabled: !!dv.busy || !dv.picks.size }]);
+    const targets = [{ i: 0, t: 'GET /' }, ...eps.map((e, i) => ({ i: i + 1, t: `${e.method} ${e.path}` }))], a = band(Math.ceil(targets.length / 4) * 0.6 - 0.1);
+    targets.forEach((x, k) => P('lt:' + x.i, (k % 4) * 2, a + Math.floor(k / 4) * 0.6, 1.9, 0.5, { small: true, title: (dv.picks.has(x.i) ? '☑ ' : '☐ ') + x.t.slice(0, 26), mono: true, color: dv.picks.has(x.i) ? C0.blue : C0.grey, active: dv.picks.has(x.i), click: running ? '' : 'dv:lt:pick:' + x.i }));
+    P('lpre', 0, band(0.55), 8, 0.55, { small: true, text: (LT_PRESETS.find(x => x.id === dv.preset)?.hint || '') + ' — requests go to the app’s public address from this PC.', color: C0.grey });
+    if (rs && rs.total != null) {
+      const ser = rs.series || [], a3 = band(2.1);
+      P('lrps', 0, a3, 3, 2.1, { label: 'Requests per second', title: String(Math.round(rs.rps)), titleSize: 60, sub: `avg ${rs.rpsAvg} · peak ${rs.rpsPeak} · ${rs.total} total`, chart: ser.length > 1 ? { series: ser.map(x => x.rps || 0), color: '#4c9aff', unit: '/s' } : null, color: C0.blue });
+      P('lerr', 3, a3, 2, 1.0, { label: 'Errors', title: rs.errPct + ' %', titleSize: 44, sub: `${rs.failed} failed`, color: rs.errPct >= 5 ? C0.red : rs.errPct >= 1 ? C0.amber : C0.green });
+      P('lstat', 3, a3 + 1.1, 2, 1.0, { label: 'Status codes', text: Object.entries(rs.status || {}).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([k, v]) => `${k} ×${v}`).join('   ') || '—', mono: true, textSize: 24, color: C0.grey });
+      P('llat', 5, a3, 3, 2.1, { label: 'Response time', title: rs.lat ? `p95 ${ms(rs.lat.p95)}` : '', titleSize: 36, sub: rs.lat ? `typical ${ms(rs.lat.p50)} · slowest 1% ${ms(rs.lat.p99)}` : '', chart: ser.length > 1 ? { series: ser.map(x => x.p95 || 0), series2: ser.map(x => x.avg || 0), color: '#cc8420', color2: '#4c9aff', names: ['p95', 'avg'], unit: ' ms' } : null, color: rs.lat?.p95 > 1500 ? C0.amber : C0.green });
+      if (!running && rs.total > 0) P('lv', 0, band(0.7), 8, 0.7, { label: 'Verdict', title: rs.errPct >= 20 ? 'Many requests failed: overloaded, or a request is wrong' : rs.errPct >= 1 ? 'Some requests failed: look at the error types' : rs.lat?.p95 > 1500 ? 'Works, but the slowest requests are slow' : 'Looks healthy at this load', titleSize: 32, color: rs.errPct >= 1 ? C0.amber : C0.green });
+    }
+  } else if (t === 'memory') {
+    const m = D.mem; if (!m) return loading('ld');
+    bar([{ key: 'mt', title: C.recording() ? 'Send' : 'Say a line to remember', role: C.recording() ? 'danger' : 'primary', click: 'rec', w: 3.4 }, { key: 'mrl', title: 'Reload file', role: 'neutral', click: 'dv:mem:reload', w: 2.2 }]);
+    P('mtext', 0, band(3.6), 8, 3.6, { label: 'Project memory · ' + (m.path || ''), text: m.text || '(empty)', mono: true, textSize: 23, color: C0.violet });
+  } else if (t === 'tidy') {
+    const h = D.hyg; if (!h) return loading('ld');
+    const items = h.items || [], v = h.verdicts || {}, sure = items.filter(f => (v[f.id] || {}).verdict === 'remove');
+    P('thead', 0, band(0.95), 8, 0.95, { label: 'Tidy', title: items.length ? `${items.length} leftover${items.length > 1 ? 's' : ''}` : 'Nothing left over', text: h.at ? 'checked ' + new Date(h.at * 1000).toLocaleString() : 'not checked yet', color: items.length ? C0.amber : C0.green });
+    bar([{ key: 'ts', title: dv.busy === 'scan' ? 'Checking…' : 'Check now', role: 'primary', click: 'dv:ty:scan', w: 2.2, disabled: !!dv.busy }, ...(sure.length ? [{ key: 'ta', title: `Remove all AI marked (${sure.length})`, role: 'danger', click: 'dv:ty:all', w: 3.6, disabled: !!dv.busy }] : [])]);
+    const shown = items.slice(0, 8), a = band(Math.ceil(shown.length / 4) * 1.2 - 0.1 || 0.1);
+    shown.forEach((f, i) => { const x = v[f.id]; P('ty:' + f.id, (i % 4) * 2, a + Math.floor(i / 4) * 1.2, 1.9, 1.1, { label: x ? (x.verdict === 'remove' ? 'looks like a leftover' : 'maybe on purpose') : 'leftover', title: f.title, titleSize: 26, sub: f.detail, color: x?.verdict === 'remove' ? C0.amber : C0.grey, active: dv.sel === f.id, click: 'dv:ty:' + f.id }); });
+    if (dv.sel) bar([{ key: 'tk', title: 'Keep it', role: 'ok', click: 'dv:ty:keep', w: 2, disabled: !!dv.busy }, { key: 'tf', title: 'Remove it', role: 'danger', click: 'dv:ty:fix', w: 2, disabled: !!dv.busy }]);
+  } else if (t === 'servers') {
+    const hs = D.hosts; if (!hs) return loading('ld');
+    bar([{ key: 'so', title: 'Optimize a server', role: 'primary', click: 'dv:tab:opt', w: 2.8 }, { key: 'sr', title: 'Refresh', role: 'neutral', click: 'dv:srv:reload', w: 1.7 }]);
+    if (!hs.length) P('snone', 0, band(1.2), 8, 1.2, { label: 'Servers', text: 'No servers yet. Adding one needs typing (address, login, key): do it once on the PC under Servers → Add server. Then pick it here.', color: C0.amber });
+    const shown = hs.slice(0, 6), a = band(Math.ceil(shown.length / 3) * 1.3 - 0.1 || 0.1);
+    shown.forEach((h, i) => P('sh:' + h.id, (i % 3) * 2.7, a + Math.floor(i / 3) * 1.3, 2.6, 1.2, { label: h.active ? 'active server' : 'server', title: h.name, titleSize: 32, text: `${h.deployUser || h.user}@${h.host}`, sub: h.error ? '⚠ ' + h.error : '', badge: HOST_ST[h.status] || h.status, badgeColor: h.status === 'ready' ? C0.green : h.status === 'error' ? C0.red : C0.amber, color: h.active ? C0.blue : h.status === 'ready' ? C0.green : C0.grey, active: dv.sel === h.id, click: 'dv:srv:sel:' + h.id }));
+    const h = hs.find(x => x.id === dv.sel);
+    if (h) {
+      const bad = (h.report || []).some(x => x.level === 'bad'), btns = [];
+      if (!h.trusted) P('strust', 0, band(0.7), 8, 0.7, { label: h.name, text: 'Confirm the fingerprint on the PC first.', color: C0.amber });
+      else {
+        if (h.status === 'ready' && !h.active) btns.push({ key: 'x1', title: 'Make active', role: 'ok', click: 'dv:srv:act:' + h.id, w: 2.2, disabled: !!dv.busy });
+        if (['new', 'error', 'checked', 'ready'].includes(h.status) && !(h.authMode === 'password' && !h.keyReady && h.status === 'new')) btns.push({ key: 'x2', title: 'Check server', role: 'neutral', click: 'dv:srv:chk:' + h.id, w: 2.2, disabled: !!dv.busy });
+        if (['checked', 'error'].includes(h.status) && h.report && !bad) btns.push({ key: 'x3', title: 'Set up server', role: 'primary', click: 'dv:srv:set:' + h.id, w: 2.4, disabled: !!dv.busy });
+        if (h.status === 'ready') btns.push({ key: 'x4', title: 'Optimize', role: 'warn', click: 'dv:opt:' + h.id, w: 1.8 });
+        if (btns.length) bar(btns);
+      }
+      const rep = h.report || []; if (rep.length) P('srep', 0, band(1.5), 8, 1.5, { label: 'Check report', text: rep.slice(0, 5).map(x => `${x.level === 'ok' ? '✓' : x.level === 'warn' ? '⚠' : '✗'} ${x.title}`).join('\n'), mono: true, textSize: 23, color: bad ? C0.red : C0.green });
+    }
+  } else if (t === 'opt') {
+    const hs = (D.hosts || []).filter(h => h.status === 'ready'), sc = dv.scan, j = dv.job, host = (D.hosts || []).find(x => x.id === dv.sid);
+    bar([{ key: 'ob', title: '← Servers', role: 'neutral', click: 'dv:tab:servers', w: 1.8 }, ...hs.slice(0, 4).map(h => ({ key: 'oh:' + h.id, title: h.name, role: h.id === dv.sid ? 'primary' : 'neutral', click: 'dv:opt:' + h.id, w: 1.8, active: h.id === dv.sid }))]);
+    if (dv.scanErr) P('oerr', 0, band(1), 8, 1, { label: 'Could not read the server', text: dv.scanErr, color: C0.red });
+    else if (j && j.status !== 'none' && (j.status === 'running' || !sc)) {
+      const ic = { wait: '○', run: '◔', ok: '✓', bad: '✗', skip: '–' };
+      P('ojob', 0, band(3), 8, 3, { label: j.status === 'running' ? 'Optimizing…' : j.status === 'done' ? 'Finished' : 'Stopped with an error', text: (j.error ? j.error + '\n' : '') + (j.steps || []).slice(0, 8).map(st => `${ic[st.state] || '○'} ${st.title}`).join('\n'), textSize: 25, color: j.status === 'running' ? C0.amber : j.status === 'done' ? C0.green : C0.red });
+      bar([j.status === 'running' ? { key: 'os', title: 'Stop', role: 'danger', click: 'dv:opt:stop', w: 1.8 } : { key: 'os', title: 'Scan again', role: 'primary', click: 'dv:opt:' + dv.sid, w: 2.2 }]);
+    } else if (dv.sid && !sc) P('oload', 0, band(0.9), 8, 0.9, { label: 'Optimize', text: 'Reading the server. Nothing is changed.', color: C0.grey });
+    else if (sc) {
+      const tt = sc.totals, chosen = sc.variants.filter(v => dv.vs?.[v.id]), a = band(1.1);
+      P('omem', 0, a, 3, 1.1, { label: 'Memory', title: `${mbv(tt.memUsed)} / ${mbv(tt.memTotal)}`, titleSize: 32, bar: { pct: tt.memUsed / tt.memTotal * 100, color: tone(tt.memUsed / tt.memTotal * 100) }, color: C0.blue });
+      P('odisk', 3, a, 3, 1.1, { label: 'Disk', title: `${mbv(tt.diskUsed)} / ${mbv(tt.diskTotal)}`, titleSize: 32, bar: { pct: tt.diskUsed / tt.diskTotal * 100, color: tone(tt.diskUsed / tt.diskTotal * 100) }, color: C0.blue });
+      P('oapps', 6, a, 2, 1.1, { label: 'Immersa apps', title: String(sc.apps.length), titleSize: 52, color: C0.violet });
+      const vs = sc.variants.slice(0, 6), a2 = band(Math.ceil(vs.length / 3) * 1.5 - 0.1 || 0.1);
+      vs.forEach((v, i) => P('ov:' + v.id, (i % 3) * 2.7, a2 + Math.floor(i / 3) * 1.5, 2.6, 1.4, { label: v.recommended ? 'recommended' : v.running ? 'already running' : '', title: (dv.vs?.[v.id] ? '☑ ' : '☐ ') + v.title, titleSize: 28, sub: v.text + (v.savesMb > 0 ? `  Saves about ${mbv(v.savesMb)}.` : ''), color: dv.vs?.[v.id] ? C0.blue : C0.grey, active: !!dv.vs?.[v.id], click: 'dv:var:' + v.id }));
+      if (host && !host.active) P('onote', 0, band(0.6), 8, 0.6, { small: true, text: 'This server is not active yet. Make it active on the Servers tab first.', color: C0.amber });
+      bar([{ key: 'og', title: chosen.length ? `Start optimizing (${chosen.length})` : 'Pick what to share', role: 'ok', click: 'dv:opt:go', w: 3.4, disabled: !chosen.length || !host?.active || !!dv.busy }, { key: 'oc', title: 'Scan again', role: 'neutral', click: 'dv:opt:' + dv.sid, w: 2 }]);
+    }
+  }
+  return { cols: 8, tiles: T, edges: E };
+}
+
+// ---- menus of the other sections
+function sectionBlocks(w) {
+  const busy = state.busy, b = C.board(), hasP = !!state.project;
+  if (w === 'hub') return [{ t: 'btns', size: 24, items: [{ id: 'menu:new', label: '＋ New project' }, { id: 'menu:import', label: '📥 Import project' }] }, { t: 'text', text: 'Pick a project on the tiles, or start a new one by voice.', size: 19, color: '#8b949e' }];
+  if (w === 'arch') return [{ t: 'btns', size: 24, items: [{ id: 'relayout', label: '▦ Arrange', disabled: b.cards.length < 2 }, { id: 'arch:risks', label: `⚠ Risks · ${b.warnings.length}`, active: archTab === 'risks' }, { id: 'arch:api', label: `Requests · ${b.endpoints.length}`, active: archTab === 'api' }] }];
+  if (w === 'logic') { const fc = state.focusCard && C.cardById(state.focusCard); return [{ t: 'btns', size: 24, items: [{ id: 'run:logic', label: C.logic().length ? 'Rebuild logic' : 'Map the logic', disabled: !!busy || !b.cards.length }, ...(fc ? [{ id: 'unfocus', label: `◉ ${C.choiceFor(fc).name} ✕`, active: true }] : [])] }]; }
+  if (w === 'code') { const fc = state.focusCard && C.cardById(state.focusCard); return [{ t: 'btns', size: 24, items: [{ id: 'impl', label: 'Write the code', disabled: !!busy || !b.cards.length || !!state.project?.meta?.readonly }, ...(fc ? [{ id: 'unfocus', label: `◉ ${C.choiceFor(fc).name} ✕`, active: true }] : [])] }]; }
+  return [];
+}
+function renderMenus() { for (const w of ['hub', 'arch', 'logic', 'code']) menuWs[w].set(sectionBlocks(w)); renderDvMenu(); }
+
 async function toggleRec(cardId) {
   try {
     if (!C.recording()) { await C.startRec(); setStatus('Listening… press “⏹ Send” when you’re done.', '#ff7b72'); C.beep(880, 0.08); return; }
@@ -1054,13 +1458,15 @@ async function handle(id) {
   const b = C.board();
   try {
     if (id === 'noop') return;
+    if (id.startsWith('dv:')) return await dvHandle(id);
+    if (id === 'menu:new') { selectedId = null; C.sim.running = false; await C.newProject(); goWorld('arch'); return setStatus('New project. Press “Talk” and describe your idea — Claude will show a plan first.', '#79b8ff'); }
+    if (id === 'menu:import') { importW.hidden = false; return renderImport(); }
     if (id.startsWith('world:')) return goWorld(id.slice(6));
     if (id === 'chat') { C.setChatOpen(!state.chatOpen); return; }
     if (id === 'unfocus') { C.setFocusCard(null); return; }
     if (id === 'deploy') { await C.runDocker(); C.setChatOpen(true); return setStatus('Deploying containers on this PC and opening a public link — your code is not changed.', '#5ee7ff'); }
     if (id === 'tests:write') { await C.runTask('tests'); C.setChatOpen(true); return setStatus('Claude is writing scenario tests and checking them on the site…', '#5ee7ff'); }
     if (id === 'test:deployed') { const d = state.project.meta.deploy; await C.runTest(d.oracle?.ok ? 'oracle' : 'local'); return setStatus('Testing the deployment: containers, endpoints, logs, HTTPS…', '#5ee7ff'); }
-    if (id === 'srv:refresh') { setStatus('Checking servers…', '#5ee7ff'); vrServers = await C.servers(); renderDevopsW(); return setStatus('Servers refreshed', '#3fb950'); }
     if (id === 'oracle') { await C.runOracle(); C.setChatOpen(true); return setStatus('Deploying to your server (set it up first in the PC app: Servers).', '#5ee7ff'); }
     if (id === 'hostdown') { setStatus('Stopping hosting…', '#e3b341'); const r = await C.hostingDown(); return setStatus('⏹ ' + (r.message || 'hosting stopped'), '#8fb3c7'); }
     if (id === 'cloud') { await C.runOracle(); C.setChatOpen(true); return setStatus('Deploying to your server.', '#5ee7ff'); }
@@ -1301,7 +1707,7 @@ on('testLive', () => { if (state.world === 'devops') renderDevopsW(); });
 on('focusCard', () => { W3.logic.refocus(); W3.code.refocus(); renderControl(); });
 on('chatOpen', () => { if (state.chatOpen) { chatW.scroll = Infinity; renderChat(); } renderControl(); });
 on('unread', () => renderControl());
-on('busy', () => { renderControl(); renderChat(); renderConsole(); renderWarnings(); });
+on('busy', () => { renderMenus(); renderControl(); renderChat(); renderConsole(); renderWarnings(); });
 on('rec', () => { renderControl(); renderChat(); renderDetails(); });
 on('newWarnings', ws => {
   C.beep(660, 0.15); setTimeout(() => C.beep(990, 0.2), 170);

@@ -166,7 +166,7 @@ export function createWorlds(X) {
       }
       const cols = [];
       const m = new Map(); for (const x of mods) { if (!m.has(x.card)) { m.set(x.card, []); cols.push(x.card); } m.get(x.card).push(x); }
-      const n = cols.length, step = Math.min(0.42, 2.7 / Math.max(1, n));
+      const n = cols.length, step = Math.min(0.52, 3.3 / Math.max(1, n));
       cols.forEach((cid, ci) => {
         const card = C.cardById(cid), col = C.COLORS[card?.category] || C.COLORS.other, a = (ci - (n - 1) / 2) * step;
         const head = new Tile(G, 0.4, 0.08, (c, W, H) => {
@@ -175,9 +175,9 @@ export function createWorlds(X) {
           c.font = FONT(19); c.fillStyle = col; c.textAlign = 'right'; c.fillText(card?.category || '', W - 24, H / 2 + 8); c.textAlign = 'left';
         }, { color: col, delay: ci * 0.06, px: 512 });
         place(head.mesh, a, 2.05, 2.05); tiles.push(head); head.colMods = m.get(cid);
-        const list = m.get(cid), dy = Math.min(0.13, 1.25 / list.length);
+        const list = m.get(cid), dy = Math.min(0.17, 1.5 / list.length);
         list.forEach((mod, k) => {
-          const t = new Tile(G, 0.38, Math.min(0.11, dy - 0.015), (c, W, H, self) => {
+          const t = new Tile(G, 0.38, Math.min(0.11, dy - 0.05), (c, W, H, self) => {
             c.font = FONT(17, true); const kw = c.measureText(mod.kind || '').width + 18;
             rrect(c, 22, 20, kw, 28, 7, '#1a2a3c'); c.fillStyle = '#9fc6ee'; c.fillText((mod.kind || '').toUpperCase(), 31, 40);
             lines(c, mod.name, 34 + kw, 42, W - 60 - kw - 60, 30, 1, FONT(27, true), '#ffffff');
@@ -215,74 +215,152 @@ export function createWorlds(X) {
   })();
 
   // =====================================================================
-  // DEVOPS: три уровня — башни цен
+  // DEVOPS: the selected section as a wall of 3D tiles (same look as the architecture); data and layout come from engine.js (dvScene)
   // =====================================================================
   const devops = (() => {
-    const G = groups.devops, tiles = [], towers = [];
-    function clear() {
-      tiles.splice(0).forEach(t => t.dispose());
-      towers.splice(0).forEach(o => { G.remove(o); o.traverse(x => { x.geometry?.dispose(); x.material?.dispose?.(); }); });
-    }
-    const TCOL = { min: '#3fb950', mid: '#58a6ff', max: '#ffb547' };
-    function rebuild() {
-      clear();
-      const dv = C.devops(), b = C.board(), tiers = dv?.tiers || [];
-      const refresh = new Tile(G, 0.36, 0.075, (c, W, H) => { c.font = FONT(28, true); c.fillStyle = '#e6f6ff'; c.textAlign = 'center';
-        c.fillText(tiers.length ? 'Refresh prices' : 'Find current prices', W / 2, H / 2 + 10); c.textAlign = 'left'; },
-      { color: '#3fb950', onClick: b.cards.length ? () => X.run('devops') : null, px: 512, delay: 0.4 });
-      place(refresh.mesh, 0, 1.7, 0.62); tiles.push(refresh);
-      if (!tiers.length) {
-        const t = new Tile(G, 0.7, 0.2, (c, W) => { c.textAlign = 'center'; c.font = FONT(44); c.fillText('💰', W / 2, 66);
-          lines(c, 'Claude will look up current hosting plans and price three tiers: free, standard and scale.', 40, 112, W - 80, 30, 2, FONT(23), '#c9d1d9'); c.textAlign = 'left'; },
-        { color: '#3fb950', px: 768 });
-        place(t.mesh, 0, 1.8, 1.5); tiles.push(t); return;
+    const G = groups.devops, items = new Map(), tubes = []; let edgeSig = '';
+    const UW = 0.40, UH = 0.27, GAP = 0.028, R = 2.1, TOP = 2.55;
+    const LU = 833;                    // logical pixels per metre: 26 px text = 3.1 cm tall
+    const ROLE = { primary: { b: '#2f7cf6', t: '#ffffff' }, ok: { b: '#1fa971', t: '#04170f' }, warn: { b: '#e0a030', t: '#1a1100' }, danger: { b: '#e5484d', t: '#ffffff' }, neutral: { b: '#3b475a', t: '#e6edf3' } };
+    const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+    const shade = (h, f) => { const t = f < 0 ? 0 : 255, p = Math.abs(f); return '#' + hex(h).map(v => Math.round(v + (t - v) * p).toString(16).padStart(2, '0')).join(''); };
+    const ease = k => 1 - Math.pow(1 - k, 3);
+    const mkPlane = (w, h) => { const px = Math.min(1100, Math.floor(2048 / Math.max(1, w))) * w, m = canvasPlane(w, h, Math.max(64, Math.round(px))); m.geometry.dispose(); m.geometry = new THREE.PlaneGeometry(w, h, Math.max(1, Math.ceil(w / 0.04)), 1); bendPlane(m.geometry); return m; };
+    const begin = (mesh, w, h) => { const cv = mesh.userData.canvas, c = cv.getContext('2d'), sc = cv.width / (w * LU); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cv.width, cv.height); c.setTransform(sc, 0, 0, sc, 0, 0); return c; };
+
+    // bend everything around the viewer like a curved screen (cylinder of radius R)
+    const cz = x => R * (1 - Math.cos(x / R));
+    const bendPlane = geo => { const a = geo.attributes.position.array; for (let i = 0; i < a.length; i += 3) { const x = a[i]; a[i] = R * Math.sin(x / R); a[i + 2] += cz(x); } geo.attributes.position.needsUpdate = true; geo.computeBoundingSphere?.(); return geo; };
+
+    class Base {
+      constructor(sp, w, h, delay) {
+        this.sp = sp; this.w = w; this.h = h; this.hover = false; this.t = -delay; this.hv = false; this.grp = new THREE.Group(); this.body = new THREE.Group(); this.grp.add(this.body);
+        this.mats = []; this.fn = null; this.onClick = null; this.zk = 0;
       }
-      const maxUsd = Math.max(1, ...tiers.map(t => t.monthlyUsd || 0));
-      tiers.forEach((tr, i) => {
-        const col = TCOL[tr.id] || HUD, a = (i - (tiers.length - 1) / 2) * 0.6, on = b.activeSetup === tr.id;
-        const t = new Tile(G, 0.52, 0.86, (c, W, H) => {
-          c.font = FONT(21, true); c.fillStyle = '#93a4b8'; c.fillText((tr.title || tr.id).toUpperCase(), 26, 52);
-          if (on) { c.textAlign = 'right'; c.fillStyle = HUD; c.fillText('✓ SELECTED', W - 26, 52); c.textAlign = 'left'; }
-          c.font = FONT(82, true); c.fillStyle = col; c.shadowColor = col; c.shadowBlur = 24; c.fillText(money(tr.monthlyUsd), 24, 140); c.shadowBlur = 0;
-          const pw = c.measureText(money(tr.monthlyUsd)).width; c.font = FONT(24); c.fillStyle = '#6e7f99'; c.fillText('/mo', 34 + pw, 140);
-          rrect(c, 26, 160, W - 52, 6, 3, '#16222f'); rrect(c, 26, 160, Math.max(8, (W - 52) * (tr.monthlyUsd || 0) / maxUsd), 6, 3, col);
-          const perf = [[tr.users || '—', 'users'], [tr.rps ?? '—', 'req/s'], [tr.p95Ms ? `${tr.p95Ms} ms` : '—', 'p95 latency'], [tr.uptime || '—', 'uptime']];
-          perf.forEach(([v, k], j) => { const x = 26 + (j % 2) * ((W - 52) / 2 + 4), y = 186 + Math.floor(j / 2) * 70;
-            rrect(c, x, y, (W - 52) / 2 - 4, 62, 10, '#0c1520', '#1a2736', 2);
-            lines(c, String(v), x + 12, y + 30, (W - 52) / 2 - 28, 24, 1, FONT(22, true), '#e6edf3'); c.font = FONT(16); c.fillStyle = '#6e7f99'; c.fillText(k, x + 12, y + 52); });
-          let y = 340;
-          for (const s of (tr.services || []).slice(0, 8)) {
-            rrect(c, 26, y, W - 52, 56, 10, '#0c1520', '#172433', 2);
-            c.fillStyle = C.COLORS[C.cardById(s.card)?.category] || '#30363d'; c.fillRect(34, y + 10, 6, 36);
-            lines(c, `${s.provider} ${s.plan || ''}`, 52, y + 25, W - 200, 22, 1, FONT(21, true), '#e6edf3');
-            lines(c, `${C.cardName(s.card)}${s.limits ? ' · ' + s.limits : ''}`, 52, y + 46, W - 200, 20, 1, FONT(16), '#6e7f99');
-            c.font = FONT(22, true); c.fillStyle = '#e6edf3'; c.textAlign = 'right'; c.fillText(money(s.priceUsd), W - 40, y + 36); c.textAlign = 'left';
-            y += 64;
-          }
-          (tr.notes || []).slice(0, 3).forEach(nt => { y += lines(c, '• ' + nt, 30, y + 22, W - 60, 24, 2, FONT(18), '#93a4b8') * 24 + 4; });
-          c.font = FONT(20, true); c.fillStyle = on ? HUD : '#6e8fa9'; c.textAlign = 'center'; c.fillText(on ? 'This tier goes into the build prompt' : 'Tap to choose this tier', W / 2, H - 26); c.textAlign = 'left';
-        }, { color: col, delay: i * 0.12, onClick: () => X.chooseTier(tr.id), px: 768 });
-        t.sel = on; t.redraw(); place(t.mesh, a, 1.9, 1.55); tiles.push(t);
-        // башня цены: высота ~ log(цена)
-        const hgt = 0.08 + 0.9 * Math.log10(1 + (tr.monthlyUsd || 0)) / Math.log10(1 + Math.max(10, maxUsd));
-        const tw = new THREE.Group(); place(tw, a, 1.9, 0);
-        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, hgt, 32, 1, true), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.18, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-        cyl.position.y = hgt / 2; tw.add(cyl);
-        const ring = new THREE.Mesh(new THREE.RingGeometry(0.15, 0.17, 48), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
-        ring.rotation.x = -Math.PI / 2; ring.position.y = 0.01; tw.add(ring);
-        const top = new THREE.Mesh(new THREE.RingGeometry(0.0, 0.11, 32), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
-        top.rotation.x = -Math.PI / 2; top.position.y = hgt; tw.add(top);
-        tw.userData = { cyl, ring, top, hgt, t: -i * 0.15 }; cyl.scale.y = 0.001; G.add(tw); towers.push(tw);
-      });
+      fade(k) { for (const m of this.mats) m.opacity = k; }
+      enter(dt) { if (this.t >= 1) return 1; this.t += dt / 0.42; const k = ease(Math.max(0, Math.min(1, this.t))); this.fade(k); return k; }
+      dispose() {
+        this.grp.parent?.remove(this.grp);
+        this.grp.traverse(o => { o.geometry?.dispose(); if (o.material) { o.material.map?.dispose(); o.material.dispose(); } });
+      }
+    }
+
+    // ---- flat information rectangle ----
+    class Pane extends Base {
+      constructor(sp, w, h, delay) {
+        super(sp, w, h, delay);
+        this.mesh = mkPlane(w, h); this.mesh.userData.tile = this; this.mesh.material.opacity = 0; this.mats.push(this.mesh.material); this.body.add(this.mesh); this.redraw();
+      }
+      redraw() {
+        const sp = this.sp, c = begin(this.mesh, this.w, this.h), W = this.w * LU, H = this.h * LU, col = sp.color || '#5b6b80', act = !!sp.active, hov = this.hover && !!this.fn;
+        rrect(c, 1.5, 1.5, W - 3, H - 3, 12, act ? '#102033' : hov ? '#101b29' : '#0c141f', act ? col : hov ? '#3a5372' : '#1d2b3d', act ? 3 : 1.5);
+        rrect(c, 14, 18, 5, H - 36, 2.5, col);
+        const x = 34, mw = W - x - 22; let y = 30;
+        if (sp.badge) { c.font = FONT(20, true); const bw = c.measureText(sp.badge).width + 24; rrect(c, W - bw - 16, 14, bw, 32, 9, sp.badgeColor || '#30363d'); c.fillStyle = '#0b0f17'; c.fillText(sp.badge, W - bw - 4, 37); }
+        if (sp.label) { c.font = FONT(22, true); c.fillStyle = '#8fa1b8'; c.fillText(String(sp.label).slice(0, Math.floor(mw / 11)), x, y + 8); y += 18; }
+        if (sp.small) { c.font = FONT(26, true, sp.mono); c.fillStyle = act ? '#ffffff' : '#c9d1d9'; c.textBaseline = 'middle'; c.fillText(String(sp.title || sp.text || '').slice(0, Math.floor(mw / 13)), x, H / 2 + 1); c.textBaseline = 'alphabetic'; return this.done(); }
+        const reserve = sp.bar ? 52 : sp.chart ? 0 : 16;
+        if (sp.title) {
+          let fs = sp.titleSize || 38; c.font = FONT(fs, true, sp.mono);
+          while (fs > Math.max(20, (sp.titleSize || 38) * 0.6) && c.measureText(sp.title).width > mw) { fs -= 2; c.font = FONT(fs, true, sp.mono); }
+          const n = lines(c, sp.title, x, y + fs + 4, mw, Math.round(fs * 1.15), sp.chart || sp.bar ? 1 : 2, FONT(fs, true, sp.mono), '#ffffff'); y += fs * 1.15 * n + 10;
+        }
+        if (sp.text) { const fs = sp.textSize || 26, room = Math.max(1, Math.floor((H - y - reserve) / (fs * 1.32))); const n = lines(c, sp.text, x, y + fs - 4, mw, Math.round(fs * 1.32), room, FONT(fs, false, sp.mono), '#dbe3ee'); y += n * fs * 1.32 + 6; }
+        if (sp.sub) { const fs = 22; String(sp.sub).split('\n').forEach(ln => { const room = Math.floor((H - y - reserve) / (fs * 1.3)); if (room < 1) return; y += lines(c, ln, x, y + fs - 4, mw, Math.round(fs * 1.3), room, FONT(fs, false, sp.mono), '#93a4b8') * fs * 1.3; }); }
+        if (sp.bar) { rrect(c, x, H - 36, mw, 12, 6, '#1a2736'); rrect(c, x, H - 36, Math.max(12, mw * Math.min(100, Math.max(0, sp.bar.pct)) / 100), 12, 6, sp.bar.color); }
+        if (sp.chart && sp.chart.series.length > 1) this.chart(c, sp.chart, x, Math.max(y + 8, H * 0.4), W - 22, H - 24);
+        this.done();
+      }
+      chart(c, ch, x0, y0, x1, y1) {
+        const ser = [ch.series, ch.series2].filter(Boolean), cols = [ch.color, ch.color2], mx = Math.max(1, ...ser.flat()), n = ch.series.length;
+        c.lineWidth = 1; c.strokeStyle = '#1a2736';
+        for (const f of [0, 0.5, 1]) { const yy = y1 - (y1 - y0 - 18) * f - 2; c.beginPath(); c.moveTo(x0, yy); c.lineTo(x1, yy); c.stroke(); }
+        c.font = FONT(18, false); c.fillStyle = '#6e7f99'; c.fillText(`max ${Math.round(mx)}${ch.unit || ''}`, x0, y0 + 10);
+        ser.forEach((arr, k) => {
+          const px = i => x0 + (x1 - x0 - 10) * i / (n - 1), py = v => y1 - 4 - (y1 - y0 - 24) * v / mx;
+          if (ser.length === 1) { c.beginPath(); arr.forEach((v, i) => i ? c.lineTo(px(i), py(v)) : c.moveTo(px(i), py(v))); c.lineTo(px(n - 1), y1 - 4); c.lineTo(px(0), y1 - 4); c.closePath(); c.fillStyle = cols[0] + '24'; c.fill(); }
+          c.beginPath(); arr.forEach((v, i) => i ? c.lineTo(px(i), py(v)) : c.moveTo(px(i), py(v))); c.lineWidth = 3; c.lineJoin = 'round'; c.strokeStyle = cols[k]; c.stroke();
+          const lx = px(arr.length - 1), ly = py(arr[arr.length - 1]); c.beginPath(); c.arc(lx, ly, 6, 0, 7); c.fillStyle = cols[k]; c.fill(); c.lineWidth = 3; c.strokeStyle = '#0c141f'; c.stroke();
+        });
+        if (ch.names) { let lx = x1 - 6; c.font = FONT(20, true); [...ch.names].reverse().forEach((nm, ri) => { const k = ch.names.length - 1 - ri, tw = c.measureText(nm).width; lx -= tw; c.fillStyle = '#c9d1d9'; c.fillText(nm, lx, y0 + 10); lx -= 22; c.fillStyle = cols[k]; c.fillRect(lx, y0 + 1, 14, 4); c.fillRect(lx, y0 + 1, 14, 4); lx -= 22; }); }
+      }
+      done() { this.mesh.userData.tex.needsUpdate = true; }
+      update(dt) {
+        const k = this.enter(dt), zt = this.sp.active ? 0.014 : this.hover && this.fn ? 0.007 : 0;
+        this.zk += (zt - this.zk) * Math.min(1, dt * 12); this.body.position.z = (1 - k) * -0.07 + this.zk;
+        if (this.hover !== this.hv) { this.hv = this.hover; if (this.fn) this.redraw(); }
+      }
+    }
+
+    // ---- raised 3D button: rounded slab (real depth) + a face that lifts on hover and sinks when pressed ----
+    class Button extends Base {
+      constructor(sp, w, h, delay) {
+        super(sp, w, h, delay);
+        this.r = Math.min(h * 0.3, 0.032); this.D = 0.018; this.d = 0.018; this.press = 0;
+        const s = new THREE.Shape(), x = -w / 2, y = -h / 2, r = this.r, st = 0.04, ln = (x0, y0, x1, y1) => { const n = Math.max(1, Math.ceil(Math.abs(x1 - x0) / st)); for (let i = 1; i <= n; i++) s.lineTo(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n); };
+        s.moveTo(x + r, y); ln(x + r, y, x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r); s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ln(x + w - r, y + h, x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r); s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y);
+        this.slabMat = new THREE.MeshBasicMaterial({ color: 0x222222, transparent: true, opacity: 0 }); const pts = s.getPoints(6), np = pts.length, pos = new Float32Array(np * 2 * 3), idx = [];
+        pts.forEach((q, i) => { pos[i * 6] = q.x; pos[i * 6 + 1] = q.y; pos[i * 6 + 3] = q.x; pos[i * 6 + 4] = q.y; pos[i * 6 + 5] = 1; });
+        for (let i = 0; i < np; i++) { const j = (i + 1) % np; idx.push(i * 2, i * 2 + 1, j * 2, i * 2 + 1, j * 2 + 1, j * 2); }
+        const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); sg.setIndex(idx); this.slabMat.side = THREE.DoubleSide; this.slab = new THREE.Mesh(sg, this.slabMat);
+        { const arr = sg.attributes.position.array; this.ox = Float32Array.from({ length: arr.length / 3 }, (_, i) => arr[i * 3]); this.oz = Float32Array.from({ length: arr.length / 3 }, (_, i) => arr[i * 3 + 2]); } this.setDepth(this.d);
+        this.mesh = mkPlane(w - 0.003, h - 0.003); this.mesh.userData.tile = this; this.mesh.material.opacity = 0; Object.assign(this.mesh.material, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); this.mesh.renderOrder = 2; this.slab.renderOrder = 1;
+        this.mats.push(this.slabMat, this.mesh.material); this.body.add(this.slab, this.mesh); this._click = () => { if (!this.fn) return; this.press = 0.16; this.fn(); this.redraw(); };
+        this.redraw();
+      }
+      setDepth(d) { const a = this.slab.geometry.attributes.position, arr = a.array; for (let i = 0; i < this.ox.length; i++) { const x = this.ox[i]; arr[i * 3] = R * Math.sin(x / R); arr[i * 3 + 2] = this.oz[i] * d + cz(x); } a.needsUpdate = true; this.slab.geometry.computeBoundingSphere?.(); this.dd = d; }
+      target() { const sp = this.sp; if (sp.disabled) return 0.003; if (this.press > 0 || (sp.active && sp.rail)) return 0.005; return this.hover ? 0.03 : this.D; }
+      redraw() {
+        const sp = this.sp, W = (this.w - 0.003) * LU, H = (this.h - 0.003) * LU, role = ROLE[sp.role] || ROLE.neutral, dis = !!sp.disabled, hov = this.hover && !dis, down = this.press > 0 || (sp.active && sp.rail);
+        const base = dis ? '#2b3547' : hov ? shade(role.b, 0.14) : down ? shade(role.b, -0.08) : role.b, c = begin(this.mesh, this.w - 0.003, this.h - 0.003), r = this.r * LU;
+        const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, dis ? '#303b4e' : shade(base, down ? 0.04 : 0.16)); g.addColorStop(0.55, base); g.addColorStop(1, shade(base, -0.12));
+        rrect(c, 1.5, 1.5, W - 3, H - 3, r, g, shade(base, -0.38), 2.5);
+        if (!dis && !down) { c.beginPath(); c.moveTo(r, 5); c.lineTo(W - r, 5); c.lineWidth = 2.5; c.strokeStyle = 'rgba(255,255,255,0.32)'; c.stroke(); }
+        let fs = Math.min(H * 0.4, 34); c.font = FONT(fs, true); while (fs > 16 && c.measureText(sp.title).width > W - 28) { fs -= 1; c.font = FONT(fs, true); }
+        c.fillStyle = dis ? '#9aa8bc' : role.t; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(sp.title, W / 2, H / 2 + 2); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+        if (sp.active && sp.rail) { c.fillStyle = 'rgba(255,255,255,0.9)'; rrect(c, W * 0.3, H - 15, W * 0.4, 4, 2, 'rgba(255,255,255,0.9)'); }
+        this.slabMat.color.set(dis ? '#141b27' : shade(role.b, -0.52)); this.mesh.userData.tex.needsUpdate = true;
+      }
+      update(dt) {
+        const k = this.enter(dt);
+        if (this.press > 0) { this.press -= dt; if (this.press <= 0) this.redraw(); }
+        this.d += (this.target() - this.d) * Math.min(1, dt * 16);
+        if (Math.abs((this.dd ?? -1) - this.d) > 2e-4) this.setDepth(Math.max(0.001, this.d)); this.mesh.position.z = this.d + 0.002; this.body.position.z = (1 - k) * -0.07;
+        if (this.hover !== this.hv) { this.hv = this.hover; this.redraw(); }
+      }
+    }
+
+    const sigOf = sp => JSON.stringify([sp.kind, sp.title, sp.text, sp.sub, sp.label, sp.badge, sp.badgeColor, sp.color, sp.bar, sp.active, sp.chart, sp.dim, sp.role, sp.disabled, sp.mono, sp.small, !!sp.click]);
+    const pos = sp => { const x = (sp.col + sp.w / 2 - 4) * UW, y = TOP - (sp.row + sp.h / 2) * UH; return [x / R, y]; };
+    function clearTubes() { for (const o of tubes.splice(0)) { G.remove(o); o.geometry.dispose(); o.material.dispose?.(); } }
+    function rebuild() {
+      const S = X.dvScene ? X.dvScene() : { tiles: [], edges: [] }, keep = new Set(), at = new Map();
+      for (const sp of S.tiles) {
+        const w = sp.w * UW - GAP, h = sp.h * UH - GAP, k = `${sp.kind}:${sp.key}|${w.toFixed(2)}x${h.toFixed(2)}`, [a, y] = pos(sp);
+        keep.add(k); let it = items.get(k); const sg = sigOf(sp);
+        if (!it) { it = sp.kind === 'btn' ? new Button(sp, w, h, 0.02 * (sp.col + sp.row * 1.5)) : new Pane(sp, w, h, 0.02 * (sp.col + sp.row * 1.5)); it.sig = sg; items.set(k, it); G.add(it.grp); }
+        else if (it.sig !== sg) { it.sig = sg; it.sp = sp; it.redraw(); } else it.sp = sp;
+        it.fn = sp.click ? () => X.act(sp.click) : null;
+        it.onClick = it.fn ? (it._click || (() => { it.fn(); })) : null;
+        place(it.grp, a, R, y); at.set(sp.key, it.grp.position.clone());
+      }
+      for (const [k, it] of items) if (!keep.has(k)) { it.dispose(); items.delete(k); }
+      const sig = JSON.stringify(S.edges) + [...at.values()].map(v => v.x.toFixed(2) + v.y.toFixed(2)).join();
+      if (sig !== edgeSig) {
+        edgeSig = sig; clearTubes();
+        for (const [fa, fb] of S.edges) {
+          const A = at.get(fa), B = at.get(fb); if (!A || !B) continue;
+          const m = new THREE.Mesh(new THREE.TubeGeometry(new FlowCurve(A.clone().multiplyScalar(0.985), B.clone().multiplyScalar(0.985), 0.12), 24, 0.004, 5, false), createFlowMaterial(0x5ee7ff));
+          G.add(m); tubes.push(m);
+        }
+      }
     }
     function update(dt, time) {
-      tiles.forEach(t => t.update(dt, time));
-      towers.forEach((tw, i) => {
-        const u = tw.userData; if (u.t < 1) { u.t += dt / 1.1; const k = easeOutBack(Math.max(0, Math.min(1, u.t))); u.cyl.scale.y = Math.max(0.001, k); u.cyl.position.y = u.hgt * k / 2; u.top.position.y = u.hgt * k; }
-        u.ring.rotation.z = time * 0.6 + i; u.ring.material.opacity = 0.5 + 0.3 * Math.sin(time * 2 + i);
-      });
+      items.forEach(t => t.update(dt, time));
+      for (const m of tubes) { const u = m.material.uniforms; if (u) { u.time.value = time; u.opacity.value = 0.9; } }
     }
-    return { G, rebuild, update, targets: () => tiles.filter(t => t.onClick).map(t => t.mesh), tiles };
+    return { G, rebuild, update, targets: () => [...items.values()].filter(t => t.onClick).map(t => t.mesh), get tiles() { return [...items.values()]; } };
   })();
 
   // =====================================================================

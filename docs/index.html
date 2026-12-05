@@ -165,9 +165,10 @@ code.i{font:13px ui-monospace,Consolas,monospace;background:rgba(255,255,255,.07
     <p class="lead">Say an idea. AI agents design the architecture, write the code with Claude and deploy it to your own server, and you see and control every step. On the PC or in a VR headset.</p>
     <div class="cta">
       <a class="btn pri" href="https://github.com/Drag-GameStudio/immersa/releases/latest/download/Immersa-Setup.exe"><svg><use href="#i-dl"/></svg>Download via .exe</a>
+      <a class="btn sec" href="https://github.com/Drag-GameStudio/immersa/releases/latest/download/Immersa-Portable.zip"><svg><use href="#i-dl"/></svg>Portable .zip</a>
       <a class="btn sec" href="immersa-setup.bat" download><svg><use href="#i-dl"/></svg>Download via .bat</a>
     </div>
-    <div class="cta-note"><b>.exe</b>: a ready program with a shortcut, no setup needed. <b>.bat</b>: source code and all dependencies, installed for you. Windows 10/11. <a href="https://github.com/Drag-GameStudio/immersa" style="color:var(--acc2)">View on GitHub</a></div>
+    <div class="cta-note"><b>.exe</b>: installer, opens as a normal app window. <b>.zip</b>: portable, unzip and run (console version included). <b>.bat</b>: source code and all dependencies, installed for you. Windows 10/11. <a href="https://github.com/Drag-GameStudio/immersa" style="color:var(--acc2)">View on GitHub</a></div>
     <div class="cmd">
       <label for="cmd">Or paste this into PowerShell</label>
       <div class="box"><code id="cmd">powershell -ExecutionPolicy Bypass -c "irm <b>https://raw.githubusercontent.com/Drag-GameStudio/immersa/main/docs/setup.ps1</b> | iex"</code>
@@ -225,12 +226,17 @@ code.i{font:13px ui-monospace,Consolas,monospace;background:rgba(255,255,255,.07
 <section id="install"><div class="wrap two">
   <div>
     <span class="eyebrow">Install</span>
-    <h2>Two ways. Both one click.</h2>
-    <p class="sub" style="margin-bottom:22px">Pick what suits you. Both install what Immersa needs and add a shortcut.</p>
+    <h2>Three ways. Pick one.</h2>
+    <p class="sub" style="margin-bottom:22px">Same Immersa in all three. Choose how you want to get it.</p>
     <div class="panel" style="margin-bottom:14px">
       <h3>Download via .exe <span style="color:var(--acc2);font-size:13px">recommended</span></h3>
-      <p style="color:var(--mut);font-size:14px;margin:6px 0 14px"><code class="i">Immersa-Setup.exe</code>: a normal Windows installer. No admin rights to install, Start menu and desktop shortcut, uninstall from Settings → Apps. Python is built in, nothing else to set up.</p>
+      <p style="color:var(--mut);font-size:14px;margin:6px 0 14px"><code class="i">Immersa-Setup.exe</code>: a normal Windows installer. Immersa opens in its own window, no console and no browser. No admin rights to install, Start menu and desktop shortcut, uninstall from Settings → Apps. Python is built in.</p>
       <a class="btn pri" href="https://github.com/Drag-GameStudio/immersa/releases/latest/download/Immersa-Setup.exe"><svg><use href="#i-dl"/></svg>Download via .exe</a>
+    </div>
+    <div class="panel" style="margin-bottom:14px">
+      <h3>Portable .zip <span style="color:var(--mut);font-size:13px">no install</span></h3>
+      <p style="color:var(--mut);font-size:14px;margin:6px 0 14px"><code class="i">Immersa-Portable.zip</code>: unzip anywhere and run. <code class="i">Immersa.exe</code> opens the app window; <code class="i">Immersa-cli.exe</code> runs the server in a console (like the .bat, handy for logs and servers). Nothing is written to Program Files or the registry.</p>
+      <a class="btn sec" href="https://github.com/Drag-GameStudio/immersa/releases/latest/download/Immersa-Portable.zip"><svg><use href="#i-dl"/></svg>Download portable .zip</a>
     </div>
     <div class="panel">
       <h3>Download via .bat <span style="color:var(--mut);font-size:13px">source code and dependencies</span></h3>
@@ -272,7 +278,7 @@ code.i{font:13px ui-monospace,Consolas,monospace;background:rgba(255,255,255,.07
   <details><summary>Where do my projects and keys live?</summary><p>On your PC only. The database, chats, keys and server credentials are never committed to Git and never sent anywhere except the server you deploy to.</p></details>
   <details><summary>Can Claude break my server?</summary><p>Server actions go through a guarded command that allows only safe operations on the current project, and only when you asked for a deploy. You see what changed before shipping, and a failed update rolls back automatically.</p></details>
   <details><summary>Does it work with an existing project?</summary><p>Yes. Import a folder, even read-only, and Immersa maps its services, routes, imports and logic so you can find your way around fast.</p></details>
-  <details><summary>How do I remove Immersa?</summary><p>Installed with the .exe: Settings → Apps → Immersa → Uninstall (it asks whether to delete your chats and keys). Installed with the .bat: run <code>uninstall.bat</code> in the Immersa folder. It removes Immersa and only the programs its installer added. Anything that was already on your PC stays, and your projects and servers are never deleted. Python packages live in a private <code>.venv</code> inside the Immersa folder, never in your system Python.</p></details>
+  <details><summary>How do I remove Immersa?</summary><p>Installed with the .exe: Settings → Apps → Immersa → Uninstall (it asks whether to delete your chats and keys). Portable .zip: delete the folder (your data is in %LOCALAPPDATA%\Immersa). Installed with the .bat: run <code>uninstall.bat</code> in the Immersa folder. It removes Immersa and only the programs its installer added. Anything that was already on your PC stays, and your projects and servers are never deleted. Python packages live in a private <code>.venv</code> inside the Immersa folder, never in your system Python.</p></details>
   <details><summary>Windows says “protected your PC” or an antivirus complains. Is it safe?</summary><p>The files are new and not yet signed with a paid publisher certificate, so Windows SmartScreen warns about any unknown program. Click <b>More info → Run anyway</b>. Everything is open source: you can read the code on GitHub, or use the .bat version, which downloads and runs the readable source. The installer is built automatically on GitHub from that same code.</p></details>
   <details><summary>Mac or Linux?</summary><p>The installer and the setup script are for Windows. The code is Python and web, and other systems are on the roadmap.</p></details>
 </div></section>
