@@ -1,5 +1,7 @@
 # Immersa installer: puts everything Immersa needs on this PC. Safe to run again - it only adds what is missing.
 # Python 3.12, Git, Node.js LTS, Docker Desktop (+ WSL 2), OpenSSH client, Claude Code, Python packages, firewall rule.
+# -Auto: called by the one-click setup (no pause at the end).
+param([switch]$Auto)
 $ErrorActionPreference = 'Continue'
 Set-Location -LiteralPath $PSScriptRoot
 $Host.UI.RawUI.WindowTitle = 'Immersa - installer'
@@ -111,4 +113,5 @@ if ($problems.Count) { Say "Done with $($problems.Count) problem(s):" 'Yellow'; 
 else { Say 'Everything is installed.' 'Green' }
 if ($reboot) { Say 'Restart the computer once (WSL / Docker were just installed), then run start.bat.' 'Yellow' }
 else { Say 'Now run start.bat.' 'Green' }
-Read-Host "`nPress Enter to close"
+if (-not $Auto) { Read-Host "`nPress Enter to close" }
+if ($reboot) { exit 3010 }

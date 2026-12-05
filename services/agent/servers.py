@@ -86,7 +86,7 @@ def _sdir(sid: str) -> Path:
 
 
 def _key(s: dict) -> Path:
-    return Path(s.get("keyPath") or _sdir(s["id"]) / "id_ed25519")
+    return Path(O.rebase(s.get("keyPath")) or _sdir(s["id"]) / "id_ed25519")
 
 
 def _opts(s: dict, key: bool = True, strict: bool = True) -> list[str]:

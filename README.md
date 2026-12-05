@@ -84,6 +84,14 @@ Voice input uses Gemini speech-to-text (optional, free key).
 
 ## Install
 
+**One click:** download [`immersa-setup.bat`](https://drag-gamestudio.github.io/immersa/immersa-setup.bat) from the [website](https://drag-gamestudio.github.io/immersa/) and double-click it. It installs Git, downloads Immersa to `%USERPROFILE%\Immersa`, runs the installer below, adds a desktop shortcut and starts Immersa. In PowerShell the same thing is:
+
+```
+powershell -ExecutionPolicy Bypass -c "irm https://drag-gamestudio.github.io/immersa/setup.ps1 | iex"
+```
+
+**By hand:**
+
 1. Download or clone this repository.
 2. Run **`install.bat`** once and click **Yes** in the Windows admin prompt. It installs only what is missing:
    - Python 3.12, Git, Node.js LTS
@@ -154,7 +162,7 @@ shared/              config and helpers used by all services
 tools/               immersa-devops: the command Claude uses for deploy operations
 web-src/             UI source (React, Three.js / WebXR)
 web/                 built UI served by the gateway
-docs/                images for this README
+docs/                website (GitHub Pages), one-click setup, images for this README
 ```
 
 ## Where your data lives (never committed)

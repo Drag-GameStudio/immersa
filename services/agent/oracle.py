@@ -37,11 +37,27 @@ class OracleError(RuntimeError):
 
 
 # ---------------- состояние ----------------
+def rebase(p: str | None) -> str | None:
+    """A path saved before Immersa's folder was moved or renamed: point it into the current data folder."""
+    if not p or Path(p).exists():
+        return p
+    parts = list(Path(str(p).replace("\\", "/")).parts)
+    for i in range(len(parts) - 1, -1, -1):
+        if parts[i] == "data":
+            q = DATA.joinpath(*parts[i + 1:])
+            return str(q) if q.exists() or q.parent.exists() else p
+    return p
+
+
 def state() -> dict:
     try:
-        return json.loads(STATE.read_text(encoding="utf-8"))
+        s = json.loads(STATE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    for k in ("key", "known"):
+        if s.get(k):
+            s[k] = rebase(s[k])
+    return s
 
 
 def save_state(**kv) -> dict:
