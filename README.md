@@ -68,6 +68,12 @@ Voice input uses Gemini speech-to-text (optional, free key).
 
 - **Script first, AI at the decision points.** Detection, checks and bookkeeping are plain code. The model is called only to plan, write code or judge, and judging passes run without tools on a lighter model to save tokens.
 - **Hard boundaries.** A server guard blocks server-changing actions unless the user asked for them. On the server, Claude can act only through the `immersa-devops` command (`tools/`), which allows only safe operations on the current project.
+- **Token economy without losing quality.**
+  - Each approved plan is sized (plain code first, a tiny Haiku call only when unclear). Small and medium plans run on Sonnet; big, risky or unclear ones go to the strongest model, and **Run with strongest model** forces it.
+  - The thinking budget follows the task size, and big tasks are never capped.
+  - Before a task, Immersa picks the files that most likely matter from the code map and the Logic world, so Claude opens them directly instead of searching the project.
+  - Long chats are compacted into a detailed handoff summary at 80k tokens.
+  - A meter in the chat shows the tokens spent today.
 - **Structured outputs.** Plans and verdicts come back as JSON blocks that are validated before they are applied.
 - **Hygiene in three layers.**
   1. Every coding prompt tells Claude to remove what it replaces and leave no temp or backup files.

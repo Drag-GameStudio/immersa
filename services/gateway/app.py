@@ -425,7 +425,12 @@ async def implement(pid: str):
 @app.post("/api/p/{pid}/approve")
 async def approve(pid: str, request: Request):
     b = await request.json()
-    return await call("agent", "POST", "/runs", json={"pid": pid, "kind": "approve", "planId": b.get("planId")})
+    return await call("agent", "POST", "/runs", json={"pid": pid, "kind": "approve", "planId": b.get("planId"), "strong": bool(b.get("strong"))})
+
+
+@app.get("/api/usage")
+async def usage(pid: str | None = None):
+    return await call("agent", "GET", "/usage" + (f"?pid={pid}" if pid else ""))
 
 
 @app.post("/api/p/{pid}/reject")

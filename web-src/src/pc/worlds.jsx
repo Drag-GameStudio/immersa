@@ -192,6 +192,8 @@ export function PlanActions({ planId }) {
     <div className="plan-actions">
       <button className="pri glow" disabled={!!state.busy} onClick={() => C.approvePlan().catch(fail(toast))}>Run plan</button>
       <button onClick={() => C.rejectPlan().catch(fail(toast))}>Cancel</button>
+      <button className="ghost-btn" disabled={!!state.busy} title="Immersa picks the model by task size: Sonnet for small and medium tasks, the strongest model for big or risky ones. Press this to always use the strongest model for this plan."
+        onClick={() => C.approvePlan(true).catch(fail(toast))}>Run with strongest model</button>
       <span className="muted">or tell Claude in the chat what to change</span>
     </div>
   );

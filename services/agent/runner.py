@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from shared.client import activity, call, publish
+from . import economy as EC
 from shared.config import CLAUDE_CMD, CLAUDE_EXTRA, FULL_ACCESS, HOME, IS_WIN, LOGS, SESSION_RESET_TOKENS
 from shared.util import stamp
 
@@ -89,8 +90,14 @@ def kill_tree(proc: subprocess.Popen) -> None:
         proc.terminate()
 
 
+def _think(edits: str, level: str | None) -> dict:
+    cap = EC.thinking_cap(edits, level)
+    return {"MAX_THINKING_TOKENS": cap} if cap else {}
+
+
 async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, model: str | None = None, session: bool = True,
-                     cwd: str | None = None, tools: list[str] | None = None, env: dict | None = None, _retried: bool = False) -> str:
+                     cwd: str | None = None, tools: list[str] | None = None, env: dict | None = None, level: str | None = None,
+                     _retried: bool = False) -> str:
     """model — псевдоним модели Claude Code (sonnet/opus/haiku; пусто — модель по умолчанию).
     session=False — отдельная короткая сессия (задачам «на чтение» не нужна вся переписка: в разы меньше токенов)."""
     pid, kind, title = run.pid, run.kind, run.title
@@ -109,7 +116,7 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
     q: asyncio.Queue = asyncio.Queue()
     try:
         proc = subprocess.Popen(args, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                env={**os.environ, "PYTHONIOENCODING": "utf-8", **({"MAX_THINKING_TOKENS": "8000"} if edits in ("read", "none") else {}), **(env or {})},
+                                env={**os.environ, "PYTHONIOENCODING": "utf-8", **_think(edits, level), **(env or {})},
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except OSError as e:
         log.close()
@@ -220,10 +227,11 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
         await call("projects", "PATCH", f"/projects/{pid}", json={"clearSession": True})
         await activity(pid, kind, "info", "previous session not found — starting a new one")
         project = {**project, "sessionId": None}
-        return await run_claude(run, project, prompt, edits, model=model, session=session, cwd=cwd, tools=tools, env=env, _retried=True)
+        return await run_claude(run, project, prompt, edits, model=model, session=session, cwd=cwd, tools=tools, env=env, level=level, _retried=True)
     if bad_model and not _retried:  # модель недоступна на этом тарифе — повторяем с моделью по умолчанию
         await activity(pid, kind, "info", f"model “{model}” is unavailable — using the default model")
-        return await run_claude(run, project, prompt, edits, model=None, session=session, cwd=cwd, tools=tools, env=env, _retried=True)
+        return await run_claude(run, project, prompt, edits, model=None, session=session, cwd=cwd, tools=tools, env=env, level=level, _retried=True)
+    EC.record(pid, kind, run.usage)  # token meter
     # сколько контекста занято (индикатор в чате) и, если переписка разрослась, — сжатие в выжимку и новая сессия
     if session and run.usage.get("in"):
         await set_ctx(pid, run.usage["in"])
@@ -239,10 +247,11 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
 
 
 COMPACT_PROMPT = """Write a HANDOFF SUMMARY of this entire conversation so a brand-new session can continue seamlessly without the history.
-Include, tersely and concretely (max ~500 words, plain text, no preamble):
-- the product goal and the user's stated preferences / conventions;
+Include, tersely and concretely (max ~800 words, plain text, no preamble):
+- the product goal and the user's stated preferences / conventions (quote the user's exact wording for anything he insisted on);
 - decisions already made (stack, architecture, deploy target) and why;
-- what has been built or changed so far (key files, modules, endpoints);
+- what has been built or changed so far: exact file paths, modules, endpoints, env variable names;
+- anything tried that did NOT work, so it is not repeated;
 - known problems, open questions and the next steps.
 Reply with the summary only."""
 

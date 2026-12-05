@@ -134,17 +134,34 @@ export function ChatPanel({ dock }) {
   );
 }
 
+/** Tokens spent today (this project / all projects). Refreshes after every run. */
+function UsageMeter() {
+  useCoreEvents('busy');
+  const [u, setU] = useState(null);
+  useEffect(() => { if (!state.busy) C.usage().then(setU).catch(() => {}); }, [state.busy, state.current]); // eslint-disable-line react-hooks/exhaustive-deps
+  const t = u?.today; if (!t || !t.runs) return null;
+  const k = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1000 ? Math.round(n / 1000) + 'k' : String(n);
+  const pr = u.project || { in: 0, out: 0, runs: 0 }, last = t.last;
+  const models = Object.entries(t.byModel || {}).map(([m, n]) => `${m} ${k(n)}`).join(' · ');
+  return (
+    <div className="usage" title={`Today, all projects: ${t.runs} runs, ${k(t.in)} in / ${k(t.out)} out${t.cost ? ` (≈ $${t.cost} at API prices)` : ''}\nBy model: ${models}\nThis project today: ${pr.runs} runs, ${k(pr.in + pr.out)} tokens\nLast run: ${last ? `${last.kind}, ${k(last.in + last.out)} tokens` : '—'}\nLast 7 days: ${k((u.week?.in || 0) + (u.week?.out || 0))} tokens`}>
+      <span>today {k(pr.in + pr.out)}</span><small className="muted">/ all {k(t.in + t.out)}</small>
+    </div>
+  );
+}
+
 /** Сколько контекста занимает разговор с Claude; при сжатии показывает ход работы. */
 function CtxMeter() {
   useCoreEvents('project', 'busy');
   const c = state.project?.meta?.ctx;
-  if (!c || (!c.tokens && !c.compacting)) return null;
+  if (!c || (!c.tokens && !c.compacting)) return <UsageMeter />;
   const pct = Math.min(100, Math.round((c.tokens / (c.limit || 400000)) * 100)), k = n => (n >= 1000 ? Math.round(n / 1000) + 'k' : n);
   return (
     <div className={'ctx' + (c.compacting ? ' compacting' : pct >= 85 ? ' hot' : pct >= 60 ? ' mid' : '')}
       title={c.compacting ? 'Compacting the conversation: ' + (c.step || '…') : `The conversation uses ${k(c.tokens)} of ${k(c.limit)} tokens. Past that limit it is compacted into a short summary and continues in a fresh session.`}>
       <div className="ctx-bar"><i style={{ width: (c.compacting ? 100 : Math.max(2, pct)) + '%' }} /></div>
       <span>{c.compacting ? (c.step || 'Compacting…') : `${k(c.tokens)} / ${k(c.limit)}`}</span>
+      <UsageMeter />
     </div>
   );
 }

@@ -34,6 +34,7 @@ from . import servers as SV
 from . import memory as MEM
 from . import cleanup as CL
 from . import hygiene as HY
+from . import economy as EC
 from . import optimize as OP
 from . import scripted as SC
 from . import domains as DM
@@ -61,6 +62,7 @@ async def _tidy() -> None:
     try:
         ps = await _all_projects()
         done = await asyncio.to_thread(CL.tidy_files, {p["id"] for p in ps})
+        await asyncio.to_thread(EC.trim)  # token meter log: last 30 days only
         for p in ps:
             if "addons" in (p.get("meta") or {}):  # settings of the removed Add-ons feature
                 await set_meta(p["id"], "addons", None)
@@ -715,7 +717,7 @@ async def execute(run: Run, b: "RunIn") -> None:
             if paths:
                 ask += ("\n\n[The user attached " + str(len(paths)) + " photo(s). Open each with the Read tool and look at it before answering:\n"
                         + "\n".join("- " + x for x in paths) + "]")
-            res = await run_claude(run, p, plan_prompt(p, ask, b.cardId) + recent_chat(p), "read", model=FAST)
+            res = await run_claude(run, p, plan_prompt(p, ask, b.cardId) + await _hint(p, ask) + recent_chat(p), "read", model=FAST)
             display, blocks, errs, plan = extract_blocks(res)
             if plan or blocks:
                 if not plan:  # Claude сразу прислал изменения — превращаем их в план, применим после подтверждения
@@ -748,14 +750,17 @@ async def execute(run: Run, b: "RunIn") -> None:
                     raise ClaudeError("The project is read-only — allow editing in the Code world")
                 await commit(pid, "Before implementation (autosave)")
                 try:
-                    res = await run_claude(run, p, implement_prompt(p, pl, spec_text(p)), "edit", model=SMART, env=_chat_env(p))
+                    mdl, lvl = await _pick(run, p, pl, b.strong, default_large=True)
+                    res = await run_claude(run, p, implement_prompt(p, pl, spec_text(p)), "edit", model=mdl, level=lvl, env=_chat_env(p))
                 except ClaudeError as e:
                     await commit(pid, "Implementation interrupted: " + short(str(e)))
                     raise
                 await message(pid, "assistant", res or "Done", {"codeChanged": True}, run)
                 await commit(pid, f"Implementation: {short(res.splitlines()[0] if res else '') or 'code by Claude'}\n\n{res[:1500]}")
             else:
-                res = await run_claude(run, p, exec_prompt(p, pl), mode(p), model=FAST, env=_chat_env(p))  # архитектура: sonnet справляется
+                mdl, lvl = await _pick(run, p, pl, b.strong)
+                res = await run_claude(run, p, exec_prompt(p, pl) + await _hint(p, f"{pl.get('request', '')}\n{pl.get('plan', '')}"), mode(p),
+                                       model=mdl, level=lvl, env=_chat_env(p))
                 display, blocks, errs, _ = extract_blocks(res)
                 done = await apply_blocks(pid, blocks)
                 if errs:
@@ -854,9 +859,42 @@ async def execute(run: Run, b: "RunIn") -> None:
             t.add_done_callback(_tasks.discard)
 
 
+# ---------------- token economy (see economy.py) ----------------
+async def _hint(p: dict, text: str) -> str:
+    """Files that most likely matter, from the code map + Logic world — Claude opens them first instead of searching."""
+    if not p.get("codeFiles"):
+        return ""
+    try:
+        cm = await call("projects", "GET", f"/projects/{p['id']}/codemap", timeout=60)
+        return EC.files_hint(await asyncio.to_thread(EC.relevant_files, p, cm, text))
+    except Exception:  # noqa: BLE001 — a hint is optional
+        return ""
+
+
+async def _pick(run: Run, p: dict, pl: dict, strong: bool, default_large: bool = False) -> tuple[str | None, str]:
+    """Model for an approved plan. Quality first: anything big, risky or unclear goes to the strongest model."""
+    if strong:
+        level, why = "large", "you chose the strongest model"
+    else:
+        level, why = EC.plan_size(pl.get("plan") or "")
+        if level == "unclear":
+            try:
+                r = Run(p["id"], "router", "Sizing the task")
+                ans = await run_claude(r, p, EC.router_prompt(pl.get("request") or "", pl.get("plan") or ""), "none", model=LIGHT, session=False)
+                level, why = EC.parse_level(ans) or ("large", "could not size it — playing safe")
+            except ClaudeError:
+                level, why = "large", "could not size it — playing safe"
+        if default_large and level == "medium":
+            level = "large"  # building a whole app from the architecture: keep the strongest model unless it is clearly small
+    mdl = SMART if level == "large" else FAST
+    await activity(p["id"], run.kind, "info", f"model: {'strongest' if level == 'large' else 'Sonnet'} — {level} task ({why})")
+    return (mdl or None), level
+
+
 class RunIn(BaseModel):
     pid: str
     kind: str
+    strong: bool = False  # approve: the user asked for the strongest model
     text: str | None = None
     cardId: str | None = None
     planId: str | None = None
@@ -2125,6 +2163,13 @@ async def _hy_after(pid: str) -> None:
                 await message(pid, "system", f"Found {n} leftover(s) — see DevOps → Tidy")
     except Exception as e:  # noqa: BLE001  — hygiene must never break a task
         print(f"hygiene skipped: {e}", flush=True)
+
+
+@app.get("/usage")
+async def usage(pid: str | None = None):
+    """Token meter: today for this project and for all projects."""
+    return {"project": await asyncio.to_thread(EC.summary, pid, 1) if pid else None, "today": await asyncio.to_thread(EC.summary, None, 1),
+            "week": await asyncio.to_thread(EC.summary, None, 7)}
 
 
 @app.get("/hygiene/{pid}")

@@ -256,7 +256,8 @@ export const ago = ts => { const s = (Date.now() - ts) / 1000; return s < 60 ? '
 
 // ---------------- план, миры, импорт ----------------
 export const plan = () => state.project?.meta?.plan || null;
-export const approvePlan = () => api(`/api/p/${state.project.id}/approve`, { planId: plan()?.id });
+export const approvePlan = (strong = false) => api(`/api/p/${state.project.id}/approve`, { planId: plan()?.id, strong });
+export const usage = () => api('/api/usage' + (state.current ? `?pid=${state.current}` : ''));
 export const rejectPlan = () => api(`/api/p/${state.project.id}/reject`, {});
 export const runTask = kind => api(`/api/p/${state.project.id}/run/${kind}`, {});
 export const buildPrompt = () => api(`/api/p/${state.project.id}/prompt`, {});
