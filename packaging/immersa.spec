@@ -30,5 +30,5 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Immersa", console=True,
-          icon=str(ROOT / "docs" / "immersa.ico"), upx=False)
+          icon=str(ROOT / "docs" / "immersa.ico"), version=str(ROOT / "packaging" / "version_info.txt"), upx=False)
 coll = COLLECT(exe, a.binaries, a.datas, name="Immersa", upx=False)

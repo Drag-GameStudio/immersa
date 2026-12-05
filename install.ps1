@@ -53,6 +53,11 @@ function Need($cmd, $id, $name, [scriptblock]$test = $null) {
 }
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($Exe -and -not $isAdmin) {
+    # The Setup.exe itself runs without admin rights; installing Docker / OpenSSH / the firewall rule needs them, so ask here (a normal Windows prompt).
+    Say '  Windows will ask for permission to install the requirements...' 'Gray'
+    try { Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Exe', '-Auto'); exit } catch { Bad 'Administrator permission was not given - Git, Docker, the SSH client and the firewall rule were skipped. Run install.ps1 again as administrator to add them.' }
+}
 
 Say "`n=== Immersa installer ===`n" 'White'
 
