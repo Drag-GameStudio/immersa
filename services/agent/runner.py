@@ -18,6 +18,7 @@ from shared.client import activity, call, publish
 from . import economy as EC
 from shared.config import CLAUDE_CMD, CLAUDE_EXTRA, FULL_ACCESS, HOME, IS_WIN, LOGS, SESSION_RESET_TOKENS
 from shared.util import stamp
+from shared.winpath import claude_exe
 
 LEAD = "Follow the task given on stdin exactly."
 
@@ -111,7 +112,7 @@ def open_claude_login() -> bool:
     if time.time() - _login_at < 120:
         return False
     _login_at = time.time()
-    exe = shutil.which(CLAUDE_CMD) or CLAUDE_CMD
+    exe = claude_exe(CLAUDE_CMD)
     cmd = subprocess.list2cmdline([exe, "auth", "login"])
     try:
         if IS_WIN:
@@ -133,7 +134,7 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
     cwd = cwd or project["workDir"]
     if not Path(cwd).exists():
         raise ClaudeError(f"Project folder not found: {cwd}. If you moved it, choose the new location in ⚙ on the PC.")
-    exe = shutil.which(CLAUDE_CMD) or CLAUDE_CMD
+    exe = claude_exe(CLAUDE_CMD)
     args = [exe, "-p", LEAD, "--output-format", "stream-json", "--verbose",
             *(["--resume", project["sessionId"]] if session and project.get("sessionId") else []),
             *perm_args(edits, tools), *(["--model", model] if model else []), *CLAUDE_EXTRA]
@@ -149,7 +150,7 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except OSError as e:
         log.close()
-        await activity(pid, kind, "error", f"Could not start “{CLAUDE_CMD}”: {e}. Is Claude Code installed and signed in?")
+        await activity(pid, kind, "error", f"Could not start Claude Code ({exe}): {e}. Is it installed? Open a terminal, run `claude --version`, and if it works there, restart Immersa.")
         raise ClaudeError("Claude Code did not start: " + str(e))
     run.proc = proc
 
@@ -305,7 +306,7 @@ async def compact_session(run: Run, project: dict, sid: str, model: str | None, 
     await set_ctx(pid, before, True, "Summarizing…")
     summary = ""
     try:
-        exe = shutil.which(CLAUDE_CMD) or CLAUDE_CMD
+        exe = claude_exe(CLAUDE_CMD)
         args = [exe, "-p", LEAD, "--resume", sid, "--output-format", "json", "--permission-mode", "default",
                 "--allowedTools", "Read", "--disallowedTools", WRITE_TOOLS, *(["--model", model] if model else []), *CLAUDE_EXTRA]
         r = await asyncio.to_thread(lambda: subprocess.run(
@@ -333,7 +334,7 @@ async def ask_readonly(prompt: str, cwd: str, model: str | None = None, timeout:
     """One short read-only question to Claude Code about the project's code (Read/Grep/Glob only, no chat session, nothing is written)."""
     if not Path(cwd).is_dir():
         raise ClaudeError(f"Project folder not found: {cwd}")
-    exe = shutil.which(CLAUDE_CMD) or CLAUDE_CMD
+    exe = claude_exe(CLAUDE_CMD)
     args = [exe, "-p", LEAD, "--output-format", "json", "--permission-mode", "default",
             "--allowedTools", "Read,Grep,Glob", "--disallowedTools", WRITE_TOOLS, *(["--model", model] if model else []), *CLAUDE_EXTRA]
     try:

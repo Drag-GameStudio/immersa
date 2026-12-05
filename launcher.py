@@ -26,6 +26,7 @@ else:
     sys.path.insert(0, str(ROOT))
     os.environ["PYTHONPATH"] = str(ROOT) + os.pathsep + os.environ.get("PYTHONPATH", "")
 os.chdir(ROOT)
+import shared  # noqa: E402,F401  (installs the "no console window" patch for every child process)
 os.environ["PYTHONIOENCODING"] = "utf-8"
 os.environ["PYTHONUNBUFFERED"] = "1"
 
