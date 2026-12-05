@@ -215,25 +215,65 @@ export function createWorlds(X) {
   })();
 
   // =====================================================================
-  // DEVOPS: три уровня — башни цен
+  // DEVOPS: the selected section as a wall of 3D tiles (same look as the architecture); data and layout come from engine.js (dvScene)
   // =====================================================================
   const devops = (() => {
-    const G = groups.devops, tiles = [], towers = [];
-    function clear() {
-      tiles.splice(0).forEach(t => t.dispose());
-      towers.splice(0).forEach(o => { G.remove(o); o.traverse(x => { x.geometry?.dispose(); x.material?.dispose?.(); }); });
+    const G = groups.devops, tiles = new Map(), tubes = []; let edgeSig = '';
+    const UW = 0.40, UH = 0.30, GAP = 0.03, R = 2.1, TOP = 2.5, BASEW = 0.37;
+    function drawSpec(sp, uw) {
+      return (c, W0, H0) => {
+        c.save(); c.scale(1 / uw, 1 / uw); const W = W0 * uw, H = H0 * uw;
+        if (sp.dim) c.globalAlpha = 0.45;
+        if (sp.stripe) { c.fillStyle = sp.stripe; c.fillRect(0, 14, 9, H - 28); }
+        if (sp.small) {
+          c.font = FONT(sp.title.length > 14 ? 30 : 38, true); c.fillStyle = sp.active ? '#ffffff' : '#c9d1d9'; c.textAlign = 'center'; c.fillText(sp.title, W / 2, H / 2 + 13); c.textAlign = 'left'; c.restore(); return;
+        }
+        if (sp.label) { c.font = FONT(21, true); c.fillStyle = '#93a4b8'; c.fillText(String(sp.label).toUpperCase().slice(0, 46), 28, 44); }
+        if (sp.badge) { c.font = FONT(20, true); const bw = c.measureText(sp.badge).width + 26; rrect(c, W - bw - 22, 16, bw, 34, 10, sp.badgeColor || '#30363d'); c.fillStyle = '#0b0f17'; c.fillText(sp.badge, W - bw - 9, 40); }
+        let y = sp.label ? 52 : 28;
+        if (sp.title) { const fs = sp.titleSize || 36; c.font = FONT(fs, true, sp.mono); c.fillStyle = sp.color && sp.big ? sp.color : '#ffffff'; const n = lines(c, sp.title, 28, y + fs, W - 56, Math.round(fs * 1.15), sp.chart ? 1 : 2, FONT(fs, true, sp.mono), '#ffffff'); y += fs * 1.15 * n + 12; }
+        if (sp.text) { const fs = sp.textSize || 26; const room = Math.max(1, Math.floor((H - y - (sp.action ? 90 : 24)) / (fs * 1.3))); const n = lines(c, sp.text, 28, y + fs, W - 56, Math.round(fs * 1.3), room, FONT(fs, false, sp.mono), '#e6edf3'); y += fs * 1.3 * n + 8; }
+        if (sp.sub) { const fs = 21; const room = Math.max(1, Math.floor((H - y - (sp.action ? 90 : sp.bar ? 66 : 20)) / (fs * 1.3))); String(sp.sub).split('\n').forEach(line => { if (room <= 0) return; y += lines(c, line, 28, y + fs, W - 56, Math.round(fs * 1.3), Math.max(1, Math.min(room, 3)), FONT(fs, false, sp.mono), '#93a4b8') * fs * 1.3; }); }
+        if (sp.bar) { rrect(c, 28, H - 42, W - 56, 14, 7, '#16222f'); rrect(c, 28, H - 42, Math.max(10, (W - 56) * Math.min(100, sp.bar.pct) / 100), 14, 7, sp.bar.color); }
+        if (sp.chart && sp.chart.series.length > 1) {
+          const x0 = 28, x1 = W - 28, y1 = H - 26, y0 = Math.max(y + 4, H * 0.45), ser = [sp.chart.series, sp.chart.series2].filter(Boolean), mx = Math.max(1, ...ser.flat());
+          rrect(c, x0, y0, x1 - x0, y1 - y0, 12, '#0a111a', '#16222f', 2);
+          ser.forEach((arr, k) => { c.beginPath(); arr.forEach((v, i) => { const x = x0 + 8 + (x1 - x0 - 16) * i / (arr.length - 1), yy = y1 - 8 - (y1 - y0 - 16) * v / mx; i ? c.lineTo(x, yy) : c.moveTo(x, yy); }); c.strokeStyle = k ? sp.chart.color2 : sp.chart.color; c.lineWidth = 4; c.lineJoin = 'round'; c.stroke(); });
+        }
+        if (sp.action) { rrect(c, 28, H - 78, W - 56, 54, 27, sp.action.color); c.font = FONT(28, true); c.fillStyle = '#ffffff'; c.textAlign = 'center'; c.fillText(sp.action.text, W / 2, H - 41); c.textAlign = 'left'; }
+        c.restore();
+      };
     }
-    const TCOL = { min: '#3fb950', mid: '#58a6ff', max: '#ffb547' };
-    // The price tiers are gone (the PC DevOps has none): this world is the big DevOps panel, drawn as a window by engine.js.
-    function rebuild() { clear(); }
+    const sigOf = sp => JSON.stringify([sp.title, sp.text, sp.sub, sp.label, sp.badge, sp.color, sp.bar, sp.active, sp.chart, sp.action, sp.dim, sp.stripe, !!sp.click]);
+    const pos = sp => { const x = (sp.col + sp.w / 2 - 4) * UW, y = TOP - (sp.row + sp.h / 2) * UH; return [x / R, y]; };
+    function clearTubes() { for (const o of tubes.splice(0)) { G.remove(o); o.geometry.dispose(); o.material.dispose?.(); } }
+    function rebuild() {
+      const S = X.dvScene ? X.dvScene() : { tiles: [], edges: [] }, keep = new Set(), at = new Map();
+      for (const sp of S.tiles) {
+        const tw = sp.w * UW - GAP, th = sp.h * UH - GAP, k = `${sp.key}|${tw.toFixed(2)}x${th.toFixed(2)}`, [a, y] = pos(sp);
+        keep.add(k); let t = tiles.get(k);
+        const click = sp.click ? () => X.act(sp.click) : null;
+        if (!t) { t = new Tile(G, tw, th, drawSpec(sp, tw / BASEW), { color: sp.color || HUD, delay: 0.02 * (sp.col + sp.row), onClick: click, px: tw > 0.8 ? 1024 : PX }); t.sigv = sigOf(sp); tiles.set(k, t); if (sp.active) { t.sel = true; t.redraw(); } }
+        else if (t.sigv !== sigOf(sp)) { t.sigv = sigOf(sp); t.draw = drawSpec(sp, tw / BASEW); t.color = sp.color || HUD; t.onClick = click; t.sel = !!sp.active; t.redraw(); }
+        else t.onClick = click;
+        t.sel = !!sp.active; place(t.mesh, a, R, y); at.set(sp.key, t.mesh.position.clone());
+      }
+      for (const [k, t] of tiles) if (!keep.has(k)) { t.dispose(); tiles.delete(k); }
+      const sig = JSON.stringify(S.edges) + [...at.values()].map(v => v.x.toFixed(2) + v.y.toFixed(2)).join();
+      if (sig !== edgeSig) {
+        edgeSig = sig; clearTubes();
+        for (const [fa, fb] of S.edges) {
+          const A = at.get(fa), B = at.get(fb); if (!A || !B) continue;
+          const m = new THREE.Mesh(new THREE.TubeGeometry(new FlowCurve(A.clone().multiplyScalar(0.985), B.clone().multiplyScalar(0.985), 0.12), 24, 0.004, 5, false), createFlowMaterial(0x5ee7ff));
+          G.add(m); tubes.push(m);
+        }
+      }
+    }
     function update(dt, time) {
       tiles.forEach(t => t.update(dt, time));
-      towers.forEach((tw, i) => {
-        const u = tw.userData; if (u.t < 1) { u.t += dt / 1.1; const k = easeOutBack(Math.max(0, Math.min(1, u.t))); u.cyl.scale.y = Math.max(0.001, k); u.cyl.position.y = u.hgt * k / 2; u.top.position.y = u.hgt * k; }
-        u.ring.rotation.z = time * 0.6 + i; u.ring.material.opacity = 0.5 + 0.3 * Math.sin(time * 2 + i);
-      });
+      for (const m of tubes) { const u = m.material.uniforms; if (u) { u.time.value = time; u.opacity.value = 0.9; } }
     }
-    return { G, rebuild, update, targets: () => tiles.filter(t => t.onClick).map(t => t.mesh), tiles };
+    return { G, rebuild, update, targets: () => [...tiles.values()].filter(t => t.onClick).map(t => t.mesh), get tiles() { return [...tiles.values()]; } };
   })();
 
   // =====================================================================
