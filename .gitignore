@@ -44,3 +44,7 @@ desktop.ini
 /dist/
 /build/
 /.build-venv/
+*.exe
+*.msi
+/dist-*/
+*.spec.bak
