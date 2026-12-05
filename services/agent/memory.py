@@ -1,7 +1,7 @@
 """Project memory: one Markdown file Claude reads at the start of EVERY task, so nothing is forgotten between chats.
 
 <project>/.immersa/memory.md  (read-only projects: data/memory/<id>.md)
-- "Facts" — rewritten by Immersa from the project's records: where it runs, addresses, add-ons, saved secret NAMES, last deploy.
+- "Facts" — rewritten by Immersa from the project's records: where it runs, addresses, saved secret NAMES, last deploy.
 - "Decisions" — append-only: approved plans, "remember …" from the user, and lines Claude adds itself.
 Secret VALUES never go here — they live in the project's secrets (names only are listed).
 """
@@ -42,15 +42,10 @@ def _write(p: dict, text: str) -> None:
 
 
 def accounts() -> list[str]:
-    """Accounts and tokens the user connected in Immersa (account-wide, same for every project). Names and state only — never a value."""
+    """Registered servers (account-wide). Names and state only — never a credential."""
     out = []
     try:
-        from . import addons as AD, servers as SV, oracle as O  # late import: avoids a cycle at start-up
-        if AD.cloudflare_token():
-            acc = AD.cloudflare_account()
-            out.append("- Cloudflare: API token connected" + (f" (account {acc[:8]}…)" if acc else "")
-                       + ". Immersa publishes sites to Pages by script (DevOps → Add-ons). In a task where the user asked to deploy, the token is in the "
-                         "environment variable CLOUDFLARE_API_TOKEN — never print it or write it to a file")
+        from . import servers as SV, oracle as O  # late import: avoids a cycle at start-up
         act = O.state().get("hostId")
         for s in SV.listing():
             out.append(f"- Server “{s.get('name') or s.get('host')}” {s.get('host')} — {s.get('status')}{' (active)' if s.get('id') == act else ''}; "
@@ -71,9 +66,6 @@ def _facts(p: dict, secret_names: list[str]) -> str:
         svc = [s.get("name") for s in (orc.get("services") or []) if isinstance(s, dict)]
         if svc:
             out.append("- Services on the server: " + ", ".join(svc))
-    for aid, u in (m.get("addons") or {}).items():
-        if isinstance(u, dict) and u.get("use"):
-            out.append(f"- Uses {aid}: {u.get('what', '')}" + (f" — {u['url']}" if u.get("url") else ""))
     for n in (orc.get("notes") or [])[:8]:
         out.append(f"- Deploy note: {str(n)[:300]}")
     tiers = (m.get("devops") or {}).get("tiers") or []

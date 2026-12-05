@@ -563,16 +563,6 @@ async def new_chat(pid: str):
     return await call("agent", "POST", f"/chat/{pid}/new")
 
 
-@app.get("/api/pages/{pid}/job")
-async def pages_job(pid: str):
-    return await call("agent", "GET", f"/pages/{pid}/job")
-
-
-@app.post("/api/pages/{pid}/deploy")
-async def pages_deploy(pid: str):
-    return await call("agent", "POST", f"/pages/{pid}/deploy", timeout=30)
-
-
 @app.get("/api/memory/{pid}")
 async def memory_get(pid: str):
     return await call("agent", "GET", f"/memory/{pid}")
@@ -581,46 +571,6 @@ async def memory_get(pid: str):
 @app.put("/api/memory/{pid}")
 async def memory_put(pid: str, b: dict):
     return await call("agent", "PUT", f"/memory/{pid}", json=b)
-
-
-@app.get("/api/addons")
-async def addons_list():
-    return await call("agent", "GET", "/addons", timeout=90)
-
-
-@app.post("/api/addons/cloudflare")
-async def addons_cf(b: dict):
-    return await call("agent", "POST", "/addons/cloudflare", json=b, timeout=60)
-
-
-@app.delete("/api/addons/cloudflare")
-async def addons_cf_off():
-    return await call("agent", "DELETE", "/addons/cloudflare")
-
-
-@app.post("/api/addons/backups/run")
-async def addons_backup_run():
-    return await call("agent", "POST", "/addons/backups/run", timeout=900)
-
-
-@app.post("/api/addons/cf_pages/link")
-async def addons_pages_link(b: dict):
-    return await call("agent", "POST", "/addons/cf_pages/link", json=b)
-
-
-@app.post("/api/addons/{aid}/use")
-async def addons_use(aid: str, b: dict):
-    return await call("agent", "POST", f"/addons/{aid}/use", json=b)
-
-
-@app.post("/api/addons/{aid}/install")
-async def addons_install(aid: str):
-    return await call("agent", "POST", f"/addons/{aid}/install", timeout=900)
-
-
-@app.post("/api/addons/{aid}/remove")
-async def addons_remove(aid: str):
-    return await call("agent", "POST", f"/addons/{aid}/remove", timeout=120)
 
 
 @app.get("/api/p/{pid}/domain")
