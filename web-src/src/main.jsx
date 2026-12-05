@@ -32,7 +32,7 @@ class Guard extends Component {
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <Guard>
-      <Suspense fallback={<div className="boot">Loading…</div>}>
+      <Suspense fallback={<div className="boot"><img src="/loader.svg" alt="" width="44" height="44" /></div>}>
         {isPc ? <PcApp /> : <VrApp />}
       </Suspense>
     </Guard>

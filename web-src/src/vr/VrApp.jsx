@@ -7,6 +7,7 @@ export default function VrApp() {
   const [pin, setPin] = useState(false), [pinVal, setPinVal] = useState(''), [mic, setMic] = useState(false);
 
   useEffect(() => {
+    window.__splash?.();
     const e = startEngine(host.current, {
       status: (t, c = '#c9d1d9') => setStatus({ t, c }),
       needPin: v => setPin(v),

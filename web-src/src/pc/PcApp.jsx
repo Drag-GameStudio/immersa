@@ -33,7 +33,7 @@ function Shell() {
 
   useEffect(() => {
     const offs = [
-      C.on('needPin', () => setModal(<PinModal onDone={() => { closeModal(); boot(); }} />)),
+      C.on('needPin', () => { window.__splash?.(); setModal(<PinModal onDone={() => { closeModal(); boot(); }} />); }),
       C.on('error', e => toast('Error', e.message, '#ff7b72')),
       C.on('alert', a => toast(a.level === 'ok' ? 'Back to normal' : 'Server alert', a.text, a.level === 'ok' ? '#3fb950' : '#ff9f0a')),
       C.on('info', i => { if (!i.rootChosen && i.pin && !sessionStorage.getItem('vrsb-asked-root')) { sessionStorage.setItem('vrsb-asked-root', '1'); setTimeout(() => setModal(<Settings first />), 600); } }),
@@ -46,7 +46,8 @@ function Shell() {
         }
       }),
     ];
-    const boot = () => C.start().then(() => setBooted(true)).catch(e => { if (e.message !== 'PIN required') toast('Server unavailable', e.message, '#ff7b72'); });
+    const boot = () => C.start().then(() => { setBooted(true); requestAnimationFrame(() => window.__splash?.('#brand .brand-logo')); })
+      .catch(e => { window.__splash?.(); if (e.message !== 'PIN required') toast('Server unavailable', e.message, '#ff7b72'); });
     boot();
     return () => offs.forEach(f => f());
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -165,7 +166,8 @@ function PinModal({ onDone }) {
   const go = async () => { try { await C.submitPin(pin.trim()); onDone(); } catch (e) { setErr(e.message); } };
   return (
     <>
-      <h3 style={{ marginTop: 0 }}>Enter PIN</h3>
+      <img src="/logo.svg" alt="Immersa" width="48" height="48" style={{ display: 'block', margin: '0 auto 12px', borderRadius: 11 }} />
+      <h3 style={{ marginTop: 0, textAlign: 'center' }}>Enter PIN</h3>
       <p className="muted">The PIN is shown in the server window on your PC.</p>
       <input autoFocus inputMode="numeric" maxLength={6} value={pin} onChange={e => setPin(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') go(); }}
         style={{ width: '100%', fontSize: 22, letterSpacing: 6, textAlign: 'center' }} />

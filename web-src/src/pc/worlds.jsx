@@ -2,7 +2,7 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as C from '../core.js';
 import { useCoreEvents } from '../hooks.js';
-import { Bare, StopBtn, useUi } from './ui.jsx';
+import { Bare, Loader, StopBtn, useUi } from './ui.jsx';
 import { HistoryPanel, SimPanel } from './panels.jsx';
 import { Gear, Home, Mic, Terminal, Visor } from './icons.jsx';
 import { Tour, tourDone } from './Tour.jsx';
@@ -128,7 +128,7 @@ function TidyPanel() {
   const [d, setD] = useState(null), [busy, setBusy] = useState(false);
   useEffect(() => { if (pid) C.hygieneGet().then(setD).catch(fail(toast)); }, [pid]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!pid) return <div className="muted">Open a project first.</div>;
-  if (!d) return <div className="muted">Loading…</div>;
+  if (!d) return <Loader />;
   const items = d.items || [], v = d.verdicts || {};
   const sure = items.filter(f => (v[f.id] || {}).verdict === 'remove');
   const run = (fn, ok) => { setBusy(true); fn().then(r => { setD(r); toast('Tidy', (r.failed && r.failed.length) ? r.failed[0] : ok, (r.failed && r.failed.length) ? '#f85149' : '#3fb950'); }).catch(fail(toast)).finally(() => setBusy(false)); };
@@ -165,7 +165,7 @@ function MemoryPanel() {
   const [d, setD] = useState(null), [text, setText] = useState(''), [busy, setBusy] = useState(false);
   useEffect(() => { if (pid) C.memoryGet().then(r => { setD(r); setText(r.text); }).catch(fail(toast)); }, [pid]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!pid) return <div className="muted">Open a project first.</div>;
-  if (!d) return <div className="muted">Loading…</div>;
+  if (!d) return <Loader />;
   const dirty = text !== d.text;
   const save = () => { setBusy(true); C.memorySave(text).then(r => { setD(r); setText(r.text); toast('Memory', 'Saved — Claude reads it in every task', '#3fb950'); }).catch(fail(toast)).finally(() => setBusy(false)); };
   return (
@@ -187,7 +187,7 @@ export function PlanActions({ planId }) {
   const [checked, setChecked] = useState(false);
   const missing = !pl || pl.id !== planId;
   useEffect(() => { if (missing && !checked) C.reloadProject().finally(() => setChecked(true)); }, [missing, checked]);
-  if (missing) return <div className="plan-done">{checked ? 'plan closed' : 'loading…'}</div>;
+  if (missing) return <div className="plan-done">{checked ? 'plan closed' : <Loader small text="Loading plan" />}</div>;
   return (
     <div className="plan-actions">
       <button className="pri glow" disabled={!!state.busy} onClick={() => C.approvePlan().catch(fail(toast))}>Run plan</button>
@@ -294,7 +294,7 @@ function FolderPicker({ onPick, pickLabel }) {
   const go = async dir => { try { setList(await C.listDirs(dir)); } catch (e) { toast('Folders', e.message, '#ff7b72'); } };
   useEffect(() => { go(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const join = (a, n) => a.replace(/[\\/]$/, '') + (a.includes('\\') ? '\\' : '/') + n;
-  if (!list) return <p className="muted">Loading…</p>;
+  if (!list) return <Loader />;
   return (
     <>
       <div className="crumb">{list.path}</div>
@@ -634,7 +634,7 @@ function FileLinks({ cm, i, onSel, mods }) {
 }
 
 function FileViewer({ file }) {
-  if (!file) return <div className="fview muted">Loading…</div>;
+  if (!file) return <div className="fview"><Loader text="Opening file" /></div>;
   if (file.error) return <div className="fview muted">{file.error}</div>;
   if (file.binary) return <div className="fview muted">Binary file ({(file.size / 1024).toFixed(1)} KB)</div>;
   const lines = file.text.split('\n');

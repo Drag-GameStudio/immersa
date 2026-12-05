@@ -578,3 +578,8 @@ button.mini.bad { background: rgba(255, 69, 58, .2) !important; color: var(--bad
 .ver{font-size:11px;opacity:.45;margin-left:8px;align-self:center}
 .ver-upd{font-size:11px;margin-left:10px;align-self:center;padding:3px 9px;border-radius:999px;background:#1f6feb;color:#fff;text-decoration:none}
 .ver-upd:hover{background:#388bfd}
+
+.ld{display:flex;align-items:center;justify-content:center;gap:10px;padding:28px 0;color:var(--muted,#8b949e);font-size:13px}
+.ld img{width:30px;height:30px}
+.ld-s{display:inline-flex;padding:0;gap:6px}.ld-s img{width:16px;height:16px}
+.spin,.lt-spin{border:0!important;border-radius:0!important;background:url(/loader.svg) center/contain no-repeat!important;animation:none!important;width:16px!important;height:16px!important}

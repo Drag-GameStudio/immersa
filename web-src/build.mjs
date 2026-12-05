@@ -14,10 +14,11 @@ const t = Date.now();
 const r = await build({
   entryPoints: ['src/main.jsx'], bundle: true, splitting: true, format: 'esm', outdir: out,
   minify: true, sourcemap: false, target: ['chrome110'], jsx: 'automatic', loader: { '.js': 'jsx' },
-  external: ['three', 'three/addons/*'], nodePaths: [here('./node_modules'), '/opt/npm-tools/node_modules'], metafile: true,
+  external: ['three', 'three/addons/*', '/*.svg'], nodePaths: [here('./node_modules'), '/opt/npm-tools/node_modules'], metafile: true,
   define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'warning', chunkNames: 'chunk-[hash]',
 });
 fs.copyFileSync('index.html', here('../web/index.html'));
 fs.copyFileSync('logo.svg', here('../web/logo.svg'));
+fs.copyFileSync('loader.svg', here('../web/loader.svg'));
 const sizes = Object.entries(r.metafile.outputs).map(([f, o]) => `${f.split('/').pop()} ${(o.bytes / 1024).toFixed(0)} KB`);
 console.log(`built in ${Date.now() - t} ms:\n  ` + sizes.join('\n  '));

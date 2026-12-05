@@ -159,3 +159,8 @@ export function StopBtn({ small }) {
   return <button className={'stop-btn' + (small ? ' small' : '')} onClick={go} disabled={wait} title="Stop Claude (Shift+Esc)">{wait ? '…' : '■ Stop'}</button>;
 }
 
+
+// Loading state with the animated Immersa mark (used everywhere instead of "Loading…").
+export function Loader({ text = 'Loading', small = false }) {
+  return <div className={'ld' + (small ? ' ld-s' : '')}><img src="/loader.svg" alt="" /><span>{text}…</span></div>;
+}

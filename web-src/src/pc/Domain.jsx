@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import * as C from '../core.js';
 import { useCoreEvents } from '../hooks.js';
-import { useUi } from './ui.jsx';
+import { Loader, useUi } from './ui.jsx';
 
 const cleanLabel = s => s.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+/, '').slice(0, 42);
 
@@ -16,7 +16,7 @@ export function DomainPanel() {
   const load = first => C.domainGet().then(x => { setD(x); setE(''); setName(n => n || x.current.name || x.suggest || ''); if (first && x.current.mode) setMode(x.current.mode); }).catch(x => setE(x.message));
   useEffect(() => { setChk(null); load(true); }, [pid]); // eslint-disable-line react-hooks/exhaustive-deps
   if (e) return <div className="muted small">Error: {e}</div>;
-  if (!d) return <div className="muted">Loading…</div>;
+  if (!d) return <Loader />;
   const prov = d.providers.find(p => p.id === mode);
   const ipd = (d.ip || 'IP').replace(/\./g, '-');
   const preview = mode === 'own' ? (name.replace(/^https?:\/\//, '').split('/')[0] || 'app.mysite.com')
