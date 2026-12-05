@@ -20,7 +20,7 @@ from pathlib import Path
 
 NAME = ".immersa_cache"
 FORMAT = 1
-GITIGNORE = "deploy/.env\ndeploy/secrets.json\ndeploy/user-secrets.json\ndeploy/tunnel.log\ndeploy/tunnel.pid\n*.tmp\n"
+GITIGNORE = "deploy/.env\ndeploy/.release-copy/\ndeploy/secrets.json\ndeploy/user-secrets.json\ndeploy/tunnel.log\ndeploy/tunnel.pid\n*.tmp\n"
 README = """# .immersa_cache
 
 Everything Immersa knows about this project lives here: architecture, code logic, pricing and DevOps,

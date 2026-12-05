@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import threading
 import time
@@ -253,7 +254,7 @@ async def backups(pid: str) -> list[dict]:
 
 
 # ---------------- what changed since the last release → the update plan ----------------
-IGN_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".next", "dist", "build", ".cache", ".pytest_cache", ".mypy_cache",
+IGN_DIRS = {".immersa", ".git", "node_modules", ".venv", "venv", "__pycache__", ".next", "dist", "build", ".cache", ".pytest_cache", ".mypy_cache",
             ".turbo", ".idea", ".vscode", "coverage", ".vrsb", "backups", ".immersa_cache", "target", ".gradle", "bin", "obj"}
 DEPLOY_SKIP = {"devops.json", "tests.json", "checks.json", "DEVOPS.md", ".gitignore", "secrets.json", "user-secrets.json", "tunnel.log", "tunnel.pid"}
 MAX_HASH = 25 * 1024 * 1024
@@ -307,21 +308,166 @@ def compose_services(w: Path) -> list[str]:
     return names
 
 
-def manifest(p: dict, w: Path) -> dict:
-    """Fingerprint of what was released: code files, env files, deploy files (compose/Dockerfiles), services, architecture cards."""
+def manifest(p: dict, w: Path, mark: bool = False) -> dict:
+    """Fingerprint of what was released: code files, env files, deploy files (compose/Dockerfiles), services, architecture cards.
+    mark=True (after a real release): also keep a copy of the released version, so "what changed" can show line diffs later."""
     root = Path(p["workDir"])
     code, env, deploy = {}, {}, {}
     for fp in _walk(root):
         rel = fp.relative_to(root).as_posix()
         (env if fp.name.startswith(".env") else code)[rel] = _sha(fp)
-    for fp in _walk(w, skip_dirs=IGN_DIRS - {".immersa_cache"}):
+    for fp in _walk(w, skip_dirs=(IGN_DIRS - {".immersa_cache"}) | {".release-copy"}):
         rel = fp.relative_to(w).as_posix()
         if fp.name == ".env":
             env["deploy/.env"] = _sha(fp)
         elif fp.name not in DEPLOY_SKIP and not fp.name.endswith((".log", ".pid")):
             deploy[rel] = _sha(fp)
     cards = sorted(c.get("id") for c in ((p.get("board") or {}).get("cards") or []) if c.get("id"))
-    return {"code": code, "env": env, "deploy": deploy, "services": compose_services(w), "cards": cards, "at": int(time.time() * 1000)}
+    out = {"code": code, "env": env, "deploy": deploy, "services": compose_services(w), "cards": cards, "at": int(time.time() * 1000)}
+    if mark:
+        out.update(_mark(root, w, deploy))
+    return out
+
+
+# ---------------- copy of the released version (for "what changed") ----------------
+SNAP = ".release-copy"   # deploy files as released (inside the deploy folder; never uploaded, see DEPLOY_SKIP)
+REF = "refs/immersa/released"
+MAX_DIFF_LINES = 400
+
+
+def _git(root: Path, *args: str, inp: str | None = None) -> tuple[int, str]:
+    try:
+        r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, input=inp.encode() if inp else None, timeout=60,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return r.returncode, r.stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, ""
+
+
+def _env_keys(path: Path) -> dict[str, str]:
+    """KEY -> hash of its value. Values themselves are never stored or shown."""
+    keys = {}
+    try:
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            m = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$", line)
+            if m:
+                keys[m.group(1)] = hashlib.sha1(m.group(2).strip().encode()).hexdigest()[:12]
+    except OSError:
+        pass
+    return keys
+
+
+def _mark(root: Path, w: Path, deploy: dict) -> dict:
+    """Remember the released code (a git commit of the working tree, kept alive by a ref) and copies of the deploy files."""
+    res: dict = {}
+    if (root / ".git").exists():
+        code, sha = _git(root, "stash", "create")          # working tree incl. uncommitted changes, without touching anything
+        sha = sha.strip()
+        if not sha:
+            code, sha = _git(root, "rev-parse", "HEAD")
+            sha = sha.strip()
+        if sha:
+            _git(root, "update-ref", REF, sha)              # so git never garbage-collects it
+            res["commit"] = sha
+    snap = w / SNAP
+    shutil.rmtree(snap, ignore_errors=True)
+    gi = w.parent / ".gitignore"  # keep the copy out of the project's git history
+    try:
+        if gi.exists() and f"deploy/{SNAP}/" not in gi.read_text(encoding="utf-8"):
+            with gi.open("a", encoding="utf-8") as fh:
+                fh.write(f"deploy/{SNAP}/\n")
+    except OSError:
+        pass
+    for rel in deploy:
+        src = w / rel
+        if src.name.startswith(".env") or not src.is_file() or src.stat().st_size > 256 * 1024:
+            continue
+        dst = snap / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+    envs = {}
+    for f in [*root.glob(".env*"), w / ".env"]:
+        if f.is_file() and not f.name.endswith(".example"):
+            envs[("deploy/" if f.parent == w else "") + f.name] = _env_keys(f)
+    res["envKeys"] = envs
+    return res
+
+
+def _text(path: Path) -> list[str] | None:
+    try:
+        b = path.read_bytes()
+    except OSError:
+        return []
+    if b"\0" in b[:8000] or len(b) > 2 * 1024 * 1024:
+        return None
+    return b.decode("utf-8", "replace").splitlines()
+
+
+def _udiff(old: list[str] | None, new: list[str] | None, name: str) -> tuple[str, int, int]:
+    if old is None or new is None:
+        return "(binary file)", 0, 0
+    import difflib
+    lines = list(difflib.unified_diff(old, new, "released/" + name, "now/" + name, n=3, lineterm=""))
+    add = sum(1 for x in lines if x.startswith("+") and not x.startswith("+++"))
+    rem = sum(1 for x in lines if x.startswith("-") and not x.startswith("---"))
+    if len(lines) > MAX_DIFF_LINES:
+        lines = lines[:MAX_DIFF_LINES] + [f"… {len(lines) - MAX_DIFF_LINES} more lines"]
+    return "\n".join(lines[2:] if len(lines) > 2 else lines), add, rem
+
+
+def changes(p: dict, w: Path, prev: dict | None) -> dict:
+    """Line-by-line view of what changed since the last release: code, deploy files, settings (key names only)."""
+    root = Path(p["workDir"])
+    if not prev or not (prev.get("code") or prev.get("deploy")):
+        return {"files": [], "env": [], "note": "No earlier release to compare with."}
+    now = manifest(p, w)
+    commit = prev.get("commit")
+    files = []
+    for kind, old, new, base in (("code", _own(prev.get("code")), now["code"], root), ("deploy", prev.get("deploy") or {}, now["deploy"], w)):
+        a, r, c = _diff(old, new)
+        for status, names in (("added", a), ("removed", r), ("changed", c)):
+            for rel in names:
+                k = "build" if kind == "deploy" and re.search(r"(^|/)(Dockerfile[^/]*|\.dockerignore)$", rel) else ("compose" if kind == "deploy" else "code")
+                before: list[str] | None = []
+                if status != "added":
+                    if kind == "code" and commit:
+                        code, out = _git(root, "show", f"{commit}:{rel}")
+                        before = out.splitlines() if code == 0 else None
+                    elif kind == "deploy":
+                        before = _text(w / SNAP / rel) if (w / SNAP / rel).exists() else None
+                    else:
+                        before = None
+                after = [] if status == "removed" else _text(base / rel)
+                if before is None and status == "changed":
+                    diff, add, rem = "(no copy of the released version to compare — it was released before this view existed)", 0, 0
+                else:
+                    diff, add, rem = _udiff(before or [], after, rel)
+                files.append({"path": rel, "kind": k, "status": status, "diff": diff, "add": add, "rem": rem})
+    env = []
+    old_env = prev.get("envKeys")
+    for name in sorted(set(now["env"]) | set((prev.get("env") or {}))):
+        if (prev.get("env") or {}).get(name) == now["env"].get(name):
+            continue
+        cur = _env_keys((w / ".env") if name == "deploy/.env" else (root / name))
+        was = (old_env or {}).get(name)
+        if was is None:
+            env.append({"file": name, "key": "", "status": "changed" if name in (prev.get("env") or {}) and name in now["env"] else ("added" if name in now["env"] else "removed")})
+            continue
+        for k in sorted(set(cur) | set(was)):
+            if k not in was:
+                env.append({"file": name, "key": k, "status": "added"})
+            elif k not in cur:
+                env.append({"file": name, "key": k, "status": "removed"})
+            elif cur[k] != was[k]:
+                env.append({"file": name, "key": k, "status": "changed"})
+    order = {"compose": 0, "build": 1, "code": 2}
+    files.sort(key=lambda x: (order[x["kind"]], x["path"]))
+    return {"files": files, "env": env, "releasedAt": prev.get("at"), "exact": bool(commit)}
+
+
+def _own(code: dict | None) -> dict:
+    """Older snapshots also listed Immersa's own memory file (.immersa/) — it is not the app's code."""
+    return {k: v for k, v in (code or {}).items() if not k.startswith(".immersa/")}
 
 
 def _diff(old: dict, new: dict) -> tuple[list[str], list[str], list[str]]:
@@ -345,7 +491,7 @@ def plan(p: dict, w: Path, prev: dict | None, deployed: bool) -> dict:
         return {"kind": "first", "label": "", "ai": True, "title": "First release",
                 "steps": ["Claude writes the Dockerfiles and docker-compose.yml", "Images are built on this PC and sent to the server",
                           "Start, 60 s health check, automatic rollback"], "changes": {}, "services": now["services"]}
-    ca, cr, cc = _diff(prev.get("code") or {}, now["code"])
+    ca, cr, cc = _diff(_own(prev.get("code")), now["code"])
     ea, er, ec = _diff(prev.get("env") or {}, now["env"])
     da, dr, dc = _diff(prev.get("deploy") or {}, now["deploy"])
     old_s, new_s = prev.get("services") or [], now["services"]

@@ -338,6 +338,7 @@ export const hostActivate = id => api(`/api/hosts/${id}/activate`, {});
 export const deleteProject = (pid, server = false) => api(`/api/p/${pid}${server ? '?server=1' : ''}`, undefined, 'DELETE');
 export const newChat = () => api(`/api/p/${state.project.id}/newchat`, {});
 export const setFrontend = (pid, url) => api(`/api/p/${pid}/frontend`, { url }, 'PUT').then(r => (reloadProject(), r));
+export const deployChanges = pid => api(`/api/p/${pid}/deploy-changes`);
 export const memoryGet = () => api(`/api/memory/${state.current}`);
 export const hygieneGet = () => api(`/api/hygiene/${state.current}`);
 export const hygieneScan = () => api(`/api/hygiene/${state.current}/scan`, {});

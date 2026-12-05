@@ -460,7 +460,7 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
         DT.save_target(w, target, port=port, url=url, deployedAt=int(time.time() * 1000),
                        server=("" if local else f"{O.state().get('shape')} · {O.state().get('ip')}"))
         if not local:
-            DT.save_target(w, target, release=await asyncio.to_thread(R.manifest, p, w))
+            DT.save_target(w, target, release=await asyncio.to_thread(R.manifest, p, w, True))
         if url:
             await H.wait_http(url, 150, stopped)
         await say("final test including the public address…")
@@ -477,7 +477,7 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
                 if added:
                     p["board"] = nb
                     await message(pid, "assistant", "Architecture updated from the running containers: " + ", ".join(added[:8]) + ".", {"boardChanged": True})
-                    DT.save_target(w, target, release=await asyncio.to_thread(R.manifest, p, w))
+                    DT.save_target(w, target, release=await asyncio.to_thread(R.manifest, p, w, True))
                 await _report_done(pid, p, w)
             except Exception as e:  # never fail a finished deploy because of the sync
                 await activity(pid, "oracle", "info", f"architecture sync skipped: {str(e)[:150]}")
@@ -961,7 +961,7 @@ async def devops_run(pid: str, b: DevIn):
         try:  # shipped from the chat: DevOps must show it is deployed (fresh release snapshot → “Nothing changed since the last release”)
             p = await project(pid)
             w = DT.target_of(p, "oracle").w
-            DT.save_target(w, "oracle", release=await asyncio.to_thread(R.manifest, p, w), deployedAt=int(time.time() * 1000))
+            DT.save_target(w, "oracle", release=await asyncio.to_thread(R.manifest, p, w, True), deployedAt=int(time.time() * 1000))
             dep = (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {})
             await set_deploy(pid, "oracle", {**dep, "ok": True, "running": True, "by": "chat"})
             await message(pid, "system", "Deployed from the chat — DevOps is up to date")
@@ -2163,6 +2163,15 @@ async def _hy_after(pid: str) -> None:
                 await message(pid, "system", f"Found {n} leftover(s) — see DevOps → Tidy")
     except Exception as e:  # noqa: BLE001  — hygiene must never break a task
         print(f"hygiene skipped: {e}", flush=True)
+
+
+@app.get("/deploy/{pid}/changes")
+async def deploy_changes(pid: str):
+    """What changed since the last release on the server — shown before pressing Deploy."""
+    p = await project(pid)
+    w = DT.target_of(p, "oracle").w
+    prev = ((DT.load(w).get("targets") or {}).get("oracle") or {}).get("release")
+    return await asyncio.to_thread(R.changes, p, w, prev)
 
 
 @app.get("/usage")

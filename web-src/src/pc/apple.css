@@ -631,3 +631,22 @@ button.mini.bad { background: rgba(255, 69, 58, .2) !important; color: var(--bad
 .tm-legend{gap:10px}.tm-legend span{white-space:nowrap}.tm-legend button{flex:none}
 @container (max-width:340px){.tm-legend span{font-size:11px}}
 .with-file .tm-legend{font-size:11px;gap:8px}.with-file .tm-legend i{width:10px;margin-right:4px}
+
+/* Deploy → What changed */
+.chv{display:flex;flex-direction:column;min-height:60vh;max-height:82vh}
+.chv-head{display:flex;align-items:center;gap:12px;margin-bottom:12px}.chv-head h3{margin:0}
+.chv-body{display:grid;grid-template-columns:320px 1fr;gap:12px;flex:1;min-height:0}
+.chv-list{overflow:auto;display:flex;flex-direction:column;gap:2px;padding-right:4px}
+.chv-f{display:grid;grid-template-columns:18px 1fr auto;grid-template-rows:auto auto;align-items:center;column-gap:6px;text-align:left;background:none!important;border:0!important;border-radius:8px!important;padding:6px 8px!important;font-size:13px;cursor:pointer}
+.chv-f:hover{background:rgba(255,255,255,.05)!important}.chv-f.on{background:rgba(139,123,255,.16)!important}
+.chv-f i{font-style:normal;grid-row:span 2}.chv-f .p{font-family:ui-monospace,Consolas,monospace;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
+.chv-f .n{font-size:11px;display:flex;gap:4px}.chv-f .n .a{color:#3fb950;font-weight:500}.chv-f .n .r{color:#f85149;font-weight:500}
+.chv-f small{grid-column:2;color:var(--muted,#8b949e);font-size:11px}
+.s-added i{color:#3fb950}.s-removed i{color:#f85149}.s-changed i{color:#d29922}
+.chv-env{margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,.08)}
+.chv-k{display:flex;gap:6px;align-items:baseline;font:12px ui-monospace,Consolas,monospace;padding:3px 8px}.chv-k i{font-style:normal}.chv-k small{margin-left:auto;color:var(--muted,#8b949e);font-family:inherit}
+.chv-diff{display:flex;flex-direction:column;min-height:0;background:#070b11;border-radius:12px;overflow:hidden}
+.chv-path{padding:8px 12px;font:12px ui-monospace,Consolas,monospace;border-bottom:1px solid rgba(255,255,255,.06);color:#c9d1d9}
+.chv-diff pre{margin:0;padding:8px 0;overflow:auto;flex:1;font:12px/1.55 ui-monospace,Consolas,monospace}
+.chv-diff pre div{padding:0 12px;white-space:pre}.chv-diff pre .a{background:rgba(63,185,80,.14);color:#aff5b4}.chv-diff pre .r{background:rgba(248,81,73,.14);color:#ffc1bc}.chv-diff pre .h{color:#8b7bff;background:rgba(139,123,255,.08)}
+.chv-open{margin-left:6px}

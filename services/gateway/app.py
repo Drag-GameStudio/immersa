@@ -428,6 +428,11 @@ async def approve(pid: str, request: Request):
     return await call("agent", "POST", "/runs", json={"pid": pid, "kind": "approve", "planId": b.get("planId"), "strong": bool(b.get("strong"))})
 
 
+@app.get("/api/p/{pid}/deploy-changes")
+async def deploy_changes(pid: str):
+    return await call("agent", "GET", f"/deploy/{pid}/changes", timeout=120)
+
+
 @app.get("/api/usage")
 async def usage(pid: str | None = None):
     return await call("agent", "GET", "/usage" + (f"?pid={pid}" if pid else ""))
