@@ -1,14 +1,7 @@
-<!doctype html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>VR Stack Builder — ПК</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🥽</text></svg>">
-<style>
+
   :root { color-scheme: dark; --bg:#070a10; --panel:#0d1219fa; --line:#232b36; --text:#e6edf3; --mut:#8b949e; --acc:#2f81f7; --hdr:#121923; }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; overflow: hidden; }
+  .pc { position: fixed; inset: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; overflow: hidden; }
   button, input, textarea, select { font: inherit; color: inherit; }
   button { background: #1b2330; border: 1px solid #2d3745; border-radius: 8px; padding: 6px 11px; cursor: pointer; transition: background .15s, border-color .15s; white-space: nowrap; }
   button:hover:not(:disabled) { background: #253042; border-color: #3d4a5c; }
@@ -168,33 +161,12 @@
   #modal { position: fixed; inset: 0; background: #000a; display: none; align-items: center; justify-content: center; z-index: 5000; }
   #modal.on { display: flex; }
   #modal .box { background: #0e141c; border: 1px solid var(--line); border-radius: 16px; padding: 22px; width: 560px; max-width: 92vw; box-shadow: 0 30px 80px #000; animation: pop .2s; }
-</style>
-</head>
-<body>
-<div id="top">
-  <span id="brand">VR Stack Builder</span>
-  <button id="projBtn" title="Проекты">📁 <span id="projName">…</span> ▾</button>
-  <button id="newProj" class="pri">＋ Новый проект</button>
-  <div id="busy"><div class="spin"></div><span id="busyText"></span><button class="ghost" id="busyStop" title="Остановить">⏹</button></div>
-  <div id="grow"></div>
-  <span id="access"></span>
-  <span id="vrhint"></span>
-  <button id="fit" title="Показать всё">⤢ Вписать</button>
-  <button id="settingsBtn" title="Настройки: папка проектов">⚙</button>
-  <button id="resetLayout" title="Вернуть окна на места">🪟 Окна</button>
-  <a href="/vr" title="VR-режим"><button>🥽 VR</button></a>
-  <div id="conn" title="Живой поток"></div>
-</div>
-<div id="projMenu"></div>
 
-<div id="graph">
-  <div id="world"><svg id="links"></svg></div>
-  <div id="empty"><b>Здесь появится архитектура</b><span>Напиши или надиктуй идею в чате справа — Claude спроектирует систему,<br>связи, три сетапа, карту запросов и найдёт риски.</span></div>
-</div>
-<div id="trace"></div>
-<div id="toasts"></div>
-<div id="modal"><div class="box" id="modalBox"></div></div>
-
-<script type="module" src="/pc.js"></script>
-</body>
-</html>
+  /* добавлено в React-версии */
+  .vr-ui { position: fixed; top: 0; left: 0; right: 0; padding: 12px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+           background: linear-gradient(#05070cee, #05070c00); z-index: 2; font-family: system-ui, sans-serif; }
+  .vr-ui button, .vr-ui input { font-size: 16px; padding: 10px 14px; border-radius: 10px; border: 1px solid #30363d; background: #161b22; color: #e6edf3; }
+  .vr-ui .st { width: 100%; font-size: 14px; opacity: .9; }
+  .vr-ui a { color: #58a6ff; }
+  .vr-canvas { position: fixed; inset: 0; }
+  .ev-list { contain: content; }

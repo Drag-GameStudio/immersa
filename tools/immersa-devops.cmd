@@ -1,2 +1,2 @@
 @echo off
-"%VRSB_PY%" "%~dp0immersa_devops.py" %*
+"%IMMERSA_PY%" "%~dp0immersa_devops.py" %*

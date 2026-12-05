@@ -39,7 +39,7 @@ def service_url(name: str) -> str:
     return f"http://127.0.0.1:{PORTS[name]}"
 
 
-INTERNAL_TOKEN = os.getenv("VRSB_INTERNAL_TOKEN", "")
+INTERNAL_TOKEN = os.getenv("IMMERSA_INTERNAL_TOKEN", "")
 
 CLAUDE_CMD = os.getenv("CLAUDE_CMD", "claude")
 CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "")

@@ -30,7 +30,7 @@ class Run:
     proc: subprocess.Popen | None = None
     stopped: bool = False
     task: object = None
-    subs: list = field(default_factory=list)  # процессы инструмента vrsb-devops — «Стоп» убивает и их  # asyncio-задача запуска — чтобы «Стоп» работал и без процесса Claude
+    subs: list = field(default_factory=list)  # процессы инструмента immersa-devops — «Стоп» убивает и их  # asyncio-задача запуска — чтобы «Стоп» работал и без процесса Claude
     server_ok: bool = True  # False → a chat task: only code changes, the server is not touched
     usage: dict = field(default_factory=dict)  # модель, токены и стоимость последнего запуска
 

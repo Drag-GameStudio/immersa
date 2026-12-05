@@ -21,7 +21,7 @@ def ensure_cert() -> bool:
 
         from shared.util import lan_ips
         k = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "vr-stack-builder")])
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "immersa")])
         san = [x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))] + \
               [x509.IPAddress(ipaddress.ip_address(ip)) for ip in lan_ips()]
         now = datetime.datetime.now(datetime.timezone.utc)

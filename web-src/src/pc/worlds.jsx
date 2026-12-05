@@ -1,0 +1,717 @@
+// Миры ПК-режима: Главное меню, Логика кода, DevOps и цены, Код. Архитектура — это Graph + панели (PcApp).
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import * as C from '../core.js';
+import { useCoreEvents } from '../hooks.js';
+import { Bare, StopBtn, useUi } from './ui.jsx';
+import { HistoryPanel, SimPanel } from './panels.jsx';
+import { Gear, Home, Mic, Terminal, Visor } from './icons.jsx';
+import { Tour, tourDone } from './Tour.jsx';
+import { ArchPanel, ServerStats } from './Arch.jsx';
+import { DomainPanel } from './Domain.jsx';
+import { DeployPanel, HostsPanel } from './Servers.jsx';
+import { LoadPanel } from './Load.jsx';
+import { SecretsPanel } from './Secrets.jsx';
+
+const { state } = C;
+const money = v => v == null || isNaN(v) ? '—' : v === 0 ? '$0' : `$${Number(v).toLocaleString('en-US', { maximumFractionDigits: v < 10 ? 2 : 0 })}`;
+const hostOk = s => s.verified ?? (s.kind === 'api' || /^(this pc|your server|your vps|cloudflare)/i.test(s.provider || ''));
+const Empty = ({ icon, text }) => <div className="empty"><div className="ei">{icon}</div><div>{text}</div></div>;
+const fail = toast => e => toast('Error', e.message, '#ff7b72');
+
+// ===================== навигация между мирами =====================
+export function WorldNav() {
+  useCoreEvents('world');
+  const ref = useRef(null);
+  const [pill, setPill] = useState(null);
+  useLayoutEffect(() => {
+    const el = ref.current?.querySelector('.wn.on');
+    if (el) setPill({ left: el.offsetLeft, width: el.offsetWidth });
+  }, [state.world]);
+  return (
+    <div id="worldNav" ref={ref}>
+      {pill && <div className="wn-pill" style={{ transform: `translateX(${pill.left}px)`, width: pill.width }} />}
+      {C.WORLDS.map(w => (
+        <button key={w.id} data-w={w.id} className={'wn' + (state.world === w.id ? ' on' : '')} style={{ '--wc': w.color }} title={w.hint}
+          onClick={() => C.setWorld(w.id)} disabled={w.id !== 'hub' && !w.global && !state.project}>
+          <span className="wi"><Icon id={w.id} /></span><span className="wt">{w.title}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const ICONS = {
+  hub: <><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></>,
+  arch: <><circle cx="6" cy="6" r="2.5" /><circle cx="18" cy="6" r="2.5" /><circle cx="12" cy="18" r="2.5" /><path d="M8 7.5l3 8M16 7.5l-3 8M8.5 6h7" /></>,
+  logic: <><path d="M4 6h10M4 12h16M4 18h7" /><circle cx="18" cy="6" r="2" /><circle cx="15" cy="18" r="2" /></>,
+  devops: <><path d="M4 17l5-5 4 4 7-8" /><path d="M15 8h5v5" /></>,
+  code: <><path d="M9 7l-5 5 5 5M15 7l5 5-5 5" /></>,
+  servers: <><rect x="3" y="4" width="18" height="6" rx="1.5" /><rect x="3" y="14" width="18" height="6" rx="1.5" /><path d="M7 7h.01M7 17h.01" /></>,
+  optimize: <><path d="M13 3L5 13h6l-1 8 8-10h-6z" /></>,
+};
+export const Icon = ({ id }) => <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{ICONS[id]}</svg>;
+
+/** Обёртка мира: «apple»-появление + HUD-сканер в стиле Железного человека. */
+export function WorldStage({ world, children, className = '' }) {
+  return (
+    <div key={world} className={'stage ' + className} data-world={world}>
+      <div className="hud-scan" />
+      <div className="hud-corners"><i /><i /><i /><i /></div>
+      {children}
+    </div>
+  );
+}
+
+// ===================== сборка: архитектура → логика → DevOps → промпт → код =====================
+export function BuildBar() {
+  useCoreEvents('project', 'busy');
+  const { toast, setModal } = useUi();
+  const p = state.project; if (!p) return null;
+  const m = p.meta || {}, busy = !!state.busy;
+  const steps = [
+    ['arch', 'Architecture', p.board.cards.length > 0],
+    ['logic', 'Logic', (m.logic?.modules || []).length > 0],
+    ['devops', 'DevOps', (m.devops?.tiers || []).length > 0],
+    ['prompt', 'Prompt', !!m.prompt?.text],
+  ];
+  const openPrompt = async () => {
+    try { const r = await C.buildPrompt(); setModal(<PromptModal text={r.text} path={r.path} />, 'wide'); } catch (e) { fail(toast)(e); }
+  };
+  return (
+    <div className="buildbar">
+      {steps.map(([id, label, ok], i) => (
+        <Fragment key={id}>
+          {i > 0 && <span className={'bb-line' + (ok ? ' ok' : '')} />}
+          <button className={'bb-step' + (ok ? ' ok' : '') + (state.world === id ? ' cur' : '')}
+            onClick={() => id === 'prompt' ? openPrompt() : C.setWorld(id)}>{ok ? '✓ ' : ''}{label}</button>
+        </Fragment>
+      ))}
+      <span className="bb-line" />
+      <button className="bb-go" disabled={busy || !p.board.cards.length || m.readonly}
+        title={m.readonly ? 'Read-only project' : 'Claude drafts an implementation plan, then writes the code once you approve it'}
+        onClick={() => C.implement().then(() => toast('Implementation plan', 'Claude is preparing a plan — approve it in the chat.', '#5ee7ff')).catch(fail(toast))}>
+        Write the code
+      </button>
+    </div>
+  );
+}
+
+function PromptModal({ text, path }) {
+  const { closeModal } = useUi();
+  return (
+    <>
+      <h3 style={{ marginTop: 0 }}>Build prompt</h3>
+      <p className="muted">Assembled from every world: architecture, logic, pricing. {path ? <>Saved to <code>{path}</code>.</> : 'Read-only project — file not written.'}</p>
+      <pre className="prompt-pre">{text}</pre>
+      <div className="row">
+        <button className="pri" onClick={e => { navigator.clipboard.writeText(text); e.currentTarget.textContent = 'Copied ✓'; }}>Copy</button>
+        <button onClick={closeModal}>Close</button>
+      </div>
+    </>
+  );
+}
+
+/** Кнопка, которая объясняет, почему она неактивна (подсказка при наведении). */
+export function TipButton({ reason, className = 'primary-btn', onClick, children }) {
+  return (
+    <span className={'tip' + (reason ? ' has' : '')} data-tip={reason || undefined}>
+      <button className={className} disabled={!!reason} onClick={onClick}>{children}</button>
+    </span>
+  );
+}
+
+// ===================== Tidy: nothing left over =====================
+function TidyPanel() {
+  useCoreEvents('project');
+  const { toast } = useUi();
+  const pid = state.current;
+  const [d, setD] = useState(null), [busy, setBusy] = useState(false);
+  useEffect(() => { if (pid) C.hygieneGet().then(setD).catch(fail(toast)); }, [pid]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!pid) return <div className="muted">Open a project first.</div>;
+  if (!d) return <div className="muted">Loading…</div>;
+  const items = d.items || [], v = d.verdicts || {};
+  const sure = items.filter(f => (v[f.id] || {}).verdict === 'remove');
+  const run = (fn, ok) => { setBusy(true); fn().then(r => { setD(r); toast('Tidy', (r.failed && r.failed.length) ? r.failed[0] : ok, (r.failed && r.failed.length) ? '#f85149' : '#3fb950'); }).catch(fail(toast)).finally(() => setBusy(false)); };
+  return (
+    <div className="sv-card">
+      <div className="sv-top"><b>Tidy</b><span className="muted small">{d.at ? 'checked ' + new Date(d.at * 1000).toLocaleString() : 'not checked yet'}</span></div>
+      <p className="muted small">After every task a script looks for leftovers (temp and backup files, empty folders, unused secrets, old settings), then Claude says which are real rudiments. Nothing in your project is removed without your click. Immersa’s own old files are removed automatically.</p>
+      {(d.removed || []).length > 0 && <p className="muted small">Removed automatically: {d.removed.join('; ')}</p>}
+      {!items.length && <div className="plan-done">Nothing left over ✓</div>}
+      {items.map(f => { const a = v[f.id]; return (
+        <div key={f.id} className="row" style={{ alignItems: 'flex-start', gap: 8, padding: '6px 0', borderTop: '1px solid var(--line, #2a2f3a)' }}>
+          <div style={{ flex: 1 }}>
+            <div>{f.title}</div>
+            <div className="muted small">{f.detail}</div>
+            {a && <div className="small" style={{ color: a.verdict === 'remove' ? '#d29922' : '#8b949e' }}>AI: {a.verdict === 'remove' ? 'looks like a leftover' : 'probably kept on purpose'} — {a.why}</div>}
+          </div>
+          <button className="mini" disabled={busy} onClick={() => run(() => C.hygieneKeep([f.id]), 'Kept — will not be shown again')}>Keep</button>
+          <button className="mini" disabled={busy} onClick={() => run(() => C.hygieneFix([f.id]), 'Removed')}>Remove</button>
+        </div>); })}
+      <div className="row" style={{ marginTop: 10 }}>
+        <span style={{ flex: 1 }} />
+        {sure.length > 0 && <button className="mini" disabled={busy} onClick={() => run(() => C.hygieneFix(sure.map(f => f.id)), 'Removed ' + sure.length)}>Remove all the AI marked ({sure.length})</button>}
+        <button className="primary-btn" disabled={busy} onClick={() => run(C.hygieneScan, 'Checked')}>{busy ? 'Checking…' : 'Check now'}</button>
+      </div>
+    </div>
+  );
+}
+
+// ===================== память проекта =====================
+function MemoryPanel() {
+  useCoreEvents('project');
+  const { toast } = useUi();
+  const pid = state.current;
+  const [d, setD] = useState(null), [text, setText] = useState(''), [busy, setBusy] = useState(false);
+  useEffect(() => { if (pid) C.memoryGet().then(r => { setD(r); setText(r.text); }).catch(fail(toast)); }, [pid]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!pid) return <div className="muted">Open a project first.</div>;
+  if (!d) return <div className="muted">Loading…</div>;
+  const dirty = text !== d.text;
+  const save = () => { setBusy(true); C.memorySave(text).then(r => { setD(r); setText(r.text); toast('Memory', 'Saved — Claude reads it in every task', '#3fb950'); }).catch(fail(toast)).finally(() => setBusy(false)); };
+  return (
+    <div className="sv-card mem-card">
+      <div className="sv-top"><b>Project memory</b><span className="muted small">{d.path}</span></div>
+      <p className="muted small">Claude reads this file at the start of every task, so decisions are not forgotten between chats. “Facts” is updated by Immersa; add your own lines under “Decisions”, or write “запомни …” in the chat. API keys are kept in Secrets — only their names appear here.</p>
+      <textarea className="mem-text" spellCheck={false} value={text} onChange={e => setText(e.target.value)} />
+      <div className="row"><span style={{ flex: 1 }} />{dirty && <button className="mini" onClick={() => setText(d.text)}>Undo</button>}<button className="primary-btn" disabled={!dirty || busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button></div>
+    </div>
+  );
+}
+
+// ===================== план с подтверждением =====================
+export function PlanActions({ planId }) {
+  useCoreEvents('project', 'busy');
+  const { toast } = useUi();
+  const pl = C.plan();
+  // The plan lives in project.meta; right after the message arrives the project may still be loading — check once before calling it closed.
+  const [checked, setChecked] = useState(false);
+  const missing = !pl || pl.id !== planId;
+  useEffect(() => { if (missing && !checked) C.reloadProject().finally(() => setChecked(true)); }, [missing, checked]);
+  if (missing) return <div className="plan-done">{checked ? 'plan closed' : 'loading…'}</div>;
+  return (
+    <div className="plan-actions">
+      <button className="pri glow" disabled={!!state.busy} onClick={() => C.approvePlan().catch(fail(toast))}>Run plan</button>
+      <button onClick={() => C.rejectPlan().catch(fail(toast))}>Cancel</button>
+      <span className="muted">or tell Claude in the chat what to change</span>
+    </div>
+  );
+}
+
+// ===================== ГЛАВНОЕ МЕНЮ =====================
+const plural = (n, a, b, c) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c}`;
+
+export function HubView() {
+  useCoreEvents('projects', 'project', 'busy', 'info');
+  const { setModal, toast, modal } = useUi();
+  const [tour, setTour] = useState(false);
+  // First launch: show the tour once any first-run dialog (folder choice, PIN) is closed.
+  useEffect(() => { if (!tour && !modal && !tourDone()) { const t = setTimeout(() => setTour(true), 500); return () => clearTimeout(t); } }, [modal]); // eslint-disable-line react-hooks/exhaustive-deps
+  const open = async id => { C.sim.running = false; if (id !== state.current) await C.selectProject(id); C.setWorld('arch'); };
+  const create = async () => { await C.newProject('New project'); C.setWorld('arch'); toast('New project', 'Describe your idea in the chat — Claude will show a plan first.', '#5ee7ff'); };
+  const cur = state.projects.find(p => p.id === state.current);
+  return (
+    <div className="hub">
+      <div className="hub-hero">
+        <div className="hub-title">
+          <h1>Projects</h1>
+          <p className="hub-lead">Describe an idea — Immersa designs the architecture, maps the logic, writes the code, then deploys and tests it.</p>
+          <div className="hub-steps">{C.WORLDS.filter(w => w.step).map(w => <span key={w.id}><b>{w.step}</b>{w.title}<small>{w.hint}</small></span>)}</div>
+          <p className="hub-meta">{state.info?.engine || 'Claude Code'} · {state.projects.length} project{state.projects.length === 1 ? '' : 's'}{state.info?.fullAccess ? ' · full PC access' : ''} · <button className="linkbtn" onClick={() => setTour(true)}>Take the tour</button></p>
+          <div className="row hub-actions">
+            {cur && <button className="primary-btn" onClick={() => open(cur.id)}>Continue “{cur.title}”</button>}
+            <button className="ghost-btn" onClick={create}>New project</button>
+            <button className="ghost-btn" onClick={() => setModal(<ImportModal />, 'wide')}>Import</button>
+          </div>
+        </div>
+      </div>
+      <div className="hub-grid stagger">
+        {state.projects.map((p, i) => <ProjectTile key={p.id} p={p} i={i} cur={p.id === state.current} onOpen={() => open(p.id)} />)}
+        <div className="ptile add" style={{ '--i': state.projects.length }} onClick={create}><div className="plus">＋</div><div>New project</div></div>
+      </div>
+      {tour && <Tour onClose={() => setTour(false)} onNew={create} onImport={() => setModal(<ImportModal />, 'wide')} />}
+    </div>
+  );
+}
+
+function DeleteProject({ p }) {
+  const { closeModal, toast } = useUi();
+  const [srv, setSrv] = useState(false), [wait, setWait] = useState(false);
+  const go = async () => {
+    setWait(true);
+    try {
+      const was = state.project?.id === p.id;
+      await C.deleteProject(p.id, srv);
+      closeModal(); toast('Project', `“${p.title}” deleted`, '#8b949e');
+      if (was) location.reload(); else C.refreshProjects && C.refreshProjects();
+    } catch (e) { setWait(false); toast('Error', e.message, '#ff7b72'); }
+  };
+  return (
+    <div className="confirm">
+      <h3>Delete “{p.title}”?</h3>
+      <p className="muted">The project leaves Immersa: its chat, architecture, logic and settings. The folder with the code on this PC is <b>not</b> touched ({p.workDir}) — import it again later and everything comes back.</p>
+      <label className="small dp-ck"><input type="checkbox" checked={srv} onChange={e => setSrv(e.target.checked)} />
+        <span>Also remove it from the server: containers, images, its data volumes and the address. <b>Its data on the server is lost.</b> (A database in the shared PostgreSQL stays.)</span></label>
+      <div className="row dp-actions">
+        <button className="ghost-btn" onClick={closeModal} disabled={wait}>Cancel</button>
+        <button className="danger-btn" onClick={go} disabled={wait}>{wait ? 'Deleting…' : 'Delete'}</button>
+      </div>
+    </div>
+  );
+}
+
+const ProjectTile = memo(function ProjectTile({ p, i, cur, onOpen }) {
+  const { setModal } = useUi();
+  return (
+    <div className={'ptile' + (cur ? ' cur' : '')} style={{ '--i': i }} onClick={onOpen}>
+      <button className="pt-del" title="Delete project" aria-label="Delete project" disabled={!!p.busy} onClick={e => { e.stopPropagation(); setModal(<DeleteProject p={p} />); }}>
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3" /></svg></button>
+      <div className="pt-head">
+        <div className="pt-title">{p.busy ? '· ' : ''}{p.title}</div>
+        {p.imported && <span className="tag">imported</span>}{p.readonly && <span className="tag ro">read-only</span>}
+      </div>
+      <div className="pt-sum">{p.summary || (p.cards ? '' : 'Empty — describe your idea')}</div>
+      <div className="pt-dots">{(p.categories || []).map((c, k) => <i key={k} style={{ background: C.COLORS[c] || C.COLORS.other }} />)}</div>
+      <div className="pt-stats">
+        <span>{`${p.cards} component${p.cards === 1 ? '' : 's'}`}</span><span>{`${p.modules || 0} module${p.modules === 1 ? '' : 's'}`}</span>{p.warnings ? <span className="w">⚠ {p.warnings}</span> : null}
+        {p.prices?.length ? <span className="price">{p.prices.map(money).join(' · ')}</span> : null}
+      </div>
+      <div className="pt-foot">{p.missing ? '⚠ folder not found' : C.ago(p.updatedAt)}</div>
+    </div>
+  );
+});
+
+export function Reactor({ busy, small }) {
+  return (
+    <div className={'reactor' + (busy ? ' busy' : '') + (small ? ' small' : '')}>
+      <div className="r r1" /><div className="r r2" /><div className="r r3" /><div className="r r4" /><div className="core" />
+    </div>
+  );
+}
+
+function FolderPicker({ onPick, pickLabel }) {
+  const { toast } = useUi();
+  const [list, setList] = useState(null);
+  const go = async dir => { try { setList(await C.listDirs(dir)); } catch (e) { toast('Folders', e.message, '#ff7b72'); } };
+  useEffect(() => { go(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const join = (a, n) => a.replace(/[\\/]$/, '') + (a.includes('\\') ? '\\' : '/') + n;
+  if (!list) return <p className="muted">Loading…</p>;
+  return (
+    <>
+      <div className="crumb">{list.path}</div>
+      <div className="row" style={{ marginTop: 8 }}>
+        <button disabled={!list.parent} onClick={() => go(list.parent)}>⬆ Up</button>
+        {list.drives.map(d => <button key={d} onClick={() => go(d)}>{d}</button>)}
+        <button onClick={() => go(list.home)}><Home /></button>
+        <span style={{ flex: 1 }} />
+        <button className="pri" onClick={() => onPick(list.path)}>{pickLabel}</button>
+      </div>
+      <div className="dirs">
+        {list.dirs.length ? list.dirs.map(d => <div key={d} className="dir" onClick={() => go(join(list.path, d))}>{d}</div>) : <div className="dir muted">empty</div>}
+      </div>
+    </>
+  );
+}
+
+function ImportModal() {
+  const { closeModal, toast } = useUi();
+  const [busy, setBusy] = useState(false);
+  const pick = async path => {
+    setBusy(true);
+    try {
+      const r = await C.importProject(path);
+      closeModal(); C.setWorld('arch');
+      toast('Import', r.created ? `“${r.title}” is linked read-only. Claude is reading the code and mapping its architecture and logic…` : `“${r.title}” was already imported — opened it.`, '#5ee7ff');
+    } catch (e) { setBusy(false); toast('Import', e.message, '#ff7b72'); }
+  };
+  return (
+    <>
+      <h3 style={{ marginTop: 0 }}>Import an existing project</h3>
+      <p className="muted">Pick the project folder. It is linked <b>read-only</b>: Immersa and Claude never change it —
+        Claude reads the code and builds the architecture, logic and file map. You can allow edits later in the Code world.</p>
+      {busy ? <p>Linking…</p> : <FolderPicker onPick={pick} pickLabel="Import this folder" />}
+      <div className="row" style={{ marginTop: 10 }}><button onClick={closeModal}>Cancel</button></div>
+    </>
+  );
+}
+
+export function AppSettings({ onRoot }) {
+  useCoreEvents('settings');
+  const { closeModal } = useUi();
+  const s = state.settings, i = state.info;
+  return (
+    <>
+      <h3 style={{ marginTop: 0 }}>Settings</h3>
+      <label className="switch-row">
+        <span><b>Read Claude’s short replies aloud</b><br /><small className="muted">Short replies (up to ~2–3 sentences) and new plans are spoken. Set separately on PC and headset.</small></span>
+        <Switch on={s.voice} set={v => C.setSetting('voice', v)} />
+      </label>
+      {i && <div className="set-row"><span><b>Headset</b><br /><small className="muted">{i.ips.map(ip => `http://${ip}:${i.httpPort}`).join('  ·  ')}</small></span>{i.pin && <b className="pin">PIN {i.pin}</b>}</div>}
+      {onRoot && <div className="set-row"><span><b>Projects folder</b><br /><small className="muted">{i?.projectsRoot}</small></span><button onClick={onRoot}>Change</button></div>}
+      {i?.fullAccess && <div className="set-row"><span><b>⚠ Full PC access</b><br /><small className="muted">Claude can work across the whole computer — but only changes things after you approve a plan.</small></span></div>}
+      <div className="row" style={{ marginTop: 10 }}>
+        <button onClick={() => C.speak('Hi! This is how my voice sounds.')} disabled={!s.voice}>▶ Test voice</button>
+        <span style={{ flex: 1 }} />
+        <button className="pri" onClick={closeModal}>Done</button>
+      </div>
+    </>
+  );
+}
+
+function Switch({ on, set }) {
+  return <button className={'switch' + (on ? ' on' : '')} onClick={() => set(!on)}><i /></button>;
+}
+
+// ===================== ЛОГИКА КОДА =====================
+/** Плашка «в фокусе компонент X» — выбран в архитектуре. */
+function FocusPill() {
+  useCoreEvents('focusCard');
+  const id = state.focusCard; if (!id || !C.cardById(id)) return null;
+  const c = C.cardById(id);
+  return <button className="pill on focus-pill" onClick={() => C.setFocusCard(null)}><i style={{ background: C.COLORS[c.category] }} />{C.choiceFor(c).name} — show all ✕</button>;
+}
+
+export function LogicView() {
+  useCoreEvents('project', 'busy', 'focusCard');
+  const { toast } = useUi();
+  const [open, setOpen] = useState(() => new Set());
+  const [flash, setFlash] = useState(null);
+  const [focus, setFocus] = useState(null);
+  const mods = C.logic(), b = C.board();
+  const fc = state.focusCard;
+  const rel = useMemo(() => focus ? C.logicRelated(focus) : fc ? new Set(mods.filter(m => m.card === fc).map(m => m.id)) : null, [focus, mods, fc]);
+  useEffect(() => { if (fc && !focus) setTimeout(() => document.querySelector('.lcol:not(.dim)')?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' }), 400); }, [fc]); // eslint-disable-line
+  const byCard = useMemo(() => {
+    const m = new Map(b.cards.map(c => [c.id, []]));
+    for (const x of mods) (m.get(x.card) || m.set(x.card, []).get(x.card)).push(x);
+    return [...m.entries()].filter(([, l]) => l.length);
+  }, [mods, b.cards]);
+  const toggle = id => { setFocus(f => f === id ? null : id); setOpen(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; }); };
+  const jump = call => {
+    const id = String(call).split('.')[0];
+    setOpen(s => new Set(s).add(id)); setFlash(id); setFocus(id);
+    setTimeout(() => document.getElementById('mod-' + id)?.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' }), 30);
+    setTimeout(() => setFlash(null), 1600);
+  };
+  const toFile = f => { C.setWorld('code'); setTimeout(() => C.emit('openFile', f), 50); };
+  return (
+    <div className="wview">
+      <div className="wv-head">
+        <h2><span className="wstep">2</span>Logic</h2>
+        {focus ? <button className="pill on" onClick={() => setFocus(null)}>Show all ✕</button> : <FocusPill />}
+        <span className="muted">{mods.length ? `${mods.length} modules · ${mods.reduce((a, m) => a + m.functions.length, 0)} functions` : 'every architecture component broken into modules, functions and step-by-step logic'}</span>
+        <span style={{ flex: 1 }} />
+        <button className="ghost-btn" disabled={!!state.busy || !b.cards.length} onClick={() => C.runTask('logic').catch(fail(toast))}>{mods.length ? 'Rebuild logic' : 'Map the logic'}</button>
+      </div>
+      {!mods.length ? <Empty icon="" text={b.cards.length ? 'No logic yet. Press “Map the logic” — Claude will break every component into modules and functions.' : 'Create an architecture first — describe your idea in the chat.'} /> : (
+        <div className={'logic-cols stagger' + (rel ? ' focusing' : '')} onClick={e => { if (e.target === e.currentTarget) setFocus(null); }}>
+          {byCard.map(([cid, list], i) => {
+            const card = C.cardById(cid), col = C.COLORS[card?.category] || C.COLORS.other;
+            return (
+              <div key={cid} className={'lcol' + (rel && !list.some(m => rel.has(m.id)) ? ' dim' : '')} style={{ '--i': i, '--c': col }}>
+                <div className="lcol-h"><i style={{ background: col }} />{card ? C.choiceFor(card).name : cid}<small>{card?.category}</small></div>
+                {list.map(m => (
+                  <div key={m.id} id={'mod-' + m.id} className={'mod' + (open.has(m.id) ? ' open' : '') + (flash === m.id ? ' flash' : '') + (rel ? (m.id === focus ? ' focus' : rel.has(m.id) ? ' rel' : ' dim') : '')}>
+                    <div className="mod-h" onClick={() => toggle(m.id)}>
+                      <span className="kind">{m.kind}</span><b>{m.name}</b><span className="muted">{m.functions.length} fn</span>
+                    </div>
+                    {m.purpose && <div className="mod-p">{m.purpose}</div>}
+                    {open.has(m.id) && <>
+                      {!!m.files?.length && <div className="files">{m.files.map(f => <span key={f} className="fchip" onClick={() => toFile(f)}>{f}</span>)}</div>}
+                      {m.functions.map(f => (
+                        <div key={f.name} className="fn">
+                          <div className="fn-sig">{f.signature || f.name}</div>
+                          {f.purpose && <div className="muted">{f.purpose}</div>}
+                          {!!f.steps?.length && <ol>{f.steps.map((s, k) => <li key={k}>{s}</li>)}</ol>}
+                          {!!f.calls?.length && <div className="calls">→ {f.calls.map(c => <span key={c} className="cchip" onClick={() => jump(c)}>{c}</span>)}</div>}
+                          {!!f.errors?.length && <div className="errs">⚠ {f.errors.join(' · ')}</div>}
+                        </div>
+                      ))}
+                    </>}
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ===================== DEVOPS: only "set up a server" + free side services =====================
+const DEVOPS_TABS = [
+  { id: 'deploy', name: 'Deploy' },
+  { id: 'secrets', name: 'Secrets' },
+  { id: 'domain', name: 'Domain' },
+  { id: 'monitor', name: 'Containers' },
+  { id: 'load', name: 'Load test' },
+  { id: 'memory', name: 'Memory' },
+  { id: 'tidy', name: 'Tidy' },
+];
+const TAB_KEY = 'vrsb-devops-tab';
+function loadTab() {
+  try { const t = localStorage.getItem(TAB_KEY); if (DEVOPS_TABS.some(x => x.id === t)) return t; } catch { /* none saved */ }
+  return 'deploy';
+}
+
+export function ServersView() {
+  return (
+    <div className="wview dv">
+      <div className="wv-head">
+        <h2><span className="wstep">S</span>Servers</h2>
+        <span className="muted">Every connected server, its state and what runs on it</span>
+        <span style={{ flex: 1 }} />
+        <button className="primary-btn" onClick={() => C.setWorld('optimize')}>⚡ Optimize a server</button>
+      </div>
+      <div className="dv-body"><HostsPanel /></div>
+    </div>
+  );
+}
+
+export function DevopsView() {
+  const [tab, setTab] = useState(loadTab);
+  const go = id => { setTab(id); try { localStorage.setItem(TAB_KEY, id); } catch { /* private mode */ } };
+  const onKey = e => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    const i = DEVOPS_TABS.findIndex(x => x.id === tab), n = DEVOPS_TABS[(i + (e.key === 'ArrowRight' ? 1 : DEVOPS_TABS.length - 1)) % DEVOPS_TABS.length];
+    go(n.id); e.currentTarget.querySelector(`[data-tab="${n.id}"]`)?.focus();
+  };
+  return (
+    <div className="wview dv">
+      <div className="wv-head">
+        <h2><span className="wstep">4</span>DevOps</h2>
+        <div className="dv-tabs" role="tablist" aria-label="DevOps sections" onKeyDown={onKey}>
+          {DEVOPS_TABS.map(t => (
+            <button key={t.id} role="tab" data-tab={t.id} aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} className={tab === t.id ? 'on' : ''} onClick={() => go(t.id)}>{t.name}{t.id === 'tidy' && (((state.project || {}).meta || {}).hygiene || {}).items?.length ? <span className="tab-dot" /> : null}</button>
+          ))}
+        </div>
+        <span style={{ flex: 1 }} />
+        <button className="ghost-btn" onClick={() => C.setWorld('servers')} title="Connected servers: add, check, set up">Servers →</button>
+      </div>
+      <div className="dv-body" key={tab} role="tabpanel">
+        {tab === 'deploy' && <DeployPanel />}
+        {tab === 'domain' && <DomainPanel />}
+        {tab === 'secrets' && <SecretsPanel goDeploy={() => go('deploy')} />}
+        {tab === 'monitor' && <><ServerStats /><ArchPanel /></>}
+        {tab === 'load' && <LoadPanel />}
+        {tab === 'memory' && <MemoryPanel />}
+        {tab === 'tidy' && <TidyPanel />}
+      </div>
+    </div>
+  );
+}
+
+// ===================== КОД: иерархия файлов и связи =====================
+function buildTree(files) {
+  const root = { name: '', path: '', dirs: new Map(), files: [] };
+  files.forEach((f, i) => {
+    const parts = f.p.split('/'); let n = root;
+    for (let k = 0; k < parts.length - 1; k++) {
+      const name = parts[k];
+      if (!n.dirs.has(name)) n.dirs.set(name, { name, path: parts.slice(0, k + 1).join('/'), dirs: new Map(), files: [] });
+      n = n.dirs.get(name);
+    }
+    n.files.push(i);
+  });
+  return root;
+}
+
+const TreeDir = memo(function TreeDir({ node, d, cm, sel, onSel, filter, openDirs, toggleDir }) {
+  const isOpen = filter || d === 0 || !openDirs.has(node.path); // всё дерево раскрыто; openDirs — свёрнутые папки
+  const dirs = [...node.dirs.values()];
+  const files = filter ? node.files.filter(i => cm.files[i].p.toLowerCase().includes(filter)) : node.files;
+  if (filter && !files.length && !dirs.some(x => hasMatch(x, cm, filter))) return null;
+  return (
+    <div className="tdir">
+      {d > 0 && <div className="trow dir" style={{ paddingLeft: d * 12 }} onClick={() => toggleDir(node.path)}>{isOpen ? '▾' : '▸'} {node.name}</div>}
+      {isOpen && <>
+        {dirs.map(x => <TreeDir key={x.path} node={x} d={d + 1} cm={cm} sel={sel} onSel={onSel} filter={filter} openDirs={openDirs} toggleDir={toggleDir} />)}
+        {files.map(i => {
+          const f = cm.files[i];
+          const links = cm.out[i].length + cm.inn[i].length + cm.httpOut[i].length + cm.httpIn[i].length;
+          return (
+            <div key={i} className={'trow file' + (sel === i ? ' sel' : '')} style={{ paddingLeft: d * 12 + 16 }} onClick={() => onSel(i)}>
+              <i style={{ background: C.LANG_COLORS[f.l] || C.LANG_COLORS.other }} />{f.p.split('/').pop()}
+              {links ? <small>{links}</small> : null}
+            </div>
+          );
+        })}
+      </>}
+    </div>
+  );
+});
+function hasMatch(n, cm, f) { return n.files.some(i => cm.files[i].p.toLowerCase().includes(f)) || [...n.dirs.values()].some(x => hasMatch(x, cm, f)); }
+
+export function CodeView() {
+  useCoreEvents('project', 'codemap', 'codemapLoading', 'busy');
+  const { toast } = useUi();
+  const cm = state.codemap?.pid === state.project?.id ? state.codemap : null;
+  const [sel, setSel] = useState(null);
+  const [filter, setFilter] = useState('');
+  const [openDirs, setOpenDirs] = useState(() => new Set());
+  const [file, setFile] = useState(null);
+  const tree = useMemo(() => cm ? buildTree(cm.files) : null, [cm]);
+  useEffect(() => { if (!cm) C.loadCodemap(); }, [cm]);
+  useEffect(() => C.on('openFile', p => { const d = state.codemap; const i = d?.byPath.get(p); if (i != null) select(i); else toast('File', `${p} is not in the project yet`, '#8b949e'); }), []); // eslint-disable-line
+  const select = i => {
+    setSel(i); setFile(null);
+    if (i == null) return;
+    const d = state.codemap; if (!d) return;
+    const parts = d.files[i].p.split('/'); setOpenDirs(s => { const n = new Set(s); for (let k = 1; k < parts.length; k++) n.delete(parts.slice(0, k).join('/')); return n; });
+    C.loadFile(d.files[i].p).then(setFile).catch(e => setFile({ error: e.message }));
+  };
+  const toggleDir = p => setOpenDirs(s => { const n = new Set(s); n.has(p) ? n.delete(p) : n.add(p); return n; });
+  const ro = !!state.project?.meta?.readonly;
+  const langs = useMemo(() => {
+    if (!cm) return [];
+    const m = new Map(); for (const f of cm.files) m.set(f.l, (m.get(f.l) || 0) + (f.n || 1));
+    const tot = [...m.values()].reduce((a, b) => a + b, 0) || 1;
+    return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([l, n]) => [l, n / tot]);
+  }, [cm]);
+  const [tab, setTab] = useState('files');
+  const busy = !!state.busy;
+  const write = async () => { try { await C.buildPrompt(); await C.implement(); C.setChatOpen(true); toast('Code', 'Claude is preparing an implementation plan — approve it.', '#5ee7ff'); } catch (e) { fail(toast)(e); } };
+  const modsFor = i => cm ? C.logic().filter(m => (m.files || []).some(f => f === cm.files[i].p || cm.files[i].p.endsWith('/' + f) || f.endsWith('/' + cm.files[i].p))) : [];
+  return (
+    <div className="wview code">
+      <div className="wv-head">
+        <h2><span className="wstep">3</span>Code</h2>
+        <span className="muted">{cm ? `${cm.files.length}${cm.truncated ? '+' : ''} files · ${cm.edges.length} imports · ${cm.routes.length} routes · ${cm.http.length} API calls` : 'scanning…'}</span>
+        <span style={{ flex: 1 }} />
+        <div className="seg mini"><button className={tab === 'files' ? 'on' : ''} onClick={() => setTab('files')}>Files</button><button className={tab === 'versions' ? 'on' : ''} onClick={() => setTab('versions')}>Versions</button></div>
+        <label className="switch-row inline" title="Allow Claude to change the project files">
+          <span>{ro ? 'Read-only' : 'Editing allowed'}</span>
+          <Switch on={!ro} set={v => C.setReadonly(!v).catch(fail(toast))} />
+        </label>
+        <button className="primary-btn" disabled={busy || ro || !C.board().cards.length} onClick={write}>Write the code</button>
+      </div>
+      {tab === 'versions' && <div className="versions-wrap"><Bare><HistoryPanel /></Bare></div>}
+      {tab === 'files' && langs.length > 0 && <div className="langbar">{langs.map(([l, k]) => <i key={l} style={{ flex: k, background: C.LANG_COLORS[l] || C.LANG_COLORS.other }} title={`${l} ${Math.round(k * 100)}%`}><span>{k > 0.06 ? l : ''}</span></i>)}</div>}
+      {tab !== 'files' ? null : !cm ? <Empty icon="" text="Scanning project files (read-only)…" /> : !cm.files.length ? <Empty icon="" text="No files yet. After “Write the code” you’ll see the full tree and every connection here." /> : (
+        <div className="code-grid">
+          <div className="ctree">
+            <input placeholder="Find a file…" value={filter} onChange={e => setFilter(e.target.value.toLowerCase())} />
+            <div className="ctree-body"><TreeDir node={tree} d={0} cm={cm} sel={sel} onSel={select} filter={filter} openDirs={openDirs} toggleDir={toggleDir} /></div>
+          </div>
+          <div className="cmain">
+            <TreeMap cm={cm} sel={sel} onSel={select} />
+            {sel != null && (
+              <div className="fpane">
+                <FileLinks cm={cm} i={sel} onSel={select} mods={modsFor(sel)} />
+                <FileViewer file={file} />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FileLinks({ cm, i, onSel, mods }) {
+  const f = cm.files[i];
+  const routes = cm.routes.map((r, k) => [r, k]).filter(([r]) => r.f === i);
+  const calls = cm.calls.filter(c => c.f === i);
+  const L = (title, items, render) => items.length ? <div className="lk"><h4>{title} <small>{items.length}</small></h4>{items.map(render)}</div> : null;
+  const F = j => <div key={j} className="lrow" onClick={() => onSel(j)}><i style={{ background: C.LANG_COLORS[cm.files[j].l] }} />{cm.files[j].p}</div>;
+  return (
+    <div className="flinks">
+      <div className="fl-head"><i style={{ background: C.LANG_COLORS[f.l] }} /><b>{f.p}</b><span className="muted">{f.n ? `${f.n} lines · ` : ''}{(f.s / 1024).toFixed(1)} KB</span><button className="ghost" onClick={() => onSel(null)}>✕</button></div>
+      {!!mods.length && <div className="lk"><h4>Logic modules</h4>{mods.map(m => <div key={m.id} className="lrow" onClick={() => C.setWorld('logic')}>{m.name} <span className="muted">— {m.purpose}</span></div>)}</div>}
+      <div className="lk-grid">
+        {L('⬅ Imports', cm.out[i], F)}
+        {L('Used by', cm.inn[i], F)}
+        {L('Calls API', calls, (c, k) => <div key={k} className={'lrow' + (c.to < 0 ? ' miss' : '')} onClick={() => c.to >= 0 && onSel(cm.routes[c.to].f)}>
+          <span className="m" style={{ color: C.METHOD_COLORS[c.method] }}>{c.method}</span>{c.path}<small>{c.to >= 0 ? ` → ${cm.files[cm.routes[c.to].f].p}` : ' → route not found'}</small></div>)}
+        {L('Routes in this file', routes, ([r, k]) => {
+          const callers = cm.httpIn[i].filter(([, kk]) => kk === k);
+          return <div key={k} className="lrow"><span className="m" style={{ color: C.METHOD_COLORS[r.method] }}>{r.method}</span>{r.path}
+            <small>{callers.length ? ` ← ${callers.map(([a]) => cm.files[a].p.split('/').pop()).join(', ')}` : ' ← not called anywhere'}</small></div>;
+        })}
+      </div>
+    </div>
+  );
+}
+
+function FileViewer({ file }) {
+  if (!file) return <div className="fview muted">Loading…</div>;
+  if (file.error) return <div className="fview muted">{file.error}</div>;
+  if (file.binary) return <div className="fview muted">Binary file ({(file.size / 1024).toFixed(1)} KB)</div>;
+  const lines = file.text.split('\n');
+  return (
+    <div className="fview">
+      <pre><code>{lines.map((l, k) => <div key={k} className="ln"><span>{k + 1}</span>{l || ' '}</div>)}</code></pre>
+      {file.truncated && <div className="muted">… file truncated</div>}
+    </div>
+  );
+}
+
+/** Всё дерево файлов: папки — ветки, файлы — плитка под папкой (файлы одного компонента — рядом).
+ *  Колесо — масштаб, перетаскивание — сдвиг. При выборе файла связанные подсвечиваются, остальные тускнеют. */
+function TreeMap({ cm, sel, onSel }) {
+  useCoreEvents('project');
+  const T = useMemo(() => C.codeTree(cm), [cm, state.project?.meta?.logic?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  const box = useRef(null);
+  const [view, setView] = useState(null);
+  const [hov, setHov] = useState(null);
+  const S = 14, PAD = 3;
+  const moved = useRef(false);
+  const fit = () => { const el = box.current; if (!el || !el.clientWidth) return;
+    const k = Math.min(el.clientWidth / ((T.W + PAD * 2) * S), (el.clientHeight - 40) / ((T.H + 8) * S), 1.6);
+    setView({ k, x: (el.clientWidth - T.W * S * k) / 2, y: 40 }); };
+  useEffect(() => { // вписать дерево и вписывать при изменении размера, пока пользователь сам не двигал
+    moved.current = false; fit();
+    const ro = new ResizeObserver(() => { if (!moved.current) fit(); }); ro.observe(box.current); return () => ro.disconnect();
+  }, [T]); // eslint-disable-line react-hooks/exhaustive-deps
+  useCoreEvents('focusCard');
+  const fc = state.focusCard;
+  const rel = useMemo(() => {
+    if (sel == null) { if (!fc) return null; const r = new Set(); T.comp.forEach((c, i) => c === fc && r.add(i)); return r; }
+    return new Set([sel, ...cm.out[sel], ...cm.inn[sel], ...cm.httpOut[sel].map(x => x[0]), ...cm.httpIn[sel].map(x => x[0])]);
+  }, [sel, cm, fc, T]);
+  const wheel = e => { e.preventDefault(); const r = box.current.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+    moved.current = true; setView(v => { const k2 = Math.max(0.08, Math.min(4, v.k * Math.exp(-e.deltaY * 0.0015))); return { k: k2, x: mx - (mx - v.x) * k2 / v.k, y: my - (my - v.y) * k2 / v.k }; }); };
+  useEffect(() => { const el = box.current; if (!el) return; el.addEventListener('wheel', wheel, { passive: false }); return () => el.removeEventListener('wheel', wheel); });
+  const down = e => {
+    if (e.button !== 0 || e.target.closest('.tm-file, .tm-dir')) return;
+    const sx = e.clientX, sy = e.clientY, v0 = view;
+    const mv = ev => { moved.current = true; setView({ ...v0, x: v0.x + ev.clientX - sx, y: v0.y + ev.clientY - sy }); };
+    const up = () => { removeEventListener('mousemove', mv); removeEventListener('mouseup', up); };
+    addEventListener('mousemove', mv); addEventListener('mouseup', up);
+  };
+  if (!view) return <div className="treemap" ref={box} />;
+  const X = x => (x + 0.5) * S, Y = y => y * S;
+  const edges = [];
+  if (sel != null) {
+    const add = (a, b, col) => edges.push(<path key={edges.length} d={`M${X(T.fx[a])},${Y(T.fy[a])} C${X(T.fx[a])},${Y(T.fy[a]) - 60} ${X(T.fx[b])},${Y(T.fy[b]) - 60} ${X(T.fx[b])},${Y(T.fy[b])}`} stroke={col} className="tm-edge" />);
+    cm.out[sel].forEach(b => add(sel, b, '#5ee7ff')); cm.inn[sel].forEach(a => add(a, sel, '#a371f7'));
+    cm.httpOut[sel].forEach(([b]) => add(sel, b, '#ffb547')); cm.httpIn[sel].forEach(([a]) => add(a, sel, '#ffb547'));
+  }
+  const hf = hov != null ? cm.files[hov] : null;
+  return (
+    <div className="treemap" ref={box} onMouseDown={down}>
+      <div className="tm-legend"><span><i style={{ background: '#5ee7ff' }} />imports</span><span><i style={{ background: '#a371f7' }} />used by</span><span><i style={{ background: '#ffb547' }} />HTTP call</span>
+        <span style={{ marginLeft: 'auto', pointerEvents: 'auto' }}><FocusPill /></span>
+        <button className="pill" style={{ marginLeft: 0 }} onClick={() => { moved.current = false; fit(); }}>⤢ Fit</button></div>
+      <svg width="100%" height="100%">
+        <g transform={`translate(${view.x},${view.y}) scale(${view.k})`} className={rel ? 'focusing' : ''}>
+          {T.dirs.map((d, k) => d.parent < 0 ? null : (() => { const p = T.dirs[d.parent]; const my = Y(d.y) - S * 1.2;
+            return <path key={'b' + k} d={`M${X(p.x - 0.5)},${Y(p.y) + 5} V${my} H${X(d.x - 0.5)} V${Y(d.y) - 5}`} className="tm-branch" />; })())}
+          {T.dirs.map((d, k) => (
+            <g key={'d' + k} className="tm-dir" transform={`translate(${X(d.x - 0.5)},${Y(d.y)})`}>
+              <circle r={d.depth === 0 ? 7 : 5} style={{ stroke: C.COLORS[C.cardById(d.comp)?.category] || '#5ee7ff' }} />
+              <text y={-9} textAnchor="middle">{d.depth === 0 ? d.name : d.name + '/'}</text>
+            </g>
+          ))}
+          {cm.files.map((f, i) => (
+            <rect key={i} className={'tm-file' + (i === sel ? ' sel' : rel ? (rel.has(i) ? ' rel' : ' dim') : '')} x={X(T.fx[i]) - 5} y={Y(T.fy[i]) - 5} width={10} height={10} rx={2.5}
+              style={{ fill: C.LANG_COLORS[f.l] || C.LANG_COLORS.other, stroke: T.comp[i] ? C.COLORS[C.cardById(T.comp[i])?.category] : 'none' }}
+              onMouseEnter={() => setHov(i)} onMouseLeave={() => setHov(h => h === i ? null : h)} onClick={() => onSel(i === sel ? null : i)} />
+          ))}
+          <g className="tm-edges">{edges}</g>
+        </g>
+      </svg>
+      {hf && <div className="tm-tip"><b>{hf.p}</b><span>{hf.l} · {hf.n || '?'} lines · {cm.out[hov].length}→ {cm.inn[hov].length}←{T.comp[hov] ? ` · component “${C.cardName(T.comp[hov])}”` : ''}</span></div>}
+    </div>
+  );
+}

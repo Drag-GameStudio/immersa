@@ -1,0 +1,395 @@
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import * as C from '../core.js';
+import { useCoreEvent, useCoreEvents } from '../hooks.js';
+import { PlanActions } from './worlds.jsx';
+import { Bare, Panel, StopBtn, mdToHtml, useUi } from './ui.jsx';
+import { Clip, Gear, Home, Key, Mic, Terminal, Visor } from './icons.jsx';
+import { KeyDialog } from './Secrets.jsx';
+
+const { state } = C;
+const atBottom = el => !el || el.scrollTop + el.clientHeight >= el.scrollHeight - 40;
+
+// ======================= ЧАТ =======================
+function usageText(u) {
+  const name = /opus/i.test(u.model) ? 'Opus' : /haiku/i.test(u.model) ? 'Haiku' : /sonnet/i.test(u.model) ? 'Sonnet' : (u.model || '').split('-')[0];
+  const tok = (u.in || 0) + (u.out || 0);
+  return ` · ${name}${tok ? ` · ${tok >= 1000 ? Math.round(tok / 1000) + 'k' : tok} tok` : ''}${u.cost ? ` · $${u.cost < 0.01 ? u.cost.toFixed(3) : u.cost.toFixed(2)}` : ''}`;
+}
+
+const Message = memo(function Message({ m }) {
+  if (m.divider) return <div className="chat-div"><span>New chat</span></div>;
+  return (
+    <div className={'msg ' + m.role + (m.plan ? ' plan' : '')}>
+      <div className="b">
+        {m.plan && <div className="plan-tag">PLAN — needs your approval</div>}
+        {m.images?.length > 0 && <div className="msg-imgs">{m.images.map((t, i) => <img key={i} src={t} alt="attachment" />)}</div>}
+        {(m.text && !(m.images?.length && m.text === '📷')) && <span dangerouslySetInnerHTML={{ __html: mdToHtml(m.text) }} />}
+        {m.boardChanged && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>architecture updated</div>}
+        {m.plan && <PlanActions planId={m.plan} />}
+      </div>
+      <div className="tm">{C.fmtTime(m.ts)}{m.usage && <span className="usage" title="Model and token usage for this reply">{usageText(m.usage)}</span>}</div>
+    </div>
+  );
+});
+
+export function ChatPanel({ dock }) {
+  useCoreEvents('project', 'chat', 'busy', 'rec');
+  const { toast, setModal, closeModal, selectedId, chatDraft, setChatDraft } = useUi();
+  const [text, setText] = useState('');
+  const [sttBusy, setSttBusy] = useState(false);
+  const [files, setFiles] = useState([]), [over, setOver] = useState(false), fileRef = useRef(null);
+  const bodyRef = useRef(null), inRef = useRef(null), stick = useRef(true);
+  const all = state.project?.chat || [];
+  const [older, setOlder] = useState(false);
+  let cut = -1; for (let i = all.length - 1; i >= 0; i--) if (all[i].divider) { cut = i; break; }
+  const msgs = older || cut < 0 ? all : all.slice(cut + 1);
+  const hidden = older || cut < 0 ? 0 : cut;
+  const busy = state.busy;
+
+  useEffect(() => { if (chatDraft != null) { setText(chatDraft); setChatDraft(null); inRef.current?.focus(); } }, [chatDraft, setChatDraft]);
+  useLayoutEffect(() => { if (stick.current && bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight; });
+  useEffect(() => { stick.current = true; }, [state.project?.id]);
+  useEffect(() => { // автоподстройка высоты поля ввода
+    const el = inRef.current; if (!el) return;
+    el.style.height = 'auto'; el.style.height = Math.min(160, el.scrollHeight) + 'px';
+  }, [text]);
+
+  const addFiles = async list => {
+    const imgs = [...list].filter(f => /^image\//.test(f.type));
+    if (!imgs.length) return;
+    try {
+      const room = 4 - files.length; if (room <= 0) return toast('Photos', 'Up to 4 photos per message', '#ff7b72');
+      const out = await Promise.all(imgs.slice(0, room).map(C.prepImage));
+      setFiles(x => [...x, ...out].slice(0, 4));
+    } catch (e) { toast('Photo', e.message, '#ff7b72'); }
+  };
+  const send = async t => {
+    t = (t ?? text).trim(); if (!t && !files.length) return;
+    try {
+      stick.current = true;
+      await C.sendChat({ text: t, cardId: selectedId || undefined, ...(files.length ? { images: files.map(f => ({ name: f.name, data: f.data, thumb: f.thumb })) } : {}) });
+      if (t === text.trim()) { setText(''); setFiles([]); }
+    } catch (e) { toast('Error', e.message, '#ff7b72'); }
+  };
+  const mic = async () => {
+    try {
+      if (!C.recording()) { await C.startRec(); return; }
+      const { b64, seconds } = C.stopRec();
+      if (seconds < 0.6) return;
+      setSttBusy(true);
+      const r = await C.api('/api/stt', { audio: b64 });
+      setText(x => (x ? x + ' ' : '') + r.text); inRef.current?.focus();
+    } catch (e) { toast('Microphone', e.message, '#ff7b72'); }
+    finally { setSttBusy(false); }
+  };
+  const fresh = () => setModal(
+    <div className="confirm">
+      <h3>Start a new chat?</h3>
+      <p className="muted">Claude forgets this conversation and starts from a clean context — that is cheaper and faster. The architecture, code, secrets and servers stay as they are; the old messages stay above the line.</p>
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <button className="ghost-btn" onClick={closeModal}>Cancel</button>
+        <button className="primary-btn" onClick={() => C.newChat().then(() => { setOlder(false); closeModal(); toast('Chat', 'New chat started', '#3fb950'); }).catch(e => { closeModal(); toast('Error', e.message, '#ff7b72'); })}>New chat</button>
+      </div>
+    </div>);
+  const term = () => {
+    const p = state.project, cmd = p?.resumeCmd || `cd /d "${p?.workDirAbs}" && claude`;
+    setModal(<>
+      <h3 style={{ marginTop: 0 }}>Continue in terminal</h3>
+      <p className="muted">Project folder: <code>{p?.workDirAbs}</code><br />This is the same Claude session as the chat. Open a terminal and run:</p>
+      <pre style={{ background: '#0a0e14', padding: 10, borderRadius: 8, whiteSpace: 'pre-wrap' }}>{cmd}</pre>
+      {!p?.resumeCmd && <p className="muted">No session yet — send Claude a first message here.</p>}
+      <div className="row"><button className="pri" onClick={e => { navigator.clipboard.writeText(cmd); e.currentTarget.textContent = 'Copied ✓'; }}>Copy</button><button onClick={closeModal}>Close</button></div>
+    </>);
+  };
+
+  const footer = (
+    <>
+      {files.length > 0 && (
+        <div className="att-strip">
+          {files.map((f, i) => <div key={i} className="att"><img src={f.thumb} alt={f.name} /><button title="Remove" onClick={() => setFiles(x => x.filter((_, j) => j !== i))}>✕</button></div>)}
+        </div>
+      )}
+      <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={e => { addFiles(e.target.files); e.target.value = ''; }} />
+      <button className="roundbtn" title="Attach a photo" onClick={() => fileRef.current?.click()}><Clip /></button>
+      <button className="roundbtn" title="Add an API key — saved only on this PC, hidden from the chat and Git" onClick={() => setModal(<KeyDialog />)}><Key /></button>
+      <textarea id="chatIn" ref={inRef} rows={1} value={text} onChange={e => setText(e.target.value)}
+        onPaste={e => { const f = [...(e.clipboardData?.files || [])].filter(x => /^image\//.test(x.type)); if (f.length) { e.preventDefault(); addFiles(f); } }}
+        onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
+        placeholder="Message Claude…" />
+      <button id="micBtn" className={'roundbtn' + (C.recording() ? ' rec' : '')} title="Dictate" onClick={mic}>{sttBusy ? '…' : <Mic />}</button>
+      <button className="roundbtn pri" title="Send (Enter)" onClick={() => send()}>↑</button>
+    </>
+  );
+  const Wrap = dock ? Sheet : Panel;
+  return (
+    <Wrap id="chat" title="Claude" icon="" footer={footer} term={term} fresh={fresh} drop={{ over, setOver, addFiles }} bodyRef={el => {
+      bodyRef.current = el;
+      if (el && !el._bound) { el._bound = true; el.addEventListener('scroll', () => { stick.current = atBottom(el); }); }
+    }}>
+      {!msgs.length && <div className="sh-empty">Describe your idea or ask for a change. You can also attach a photo with the paperclip, or paste one with Ctrl+V.</div>}
+      {hidden > 0 && <button className="chat-older" onClick={() => setOlder(true)}>Show {hidden} earlier message{hidden === 1 ? '' : 's'}</button>}
+      {msgs.map(m => <Message key={m.id} m={m} />)}
+      <div className={'typing' + (busy ? ' on' : '')}><div className="spin" /><span>{busy ? `${busy.title}…` : ''}</span></div>
+    </Wrap>
+  );
+}
+
+/** Сколько контекста занимает разговор с Claude; при сжатии показывает ход работы. */
+function CtxMeter() {
+  useCoreEvents('project', 'busy');
+  const c = state.project?.meta?.ctx;
+  if (!c || (!c.tokens && !c.compacting)) return null;
+  const pct = Math.min(100, Math.round((c.tokens / (c.limit || 400000)) * 100)), k = n => (n >= 1000 ? Math.round(n / 1000) + 'k' : n);
+  return (
+    <div className={'ctx' + (c.compacting ? ' compacting' : pct >= 85 ? ' hot' : pct >= 60 ? ' mid' : '')}
+      title={c.compacting ? 'Compacting the conversation: ' + (c.step || '…') : `The conversation uses ${k(c.tokens)} of ${k(c.limit)} tokens. Past that limit it is compacted into a short summary and continues in a fresh session.`}>
+      <div className="ctx-bar"><i style={{ width: (c.compacting ? 100 : Math.max(2, pct)) + '%' }} /></div>
+      <span>{c.compacting ? (c.step || 'Compacting…') : `${k(c.tokens)} / ${k(c.limit)}`}</span>
+    </div>
+  );
+}
+
+/** Лист чата справа: выезжает с пружиной, внутри — переписка и живая строка «что делает Claude». */
+function Sheet({ title, footer, bodyRef, children, term, drop, fresh }) {
+  useCoreEvents('chatOpen', 'busy', 'activity');
+  const [live, setLive] = useState(false);
+  const busy = state.busy, last = state.activity[state.activity.length - 1];
+  return (
+    <div className={'sheet' + (state.chatOpen ? ' open' : '') + (drop?.over ? ' drop' : '')}
+      onDragOver={e => { if (drop && [...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); drop.setOver(true); } }}
+      onDragLeave={e => { if (drop && !e.currentTarget.contains(e.relatedTarget)) drop.setOver(false); }}
+      onDrop={e => { if (drop) { e.preventDefault(); drop.setOver(false); drop.addFiles(e.dataTransfer.files); } }}>
+      <div className="sh-head">
+        <div className="sh-title">{title}{busy && <span className="sh-busy"><i />{busy.title}</span>}</div>
+        <CtxMeter />
+        {busy && <StopBtn small />}
+        {fresh && <button className="ghost nc" title="New chat — clean context, saves tokens" disabled={!!busy} onClick={fresh}>＋ New chat</button>}
+        <button className="ghost" title="Continue in terminal" onClick={term}><Terminal /></button>
+        <button className="ghost" title="Close" onClick={() => C.setChatOpen(false)}>✕</button>
+      </div>
+      <div className="pbody" ref={bodyRef}>{children}</div>
+      {(busy || live) && last && (
+        <div className={'live-strip' + (live ? ' open' : '')}>
+          <div className="ls-line" onClick={() => setLive(v => !v)}>{busy && <div className="spin" />}<span>{last.text}</span><b>{live ? '▾' : '▸'}</b></div>
+          {live && <div className="ls-list"><Bare><LivePanel /></Bare></div>}
+        </div>
+      )}
+      <div className="sh-foot">{footer}</div>
+    </div>
+  );
+}
+
+// ======================= LIVE =======================
+const Ev = memo(function Ev({ e }) {
+  const [col, ic] = C.KIND[e.kind] || C.KIND.info;
+  return <div className="ev" style={{ color: col }}><span className="tm">{new Date(e.ts).toLocaleTimeString()}</span>{ic} {e.text}</div>;
+});
+export function LivePanel() {
+  useCoreEvents('activity', 'activityReset');
+  const ref = useRef(null), stick = useRef(true);
+  useLayoutEffect(() => { if (stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight; });
+  return (
+    <Panel id="live" title="Claude — live" icon="" bodyRef={el => {
+      ref.current = el;
+      if (el && !el._bound) { el._bound = true; el.addEventListener('scroll', () => { stick.current = atBottom(el); }); }
+    }}>
+      <div className="ev-list">{state.activity.slice(-200).map(e => <Ev key={e.seq} e={e} />)}</div>
+    </Panel>
+  );
+}
+
+// ======================= РИСКИ =======================
+export function WarningsPanel() {
+  useCoreEvents('project');
+  const { setSelectedId, flashCards, toast } = useUi();
+  const ws = C.board().warnings;
+  const fix = w => C.sendChat({ text: `Fix this architecture risk “${w.title}”: ${w.fix || w.detail}` }).catch(e => toast('Error', e.message, '#ff7b72'));
+  return (
+    <Panel id="warnings" title="Risks & vulnerabilities" icon="" count={ws.length}>
+      {!ws.length && <p className="muted">No risks yet. Ask Claude: “Find vulnerabilities and problems”.</p>}
+      {ws.map(w => {
+        const sv = C.SEV[w.severity];
+        return (
+          <div key={w.id} className="warn" style={{ '--sc': sv.color }} onClick={() => { flashCards(w.cards); if (w.cards[0]) setSelectedId(w.cards[0]); }}>
+            <div className="h"><span>{sv.icon}</span><span className="sv">{sv.label}</span><span className="tp">{w.type}</span></div>
+            <div style={{ fontWeight: 650, marginTop: 3 }}>{w.title}</div>
+            <p>{w.detail}</p>
+            {w.fix && <p className="fx">{w.fix}</p>}
+            <div>{w.cards.map(id => <span key={id} className="tag" onClick={e => { e.stopPropagation(); setSelectedId(id); }}>{C.cardName(id)}</span>)}</div>
+            <div className="row" style={{ marginTop: 6 }}><button onClick={e => { e.stopPropagation(); fix(w); }} disabled={!!state.busy}>Ask Claude to fix</button></div>
+          </div>
+        );
+      })}
+    </Panel>
+  );
+}
+
+// ======================= КАРТА ЗАПРОСОВ =======================
+export function EndpointsPanel() {
+  useCoreEvents('project');
+  const { trace } = useUi();
+  const [open, setOpen] = useState(() => new Set(JSON.parse(localStorage.getItem('vrsb-open-groups') || '[]')));
+  const groups = C.groupEndpoints();
+  const toggle = (g, isOpen) => setOpen(prev => {
+    const n = new Set(prev); isOpen ? n.add(g) : n.delete(g);
+    localStorage.setItem('vrsb-open-groups', JSON.stringify([...n])); return n;
+  });
+  return (
+    <Panel id="endpoints" title="Request map" icon="" count={C.board().endpoints.length}>
+      {!groups.size && <p className="muted">No endpoints. They appear once the project has a backend.</p>}
+      {[...groups].map(([g, eps]) => (
+        <details key={g} className="grp" open={open.has(g) || open.size === 0} onToggle={e => toggle(g, e.currentTarget.open)}>
+          <summary><span>{g}</span><span className="cnt muted">{eps.length}</span></summary>
+          {eps.map(e => (
+            <div key={e.i} className={'ep' + (trace?.i === e.i ? ' on' : '')} onClick={() => C.emit('traceEndpoint', e.i)}>
+              <span className="m" style={{ background: C.METHOD_COLORS[e.method] || '#8b949e' }}>{e.method}</span><span className="p">{e.path}</span> {e.auth ? '· auth' : ''}
+              <div className="d">{e.desc}</div>
+              <div className="d" style={{ fontSize: 11 }}>{e.flow.map(C.cardName).join(' → ')}</div>
+            </div>
+          ))}
+        </details>
+      ))}
+    </Panel>
+  );
+}
+
+// ======================= СИМУЛЯЦИЯ =======================
+export function SimPanel() {
+  useCoreEvents('project', 'boardLocal');
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => { if (C.sim.running) tick(x => x + 1); }, 400); return () => clearInterval(t); }, []);
+  const b = C.board(), m = C.metrics();
+  if (!m) return <Panel id="sim" title="Load simulation" icon=""><p className="muted">Needs an architecture with setups — describe your idea in the chat.</p></Panel>;
+  const s = m.s, col = m.u > 1 ? '#ff7b72' : m.u > 0.7 ? '#e3b341' : '#3fb950', tot = C.sim.served + C.sim.failed;
+  const setSetup = id => { b.activeSetup = id; C.resetSim(); C.saveBoardSoon(); C.emit('boardLocal'); };
+  return (
+    <Panel id="sim" title="Load simulation" icon="">
+      <div className="seg">{b.setups.map(x => <button key={x.id} className={x.id === b.activeSetup ? 'on' : ''} onClick={() => setSetup(x.id)}>{x.title}</button>)}</div>
+      <div style={{ margin: '10px 0 2px' }}>{s.monthlyCost ? <><b>{s.monthlyCost}</b>{/(мес|\/mo)/.test(s.monthlyCost) ? '' : '/mo'}</> : null}{s.users ? ` · ${s.users}` : ''}<div className="muted" style={{ fontSize: 12.5 }}>{s.summary}</div></div>
+      <div className="row" style={{ marginTop: 8 }}>
+        <span className="muted">Load</span>
+        <input type="range" min={0} max={C.LOADS.length - 1} value={C.sim.loadIdx} style={{ flex: 1 }} onChange={e => { C.sim.loadIdx = +e.target.value; C.sim.lats = []; tick(x => x + 1); }} />
+        <b>{m.L.toLocaleString()} rps</b>
+      </div>
+      <div className="mgrid">
+        <span className="k">Capacity</span><span className="v">{s.capacityRps.toLocaleString()} rps</span>
+        <span className="k">Utilization</span><span className="v" style={{ color: col }}>{Math.round(m.u * 100)}%</span>
+        <span className="k">Latency</span><span className="v">~{Math.round(m.lat)} ms</span>
+        <span className="k">p95</span><span className="v">{m.p95 ? Math.round(m.p95) + ' ms' : '—'}</span>
+        <span className="k">Errors</span><span className="v" style={{ color: m.err ? '#ff7b72' : '#3fb950' }}>{(m.err * 100).toFixed(1)}%</span>
+        <span className="k">Requests</span><span className="v">{tot ? `${C.sim.served}✓ ${C.sim.failed}✗` : '—'}</span>
+        <span className="k">Status</span><span className="v" style={{ color: col }}>{m.status}</span>
+      </div>
+      <div className="row">
+        <button className="pri" onClick={() => { C.sim.running = !C.sim.running; if (C.sim.running) C.resetSim(); tick(x => x + 1); }}>{C.sim.running ? '⏸ Pause' : '▶ Run'}</button>
+        <button onClick={() => { C.resetSim(); tick(x => x + 1); }}>Reset</button>
+      </div>
+    </Panel>
+  );
+}
+
+// ======================= КОМПОНЕНТ =======================
+export function DetailsPanel() {
+  useCoreEvents('project', 'boardLocal');
+  const { selectedId, setSelectedId, setChatDraft } = useUi();
+  const c = selectedId && C.cardById(selectedId);
+  if (!c) return <Panel id="details" title="Component" icon=""><p className="muted">Click a card on the map to see details, connections and risks.</p></Panel>;
+  const b = C.board(), { name } = C.choiceFor(c), ws = C.warningsFor(c.id);
+  const out = b.links.filter(l => l.from === c.id), inn = b.links.filter(l => l.to === c.id);
+  const swap = alt => {
+    const old = c.name; c.name = alt; c.alternatives = c.alternatives.filter(a => a !== alt).concat(old);
+    for (const s of b.setups) if (s.choices[c.id] === old) s.choices[c.id] = alt;
+    C.saveBoardSoon(); C.emit('boardLocal');
+  };
+  const del = () => {
+    b.cards = b.cards.filter(x => x.id !== c.id); b.links = b.links.filter(l => l.from !== c.id && l.to !== c.id);
+    b.endpoints = b.endpoints.map(x => ({ ...x, flow: x.flow.filter(f => f !== c.id) })).filter(x => x.flow.length >= 2);
+    setSelectedId(null); C.saveBoardSoon(); C.emit('boardLocal');
+  };
+  return (
+    <Panel id="details" title="Component" icon="">
+      <div style={{ color: C.COLORS[c.category], fontWeight: 700, fontSize: 11, letterSpacing: 0.8 }}>{c.category.toUpperCase()}</div>
+      <div style={{ fontSize: 19, fontWeight: 700 }}>{name}</div>
+      <p style={{ margin: '6px 0' }}>{c.why}</p>
+      {!!c.alternatives.length && <><h4>Alternatives</h4>{c.alternatives.map(a => <span key={a} className="tag" title="Swap" onClick={() => swap(a)}>{a}</span>)}</>}
+      <h4>By setup</h4>
+      <div className="kv">{b.setups.map(s => <Fragment key={s.id}><span className="k">{s.title}</span><span>{s.choices[c.id] || c.name}</span></Fragment>)}</div>
+      <h4>Calls</h4>
+      {out.length ? out.map((l, i) => <div key={i}>→ <span className="tag" onClick={() => setSelectedId(l.to)}>{C.cardName(l.to)}</span><span className="muted">{l.label}</span></div>) : <span className="muted">—</span>}
+      <h4>Called by</h4>
+      {inn.length ? inn.map((l, i) => <div key={i}>← <span className="tag" onClick={() => setSelectedId(l.from)}>{C.cardName(l.from)}</span><span className="muted">{l.label}</span></div>) : <span className="muted">—</span>}
+      {!!ws.length && <><h4>Risks</h4>{ws.map(w => <div key={w.id} style={{ color: C.SEV[w.severity].color }}>{C.SEV[w.severity].icon} {w.title}</div>)}</>}
+      <h4>In code</h4>
+      <div className="row">
+        <button onClick={() => C.setWorld('logic')} disabled={!C.modulesOfCard(c.id).length}>Modules · {C.modulesOfCard(c.id).length}</button>
+        <button onClick={() => C.setWorld('code')}>Files · {C.filesOfCard(c.id).length}</button>
+      </div>
+      {!C.modulesOfCard(c.id).length && <p className="muted" style={{ fontSize: 12 }}>Modules and files appear once Claude maps the code logic.</p>}
+      <div className="row" style={{ marginTop: 12 }}>
+        <button onClick={() => { setChatDraft(`About “${name}”: `); C.setChatOpen(true); }}>Ask about this</button>
+        <button className="danger" onClick={del}>Remove</button>
+      </div>
+    </Panel>
+  );
+}
+
+// ======================= ИСТОРИЯ ВЕРСИЙ =======================
+export function HistoryPanel() {
+  useCoreEvents('history', 'project');
+  const { toast, setModal, closeModal } = useUi();
+  const [msg, setMsg] = useState('');
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick(x => x + 1), 60000); return () => clearInterval(t); }, []);
+  const h = state.history || { available: true, commits: [] };
+  const saveVer = async () => {
+    try { const r = await C.commitVersion(msg.trim() || 'Saved manually'); toast('Versions', r.nothing ? 'No changes — nothing to save' : `Saved version ${r.hash}`, r.nothing ? '#8b949e' : '#3fb950'); setMsg(''); }
+    catch (e) { toast('Versions', e.message, '#ff7b72'); }
+  };
+  const show = async hash => {
+    const txt = await C.showVersion(hash).catch(e => e.message);
+    setModal(<><h3 style={{ marginTop: 0 }}>Version {hash.slice(0, 7)}</h3>
+      <pre style={{ background: '#0a0e14', padding: 10, borderRadius: 8, maxHeight: '60vh', overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: 12 }}>{txt}</pre>
+      <button onClick={closeModal}>Close</button></>);
+  };
+  const restore = c => setModal(<>
+    <h3 style={{ marginTop: 0 }}>⏪ Restore project?</h3>
+    <p>To version <code>{c.short}</code>: <b>{c.subject}</b></p>
+    <p className="muted">Project files and architecture will match this version. The current state is saved as a version first — you can undo the restore.</p>
+    <div className="row">
+      <button className="danger" onClick={async () => { closeModal(); try { await C.restoreVersion(c.hash); toast('Restore', `Restored to ${c.short}`, '#3fb950'); } catch (e) { toast('Restore', e.message, '#ff7b72'); } }}>Restore</button>
+      <button onClick={closeModal}>Cancel</button>
+    </div>
+  </>);
+  const footer = (
+    <div className="row">
+      <input value={msg} onChange={e => setMsg(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') saveVer(); }} placeholder="Version note (optional)" style={{ flex: 1, minWidth: 0 }} />
+      <button className="pri" onClick={saveVer} title="Save the current project state">Save</button>
+    </div>
+  );
+  return (
+    <Panel id="history" title="Version history" icon="" count={h.commits.length} footer={footer}>
+      {!h.available && <p className="muted">Git not found. Install Git (git-scm.com) and restart the server.</p>}
+      {h.available && !h.commits.length && <p className="muted">No versions yet. They are saved automatically after each Claude step.</p>}
+      {h.commits.map((c, i) => (
+        <div key={c.hash} className={'ver' + (/^(Автосохранение|Перед реализацией|Начало истории|Autosave|Before implementation|History start)/.test(c.subject) ? ' auto' : '')}>
+          <div className="dot" />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="s">{c.subject}</div>
+            <div className="m"><code>{c.short}</code> · {C.ago(c.ts)}{c.files ? <> · {c.files} file(s) <span className="plus">+{c.plus}</span> <span className="minus">−{c.minus}</span></> : null}{i === 0 && <> · <b style={{ color: '#58a6ff' }}>current</b></>}</div>
+            <div className="a"><button onClick={() => show(c.hash)}>Changes</button>{i > 0 && <button onClick={() => restore(c)}>⏪ Restore to here</button>}</div>
+          </div>
+        </div>
+      ))}
+    </Panel>
+  );
+}
+
+// новые риски → тосты со звуком
+export function useWarningToasts() {
+  const { toast, flashCards, setSelectedId } = useUi();
+  useCoreEvent('newWarnings', useRef(ws => {
+    C.beep(660, 0.15); setTimeout(() => C.beep(990, 0.18), 160);
+    ws.slice(0, 4).forEach((w, i) => setTimeout(() => toast(`${C.SEV[w.severity].icon} ${C.SEV[w.severity].label}`, w.title, C.SEV[w.severity].color,
+      () => { flashCards(w.cards); if (w.cards[0]) setSelectedId(w.cards[0]); }), i * 350));
+  }).current);
+}

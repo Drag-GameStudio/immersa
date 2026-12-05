@@ -1,0 +1,17 @@
+{
+  "name": "immersa-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Immersa PC and VR interface (React + Three.js/WebXR), bundled with esbuild into ../web/app",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

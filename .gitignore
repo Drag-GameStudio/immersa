@@ -1,24 +1,33 @@
-# Окружение и зависимости
+# Environment and dependencies
 .venv/
 __pycache__/
 *.pyc
 node_modules/
+.mypy_cache/
+.pytest_cache/
 
-# Секреты — никогда не коммитить
+# Secrets: never commit
 .env
 .env.*
 !.env.example
 certs/
 
-# Данные пользователя: база, проекты, чаты, логи
+# User data: database, projects, chats, logs
 data/
 logs/
 specs/
 projects/
+
+# Leftovers
 _to_delete/
 _legacy_node/
+_removed/
+*.bak
+*.old
+*.orig
+*.tmp
 
-# Мусор ОС и редакторов
+# OS and editors
 .DS_Store
 Thumbs.db
 desktop.ini

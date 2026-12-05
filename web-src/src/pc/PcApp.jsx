@@ -1,0 +1,216 @@
+import { useEffect, useRef, useState } from 'react';
+import * as C from '../core.js';
+import { useCoreEvents } from '../hooks.js';
+import Graph from './Graph.jsx';
+import { ChatPanel, DetailsPanel, EndpointsPanel, WarningsPanel, useWarningToasts } from './panels.jsx';
+import { Bare, StopBtn, UiProvider, useUi } from './ui.jsx';
+import { OptimizeView } from './Optimize.jsx';
+import { AppSettings, ServersView, CodeView, DevopsView, HubView, LogicView, WorldNav, WorldStage } from './worlds.jsx';
+import { Gear, Home, Mic, Terminal, Visor } from './icons.jsx';
+
+const { state } = C;
+
+export default function PcApp() {
+  return <UiProvider><Shell /></UiProvider>;
+}
+
+function Shell() {
+  const fitRef = useRef(() => {});
+  const { toast, setModal, closeModal, setSelectedId, setTrace } = useUi();
+  useWarningToasts();
+  useCoreEvents('project', 'world');
+  const [booted, setBooted] = useState(false);
+
+  useEffect(() => {
+    const offs = [
+      C.on('needPin', () => setModal(<PinModal onDone={() => { closeModal(); boot(); }} />)),
+      C.on('error', e => toast('Error', e.message, '#ff7b72')),
+      C.on('alert', a => toast(a.level === 'ok' ? 'Back to normal' : 'Server alert', a.text, a.level === 'ok' ? '#3fb950' : '#ff9f0a')),
+      C.on('info', i => { if (!i.rootChosen && i.pin && !sessionStorage.getItem('vrsb-asked-root')) { sessionStorage.setItem('vrsb-asked-root', '1'); setTimeout(() => setModal(<Settings first />), 600); } }),
+      C.on('project', (p, switched) => {
+        document.title = `${p.title} — Immersa`;
+        if (switched) { setSelectedId(null); setTrace(null); if (p.board.cards.length) setTimeout(() => fitRef.current(), 60); }
+        if (p.missing && !sessionStorage.getItem('vrsb-miss-' + p.id)) {
+          sessionStorage.setItem('vrsb-miss-' + p.id, '1');
+          toast('Project folder not found', `${p.workDirAbs}\nIf you moved it, pick its new location in Settings.`, '#ff7b72', () => setModal(<Settings />));
+        }
+      }),
+    ];
+    const boot = () => C.start().then(() => setBooted(true)).catch(e => { if (e.message !== 'PIN required') toast('Server unavailable', e.message, '#ff7b72'); });
+    boot();
+    return () => offs.forEach(f => f());
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const gl = state.world === 'servers' || state.world === 'optimize';
+  const w = state.project || !booted || gl ? state.world : 'hub';
+  const View = { logic: LogicView, devops: DevopsView, code: CodeView, servers: ServersView, optimize: OptimizeView }[w];
+  return (
+    <div className="pc" data-world={w}>
+      <TopBar />
+      <div className="hexbg" />
+      {w === 'hub' && <WorldStage world="hub" className="full">{booted && <HubView openRootSettings={() => setModal(<Settings />)} />}</WorldStage>}
+      {w === 'arch' && <WorldStage world="arch" className="full"><div className="world-cap"><span className="wstep">1</span><b>Architecture</b><span>What the system is made of · click a card for details · ask Claude in the chat to change anything</span><RebuildArch /></div><Graph fitRef={fitRef} />{booted && <ArchInspector fit={() => fitRef.current()} />}</WorldStage>}
+      {View && <WorldStage world={w} className="full">{booted && <View />}</WorldStage>}
+      {booted && w !== 'hub' && state.project && <><ChatPanel dock /><ChatFab /></>}
+    </div>
+  );
+}
+
+/** Инспектор архитектуры: один лист справа — компонент, риски или карта запросов. */
+function RebuildArch() {
+  const { toast } = useUi();
+  useCoreEvents('busy', 'project');
+  const st = C.state;
+  if (!st.project || !st.project.codeFiles) return null;
+  const go = () => {
+    if (!confirm('Rebuild the architecture from the code?\n\nThe script rescans the project and Claude re-describes it. The current cards, their positions and descriptions will be replaced.')) return;
+    C.runTask('analyze').catch(e => toast('Error', e.message, '#ff7b72'));
+  };
+  return <button className="ghost-btn rb-arch" disabled={!!st.busy} onClick={go} title="Read the code again and rebuild the architecture">↻ Rebuild architecture</button>;
+}
+
+function ArchInspector({ fit }) {
+  useCoreEvents('project', 'boardLocal');
+  const { selectedId, setSelectedId } = useUi();
+  const [tab, setTab] = useState(null);
+  useEffect(() => { if (selectedId) setTab('card'); C.setFocusCard(selectedId); }, [selectedId]);
+  const b = C.board(), open = tab && (tab !== 'card' || selectedId);
+  const close = () => { setTab(null); setSelectedId(null); };
+  return (
+    <>
+      <div className="arch-pills">
+        <button className="pill" onClick={fit} title="Fit the whole map">⤢</button>
+        {b.cards.length > 1 && <button className="pill" onClick={() => C.emit('arrange')} title="Arrange the cards neatly by their links — fewer crossing arrows">▦ Arrange</button>}
+        {!!b.warnings.length && <button className={'pill warn' + (tab === 'risks' ? ' on' : '')} onClick={() => setTab(t => t === 'risks' ? null : 'risks')}>⚠ Risks · {b.warnings.length}</button>}
+        {!!b.endpoints.length && <button className={'pill' + (tab === 'api' ? ' on' : '')} onClick={() => setTab(t => t === 'api' ? null : 'api')}>Requests · {b.endpoints.length}</button>}
+      </div>
+      <div className={'inspector' + (open ? ' open' : '')}>
+        <div className="sh-head">
+          <div className="seg mini">
+            <button className={tab === 'card' ? 'on' : ''} disabled={!selectedId} onClick={() => setTab('card')}>Component</button>
+            <button className={tab === 'risks' ? 'on' : ''} onClick={() => setTab('risks')}>Risks</button>
+            <button className={tab === 'api' ? 'on' : ''} onClick={() => setTab('api')}>Requests</button>
+          </div>
+          <button className="ghost" onClick={close}>✕</button>
+        </div>
+        <div className="insp-body" key={tab}>
+          <Bare>{tab === 'card' ? <DetailsPanel /> : tab === 'risks' ? <WarningsPanel /> : tab === 'api' ? <EndpointsPanel /> : null}</Bare>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function ChatFab() {
+  useCoreEvents('chatOpen', 'busy', 'unread', 'project');
+  if (state.chatOpen) return null;
+  const pl = C.plan();
+  return (
+    <div className="chat-fab-wrap">
+      <button className={'chat-fab' + (state.busy ? ' busy' : '') + (pl ? ' plan' : '')} onClick={() => C.setChatOpen(true)} title="Claude">
+        <span className="fab-orb" />{pl ? 'Plan waiting' : state.busy ? state.busy.title : 'Claude'}
+        {!!state.unread && <b className="fab-badge">{state.unread}</b>}
+      </button>
+      <StopBtn small />
+    </div>
+  );
+}
+
+function TopBar() {
+  useCoreEvents('project', 'busy', 'connection', 'world', 'rec');
+  const { toast, setModal } = useUi();
+  const [stt, setStt] = useState(false);
+  const mic = async () => {
+    try {
+      if (!C.recording()) { await C.startRec(); return; }
+      const { b64, seconds } = C.stopRec(); if (seconds < 0.6) return;
+      setStt(true); C.setChatOpen(true);
+      await C.sendChat({ audio: b64 });
+    } catch (e) { toast('Microphone', e.message, '#ff7b72'); }
+    finally { setStt(false); }
+  };
+  useEffect(() => {
+    const k = e => { if (e.key === 'Escape' && e.shiftKey && state.busy) C.stopClaude(); };
+    addEventListener('keydown', k); return () => removeEventListener('keydown', k);
+  }, []);
+  return (
+    <div id="top">
+      <span id="brand" onClick={() => C.setWorld('hub')} title="Home"><span className="brand-dot" />Immersa</span>
+      <div id="grow" />
+      <WorldNav />
+      <div id="grow" />
+      {state.busy && <StopBtn />}
+      {state.project && state.world !== 'hub' && <button className="proj-pill" onClick={() => C.setWorld('hub')} title="Switch project">{state.project.title}</button>}
+      {state.project && <button className={'roundbtn' + (C.recording() ? ' rec' : '')} title="Talk to Claude" onClick={mic}>{stt ? '…' : <Mic />}</button>}
+      <button className="roundbtn" title="Settings" onClick={() => setModal(<AppSettings onRoot={() => setModal(<Settings />)} />)}><Gear /></button>
+      <a href="/vr" title="Open VR"><button className="roundbtn" title="Open VR"><Visor /></button></a>
+      <div id="conn" className={state.connected ? 'ok' : ''} title={state.connected ? 'Connected' : 'No connection to the server'} />
+    </div>
+  );
+}
+
+function PinModal({ onDone }) {
+  const [pin, setPin] = useState(''), [err, setErr] = useState('');
+  const go = async () => { try { await C.submitPin(pin.trim()); onDone(); } catch (e) { setErr(e.message); } };
+  return (
+    <>
+      <h3 style={{ marginTop: 0 }}>Enter PIN</h3>
+      <p className="muted">The PIN is shown in the server window on your PC.</p>
+      <input autoFocus inputMode="numeric" maxLength={6} value={pin} onChange={e => setPin(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') go(); }}
+        style={{ width: '100%', fontSize: 22, letterSpacing: 6, textAlign: 'center' }} />
+      <p style={{ color: '#ff7b72' }}>{err}</p>
+      <button className="pri" style={{ width: '100%' }} onClick={go}>Sign in</button>
+    </>
+  );
+}
+
+function Settings({ first }) {
+  const { closeModal, toast } = useUi();
+  const info = state.info || {};
+  const [cur, setCur] = useState(info.rootChosen ? info.projectsRoot : info.suggestedRoot);
+  const [list, setList] = useState(null);
+  const [pending, setPending] = useState(false);
+  const [move, setMove] = useState(!info.rootChosen);
+  const [newName, setNewName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const join = (a, n) => a.replace(/[\\/]$/, '') + (a.includes('\\') ? '\\' : '/') + n;
+  const go = async dir => {
+    try { const r = await C.listDirs(dir); setCur(r.path); setList(r); setPending(false); }
+    catch { try { setList(await C.listDirs()); setPending(true); } catch (e) { toast('Folders', e.message, '#ff7b72'); } }
+  };
+  useEffect(() => { go(cur); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const ok = async () => {
+    setBusy(true);
+    try {
+      const r = await C.saveSettings(cur, move);
+      closeModal();
+      state.info = await C.api('/api/info'); C.emit('info', state.info);
+      toast('Projects folder', r.projectsRoot + (r.moved.length ? `\nLinked/moved: ${r.moved.join(', ')}` : ''), '#3fb950');
+      if (r.failed.length) toast('Could not move', r.failed.join('\n') + '\nClose apps that hold these folders (VS Code, Docker) and try again.', '#ff7b72');
+      C.reloadProject();
+    } catch (e) { setBusy(false); toast('Projects folder', e.message, '#ff7b72'); }
+  };
+  return (
+    <>
+      <h3 style={{ marginTop: 0 }}>Projects folder</h3>
+      <p className="muted">{first ? 'Choose where projects live. ' : ''}Each project is its own folder inside, with its own version history (Git).</p>
+      <div className="crumb">{cur}{pending ? '  (will be created)' : ''}</div>
+      <div className="row" style={{ marginTop: 8 }}>
+        <button disabled={!list?.parent || pending} onClick={() => go(list.parent)}>⬆ Up</button>
+        {list?.drives.map(d => <button key={d} onClick={() => go(d)}>{d}</button>)}
+        {list && <button onClick={() => go(list.home)}><Home /></button>}
+        <span style={{ flex: 1 }} />
+        <input placeholder="New folder" style={{ width: 150 }} value={newName} onChange={e => setNewName(e.target.value)} />
+        <button onClick={() => { if (!newName.trim()) return; setCur(join(cur, newName.trim())); setPending(true); setNewName(''); }}>＋</button>
+      </div>
+      <div className="dirs">
+        {list && !pending && (list.dirs.length ? list.dirs.map(d => <div key={d} className="dir" onClick={() => go(join(list.path, d))}>{d}</div>) : <div className="dir muted">empty</div>)}
+      </div>
+      <label className="row" style={{ margin: '6px 0' }}><input type="checkbox" checked={move} onChange={e => setMove(e.target.checked)} /> Move existing projects there (code, history and chat included)</label>
+      <div className="row" style={{ marginTop: 10 }}>
+        <button className="pri" disabled={busy} onClick={ok}>{busy ? 'Moving…' : 'Use this folder'}</button>
+        <button onClick={closeModal}>{first ? 'Later' : 'Cancel'}</button>
+      </div>
+    </>
+  );
+}

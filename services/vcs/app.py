@@ -51,7 +51,7 @@ async def ensure(p: dict) -> str:
     if not (Path(cwd) / ".git").exists():
         await git(cwd, "init", "-q")
         await git(cwd, "config", "user.name", "Immersa")
-        await git(cwd, "config", "user.email", "vrsb@localhost")
+        await git(cwd, "config", "user.email", "immersa@localhost")
         gi = Path(cwd) / ".gitignore"
         if not gi.exists():
             gi.write_text(GITIGNORE, encoding="utf-8")

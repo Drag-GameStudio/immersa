@@ -1,46 +1,159 @@
 # Immersa
 
-Say or type an idea → **Claude Code** (on your subscription, no API key) designs the system → you explore it in VR (Quest 2) or on the PC → Claude writes the code → Immersa deploys it in containers (on this PC or a free Oracle Cloud VM) and tests it.
+**Vibe coding you actually understand.**
 
-The four worlds follow the workflow:
+Say or type an idea. AI agents turn it into an architecture you can see and edit, write the code with **Claude Code**, and deploy it to your own server, while you stay in control of every step. Works on the PC and in a VR headset (Meta Quest, WebXR).
 
-1. **Architecture** — components, connections, three setups with a load simulation, request map, risks.
-2. **Logic** — every component broken into modules, functions and step-by-step algorithms.
-3. **Code** — the full file tree, imports, routes and API calls; Claude writes the code after you approve a plan.
-4. **DevOps** — pricing for three tiers, one-click deploy (this PC or Oracle Cloud), live servers map, tests with a live progress view.
+> Version 1.0.0 · Windows 10/11 · Python 3.10+ · Claude Code (your Claude subscription, no API key)
 
-Every change goes through a plan you approve first. Each project is a Git repository with history and one-click restore.
+---
 
-## Services
+## Why
+
+AI can write a whole app from one prompt, but you end up with code you don't understand: you can't tell what calls what, what changed, or what is safe to touch. The same happens when you open someone else's project.
+
+Immersa keeps the speed of vibe coding and adds understanding and control:
+
+- **See the system, not just files.** Components appear as linked cards: which service calls which, a map of backend requests, and the logic of every module.
+- **Nothing happens behind your back.** Every change goes through a plan you approve. The chat only changes code. The server is touched only when you ask for it or press **Deploy**.
+- **Every step is a version.** Each project is a Git repository with automatic commits, history, diffs and one-click restore.
+- **Understand anyone's code fast.** Import an existing folder (read-only if you like): Immersa maps its services, links and logic.
+- **No leftovers, ever.** After each task a script looks for rudiments and an AI pass reviews them; you clean up with one click.
+
+## Features
+
+The work is split into four "worlds" that follow the workflow:
+
+1. **Architecture.** Components and connections, three setups (small / medium / large) with a load simulation, request map, risks.
+2. **Logic.** Every component broken into modules, functions and step-by-step algorithms.
+3. **Code.** The file tree, imports, routes and API calls. Claude writes the code after you approve a plan.
+4. **DevOps.** Pricing for three tiers and one-click deploy, with these tabs:
+   - **Deploy.** Build and run in Docker on this PC, or on your own Linux server added by IP and login. Live links to the frontend and backend.
+   - **Secrets.** API keys are kept only on this PC. Claude sees just their names, and Git refuses any commit that contains a secret value.
+   - **Domain.** Automatic HTTPS address (`<project>.<ip>.sslip.io`) through a shared Caddy, or your own domain.
+   - **Containers.** State, logs, restart.
+   - **Load test.**
+   - **Memory.** A per-project memory file with decisions, accounts and deploy facts, so the agents never lose context.
+   - **Tidy.** Leftover finder (see below).
+
+Voice input uses Gemini speech-to-text (optional, free key).
+
+## How it works
+
 ```
- Headset / PC ──http :8080 / https :8443──► gateway  (PIN, frontend, API, SSE event bus)
+ Headset / PC ──http :8080 / https :8443──► gateway  (PIN, UI, API, live event stream)
                                                │ 127.0.0.1 + internal token
           ┌──────────────┬─────────────────────┼───────────────┐
       projects :8101   agent :8102          vcs :8103      speech :8104
-      SQLite + project Claude Code CLI,     Git: versions, speech ↔ text
-      .immersa_cache   DevOps, tests        history,       (Gemini)
-                                            restore
+      SQLite, project  Claude Code agents,  Git versions,  speech ↔ text
+      data, code map   DevOps, tests,       history,       (Gemini)
+                       hygiene              restore
 ```
-- **gateway** — the only service reachable from the network. Checks the PIN, serves the VR/PC UI, proxies `/api/*`, relays service events to clients in real time.
-- **projects** — projects, chats and settings in `data/vrsb.db`, mirrored into each project's `.immersa_cache`.
-- **agent** — runs `claude -p --output-format stream-json`, keeps the session, streams every step; DevOps (Docker, Oracle Cloud, Cloudflare tunnel) and tests.
-- **vcs** — Git: autocommit after each Claude step, history, diffs, restore.
-- **speech** — speech-to-text and text-to-speech.
 
-API docs for each service: `http://127.0.0.1:<port>/docs` (this PC only).
+- **gateway** is the only service reachable from the network. It checks the PIN, serves the UI, proxies `/api/*` and relays service events to clients in real time.
+- **projects** stores projects, chats and settings in `data/vrsb.db`, mirrored into each project's `.immersa_cache/`.
+- **agent** runs Claude Code (`claude -p --output-format stream-json`) and streams every step. It does planning, coding, DevOps and tests.
+- **vcs** handles Git: an automatic commit after each Claude step, history, diffs and restore.
+- **speech** handles speech-to-text and text-to-speech.
+
+`launcher.py` starts the five FastAPI services, restarts any that crash, and can restart them on request without closing the window.
+
+### Agent design
+
+- **Script first, AI at the decision points.** Detection, checks and bookkeeping are plain code. The model is called only to plan, write code or judge, and judging passes run without tools on a lighter model to save tokens.
+- **Hard boundaries.** A server guard blocks server-changing actions unless the user asked for them. On the server, Claude can act only through the `immersa-devops` command (`tools/`), which allows only safe operations on the current project.
+- **Structured outputs.** Plans and verdicts come back as JSON blocks that are validated before they are applied.
+- **Hygiene in three layers.**
+  1. Every coding prompt tells Claude to remove what it replaces and leave no temp or backup files.
+  2. After each task, a script finds leftovers: temp and backup files, empty folders, unused secrets, Dockerfiles of removed services, and old settings.
+  3. A short AI review marks each finding as a real leftover or as kept on purpose.
+
+  Immersa's own leftovers are removed automatically. Nothing in your project is removed without your click.
+
+## Install
+
+1. Download or clone this repository.
+2. Run **`install.bat`** once and click **Yes** in the Windows admin prompt. It installs only what is missing:
+   - Python 3.12, Git, Node.js LTS
+   - Docker Desktop with WSL 2, OpenSSH client
+   - Claude Code
+   - the Python packages
+   - a firewall rule for the headset (ports 8080 and 8443)
+
+   Restart the PC if it asks (after WSL / Docker were installed).
+3. Sign in to Claude Code once: a window opens by itself, so sign in with your Claude account there.
+   Docker needs **no** sign-in: when Docker Desktop opens the first time, accept the terms and press **Skip**.
 
 ## Run
-`start.bat` finds Python 3.10+, creates `.venv`, installs dependencies and starts `launcher.py`, which brings the services up, restarts crashed ones and writes `logs/services.log`. Keep the window open.
 
-- PC: http://localhost:8080/pc  (⚙ — choose the projects folder)
-- Headset: `http://<PC IP>:8080` + the PIN from the window (once: `chrome://flags` → “Insecure origins treated as secure” → this address → Enabled).
-- Restart without closing the window: create `data/restart.request` containing service names or `all`.
+Run **`start.bat`**. It:
+- starts Docker Desktop and waits for it
+- checks that Claude Code is installed and signed in
+- updates the Python packages if `requirements.txt` changed
+- starts all services and opens **http://localhost:8080/pc**
 
-## Settings (.env)
-`GEMINI_API_KEY` — voice only; `CLAUDE_FULL_ACCESS=1` — Claude may work across the whole computer (the network is PIN-protected); `CLAUDE_MODEL_FAST` (default `sonnet`), `CLAUDE_MODEL_SMART`, `CLAUDE_EXTRA_ARGS` — optional; `ORACLE_REGION` — Oracle sign-in region.
+Keep the window open. If Immersa is not installed yet, it runs the installer first.
 
-## Where things live
-- `data/vrsb.db` — projects, chats, settings; `data/oracle/` — your Oracle VM state and SSH key; `data/bin/` — downloaded cloudflared.
-- Projects folder (⚙) — your code plus, in every project, **`.immersa_cache/`**: `project.json` (architecture, logic, pricing, plan), `chat.json`, `BUILD_PROMPT.md`, `architecture.json`, and `deploy/` (Dockerfiles, compose, `.env`, `tests.json`, `DEVOPS.md`). Importing a folder that already has `.immersa_cache` restores everything without re-analysis.
-- `tools/immersa-devops` — the command Claude uses to deploy, inspect and test (only safe operations on the current project).
-- `logs/` — service logs and Claude runs.
+- **PC:** http://localhost:8080/pc. Use ⚙ to choose the projects folder.
+- **Headset:** `http://<PC IP>:8080` plus the PIN shown in the window. Do this once in the headset browser: `chrome://flags` → "Insecure origins treated as secure" → add this address → Enabled.
+- **Restart without closing the window:** create `data/restart.request` containing service names (for example `agent gateway`) or `all`.
+
+API docs of each service: `http://127.0.0.1:<port>/docs` (this PC only).
+
+## Settings (`.env`)
+
+Copied from `.env.example` on the first install.
+
+| Variable | Meaning |
+|---|---|
+| `GEMINI_API_KEY` | Voice input only (free key: https://aistudio.google.com/apikey) |
+| `CLAUDE_FULL_ACCESS` | `1`: Claude may work across the whole computer (the network is PIN-protected) |
+| `CLAUDE_MODEL_FAST` / `CLAUDE_MODEL_LIGHT` / `CLAUDE_MODEL_SMART` | Models for routine work, cheap checks and hard tasks (default `sonnet` / `haiku` / Claude Code default) |
+| `CLAUDE_EXTRA_ARGS` | Extra arguments for the `claude` command |
+| `HTTP_PORT` / `PORT` | HTTP (8080) and HTTPS (8443) ports |
+
+## Build the UI from source
+
+The built UI is already in `web/`. To change it, run:
+
+```
+cd web-src
+npm install
+npm run build      # → ../web/app
+```
+
+## Project structure
+
+```
+launcher.py          starts and watches the services
+install.bat/.ps1     one-time installer
+start.bat/.ps1       starter
+services/
+  gateway/           network entry, PIN, UI, API proxy, event stream
+  projects/          projects, chats, settings (SQLite), code map
+  agent/             Claude Code runner, prompts, planning, DevOps, deploy, hygiene, memory
+  vcs/               Git versions
+  speech/            speech ↔ text
+shared/              config and helpers used by all services
+tools/               immersa-devops: the command Claude uses for deploy operations
+web-src/             UI source (React, Three.js / WebXR)
+web/                 built UI served by the gateway
+```
+
+## Where your data lives (never committed)
+
+- `data/vrsb.db`: projects, chats and settings. `data/oracle/`: server state and SSH key. `data/memory/`: memory of read-only projects.
+- Your projects folder (⚙) holds your code, plus a `.immersa_cache/` folder in every project with the architecture, logic, plan, chat, memory and `deploy/` (Dockerfiles, compose, `.env`, tests, `DEVOPS.md`). Importing a folder that already has `.immersa_cache/` restores everything without re-analysis.
+- `logs/`: service logs and Claude runs.
+
+The internal prefix `vrsb` (database name, server containers `vrsb-edge`, `vrsb-pg`, `VRSB_PORT`) is kept on purpose, so servers deployed with earlier versions keep working.
+
+## Security notes
+
+- Only the gateway listens on the network, and it is protected by a PIN. Internal services accept only local calls with an internal token.
+- Secrets never go into Git or the chat history. A key pasted into the chat is cut out before it is saved or shown to Claude.
+- Deploy goes over SSH to a server you own. Immersa does not use any cloud account of its own.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

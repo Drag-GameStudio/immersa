@@ -1,4 +1,4 @@
-"""vrsb-devops — команда для Claude: передаёт операцию агенту VR Stack Builder (localhost) и печатает ответ."""
+"""immersa-devops — the command Claude uses: sends one operation to the local Immersa agent and prints the answer."""
 import json
 import os
 import sys
@@ -7,14 +7,14 @@ import urllib.request
 
 
 def main() -> int:
-    pid = os.environ.get("VRSB_PID")
+    pid = os.environ.get("IMMERSA_PID")
     if not pid:
-        print("immersa-devops: only runs from Immersa (no VRSB_PID)")
+        print("immersa-devops: only runs from Immersa (no IMMERSA_PID)")
         return 2
-    url = os.environ.get("VRSB_AGENT", "http://127.0.0.1:8102") + f"/devops/{pid}/run"
-    body = json.dumps({"target": os.environ.get("VRSB_TARGET", "local"), "args": sys.argv[1:]}).encode()
+    url = os.environ.get("IMMERSA_AGENT", "http://127.0.0.1:8102") + f"/devops/{pid}/run"
+    body = json.dumps({"target": os.environ.get("IMMERSA_TARGET", "local"), "args": sys.argv[1:]}).encode()
     req = urllib.request.Request(url, data=body, headers={"content-type": "application/json",
-                                                          "x-internal-token": os.environ.get("VRSB_INTERNAL_TOKEN", "")})
+                                                          "x-internal-token": os.environ.get("IMMERSA_INTERNAL_TOKEN", "")})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # localhost — без прокси
     try:
         with opener.open(req, timeout=3600) as r:

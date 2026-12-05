@@ -1,6 +1,6 @@
 """DevOps-инструмент: одни и те же операции для «этого ПК» и выбранного сервера (модуль Servers).
 
-Им пользуются и само приложение, и модель (Claude) — через команду `vrsb-devops` (tools/vrsb-devops),
+Им пользуются и само приложение, и модель (Claude) — через команду `immersa-devops` (tools/vrsb-devops),
 которая ходит в агент по HTTP. Модель не получает доступа к shell: только эти операции, только с этим проектом.
 Состояние — в папке проекта: .immersa_cache/deploy/devops.json (ведёт приложение), .immersa_cache/deploy/DEVOPS.md (описание и тонкости),
 .immersa_cache/deploy/checks.json (какие адреса проверять — пишет модель).
@@ -24,7 +24,7 @@ from . import oracle as O
 from . import release as R
 
 TOOLS_DIR = ROOT / "tools"
-CLAUDE_TOOLS = [*H.WRITE_TOOLS, "Bash(immersa-devops:*)", "Bash(immersa-devops *)", "Bash(vrsb-devops:*)"]
+CLAUDE_TOOLS = [*H.WRITE_TOOLS, "Bash(immersa-devops:*)", "Bash(immersa-devops *)"]
 ERR_RE = re.compile(r"Traceback|\bFATAL\b|panic:|OOMKilled|out of memory|Killed process|ECONNREFUSED|EADDRINUSE|"
                     r"\bERROR\b|Error:|exited with code [1-9]|unhealthy|permission denied", re.I)
 NOISE_RE = re.compile(r"healthcheck|GET /health|level=warning|DeprecationWarning|\"level\":\"(warn|info|debug)\"", re.I)
@@ -638,10 +638,10 @@ async def shared_op(p: dict, t: Target, cmd: str, rest: list[str]) -> tuple[int,
 
 
 def tool_env(pid: str, target: str) -> dict:
-    """Окружение для Claude: команда vrsb-devops в PATH и длинные таймауты Bash (сборка бывает долгой)."""
+    """Окружение для Claude: команда immersa-devops в PATH и длинные таймауты Bash (сборка бывает долгой)."""
     import os
-    return {"PATH": str(TOOLS_DIR) + os.pathsep + os.environ.get("PATH", ""), "VRSB_PID": pid, "VRSB_TARGET": target,
-            "VRSB_PY": sys.executable.replace("\\", "/"), "VRSB_AGENT": "http://127.0.0.1:8102",
+    return {"PATH": str(TOOLS_DIR) + os.pathsep + os.environ.get("PATH", ""), "IMMERSA_PID": pid, "IMMERSA_TARGET": target,
+            "IMMERSA_PY": sys.executable.replace("\\", "/"), "IMMERSA_AGENT": "http://127.0.0.1:8102",
             "BASH_DEFAULT_TIMEOUT_MS": "2400000", "BASH_MAX_TIMEOUT_MS": "3600000"}
 
 
