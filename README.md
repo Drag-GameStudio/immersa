@@ -192,9 +192,9 @@ MIT. See [LICENSE](LICENSE).
 
 ## Windows installer (.exe)
 
-Branch `exe`: Immersa as a normal Windows program - one `Immersa-Setup-<version>.exe`, no Python or git needed to run it.
+Branch `exe`: Immersa as a normal Windows program - one `Immersa-Setup.exe`, no Python or git needed to run it.
 
-- Install: run `Immersa-Setup-<version>.exe`. It installs to `Program Files\Immersa`, adds Start menu / desktop shortcuts and (optional checkbox) the requirements: Git, Node.js, Docker Desktop, SSH client, Claude Code, firewall rule.
+- Install: run `Immersa-Setup.exe`. It installs to `Program Files\Immersa`, adds Start menu / desktop shortcuts and (optional checkbox) the requirements: Git, Node.js, Docker Desktop, SSH client, Claude Code, firewall rule.
 - Your data (chats, keys, settings) lives in `%LOCALAPPDATA%\Immersa`, so updating = running a newer setup over the old one.
 - Uninstall: Windows Settings > Apps. It asks whether to delete your data too; it removes only what the installer added; your projects are never deleted.
-- Build: pushing to branch `exe` (or a `v*` tag) builds it on GitHub Actions (`.github/workflows/build-exe.yml`, artifact `Immersa-Setup`; tags also attach it to the release). Locally: `powershell -File packaging\build.ps1` (needs Python 3.10+ and Inno Setup 6).
+- Build (automatic): every push to `main` or `exe` builds it on GitHub Actions (`.github/workflows/build-exe.yml`, tested by starting the built exe). A push to `main` also refreshes the release `latest`, which the site's Download button points to; a `v*` tag makes a named release. Locally: `powershell -File packaging\build.ps1` (needs Python 3.10+ and Inno Setup 6).

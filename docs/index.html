@@ -147,7 +147,7 @@ code.i{font:13px ui-monospace,Consolas,monospace;background:rgba(255,255,255,.07
 <nav><div class="wrap">
   <a class="brand" href="#top"><img src="logo.svg" alt="">Immersa</a>
   <div class="links"><a href="#how">How it works</a><a href="#features">Features</a><a href="#install">Install</a><a href="#faq">FAQ</a><a href="https://github.com/Drag-GameStudio/immersa">GitHub</a></div>
-  <a class="btn pri small" href="immersa-setup.bat" download><svg><use href="#i-dl"/></svg>Download</a>
+  <a class="btn pri small" href="https://github.com/Drag-GameStudio/immersa/releases/latest/download/Immersa-Setup.exe"><svg><use href="#i-dl"/></svg>Download</a>
 </div></nav>
 
 <header class="hero" id="top">
@@ -164,10 +164,10 @@ code.i{font:13px ui-monospace,Consolas,monospace;background:rgba(255,255,255,.07
     <h1>Vibe coding you<br><span class="grad">actually understand.</span></h1>
     <p class="lead">Say an idea. AI agents design the architecture, write the code with Claude and deploy it to your own server, and you see and control every step. On the PC or in a VR headset.</p>
     <div class="cta">
-      <a class="btn pri" href="immersa-setup.bat" download><svg><use href="#i-dl"/></svg>Download for Windows</a>
-      <a class="btn sec" href="https://github.com/Drag-GameStudio/immersa"><svg><use href="#i-gh"/></svg>View on GitHub</a>
+      <a class="btn pri" href="https://github.com/Drag-GameStudio/immersa/releases/latest/download/Immersa-Setup.exe"><svg><use href="#i-dl"/></svg>Download installer (.exe)</a>
+      <a class="btn sec" href="immersa-setup.bat" download><svg><use href="#i-dl"/></svg>Or the .bat script</a>
     </div>
-    <div class="cta-note">One file: it downloads Immersa, installs everything it needs and starts it. Windows 10/11.</div>
+    <div class="cta-note">The installer adds Immersa to the Start menu and desktop and installs what it needs. Windows 10/11. <a href="https://github.com/Drag-GameStudio/immersa" style="color:var(--acc2)">View on GitHub</a></div>
     <div class="cmd">
       <label for="cmd">Or paste this into PowerShell</label>
       <div class="box"><code id="cmd">powershell -ExecutionPolicy Bypass -c "irm <b>https://raw.githubusercontent.com/Drag-GameStudio/immersa/main/docs/setup.ps1</b> | iex"</code>
@@ -225,10 +225,19 @@ code.i{font:13px ui-monospace,Consolas,monospace;background:rgba(255,255,255,.07
 <section id="install"><div class="wrap two">
   <div>
     <span class="eyebrow">Install</span>
-    <h2>One button. That’s it.</h2>
-    <p class="sub" style="margin-bottom:26px">Download <code class="i">immersa-setup.bat</code> and double-click it. Everything else happens by itself.</p>
-    <a class="btn pri" href="immersa-setup.bat" download><svg><use href="#i-dl"/></svg>Download for Windows</a>
-    <div class="hint"><span>⚠</span><span>If Windows shows “Windows protected your PC”, click <b>More info → Run anyway</b>. The file is new, so Windows does not know it yet.</span></div>
+    <h2>Two ways. Both one click.</h2>
+    <p class="sub" style="margin-bottom:22px">Pick what suits you. Both install what Immersa needs and add a shortcut.</p>
+    <div class="panel" style="margin-bottom:14px">
+      <h3>Installer <code class="i">Immersa-Setup.exe</code> <span style="color:var(--acc2);font-size:13px">recommended</span></h3>
+      <p style="color:var(--mut);font-size:14px;margin:6px 0 14px">A normal Windows installer: Start menu and desktop shortcut, uninstall from Settings → Apps. Immersa.exe has Python built in.</p>
+      <a class="btn pri" href="https://github.com/Drag-GameStudio/immersa/releases/latest/download/Immersa-Setup.exe"><svg><use href="#i-dl"/></svg>Download installer (.exe)</a>
+    </div>
+    <div class="panel">
+      <h3>Script <code class="i">immersa-setup.bat</code></h3>
+      <p style="color:var(--mut);font-size:14px;margin:6px 0 14px">One small file. It downloads Immersa from GitHub, so you always get the newest code and can read and change it.</p>
+      <a class="btn sec" href="immersa-setup.bat" download><svg><use href="#i-dl"/></svg>Download the .bat</a>
+    </div>
+    <div class="hint"><span>⚠</span><span>If Windows shows “Windows protected your PC”, click <b>More info → Run anyway</b>. The files are new, so Windows does not know them yet.</span></div>
     <div class="panel" style="margin-top:22px">
       <h3>You need</h3>
       <ul class="check">
@@ -240,7 +249,7 @@ code.i{font:13px ui-monospace,Consolas,monospace;background:rgba(255,255,255,.07
     </div>
   </div>
   <div class="panel">
-    <h3>What the setup does</h3>
+    <h3>What the .bat setup does</h3>
     <ul class="check">
       <li>Installs Git and downloads Immersa to <code class="i">%USERPROFILE%\Immersa</code></li>
       <li>Installs only what is missing: Python, Node.js, Docker Desktop with WSL 2, the SSH client and Claude Code</li>
@@ -249,7 +258,8 @@ code.i{font:13px ui-monospace,Consolas,monospace;background:rgba(255,255,255,.07
       <li>Adds an “Immersa” shortcut to the desktop</li>
       <li>Starts Immersa and opens it in your browser</li>
     </ul>
-    <p style="color:var(--mut);font-size:14px;margin:16px 0 0">Run it again any time: it updates Immersa and installs nothing twice. If Docker was just installed, Windows asks for one restart.</p>
+    <p style="color:var(--mut);font-size:14px;margin:16px 0 0"><b>The installer</b> does the same without git: it puts Immersa in Program Files, adds the shortcuts and (a checkbox) installs Git, Node.js, Docker Desktop, the SSH client and Claude Code. Your chats and keys stay in %LOCALAPPDATA%\Immersa, so a newer installer updates over the old one.</p>
+    <p style="color:var(--mut);font-size:14px;margin:12px 0 0">Run the .bat again any time: it updates Immersa and installs nothing twice. If Docker was just installed, Windows asks for one restart.</p>
   </div>
 </div></section>
 
@@ -262,14 +272,14 @@ code.i{font:13px ui-monospace,Consolas,monospace;background:rgba(255,255,255,.07
   <details><summary>Where do my projects and keys live?</summary><p>On your PC only. The database, chats, keys and server credentials are never committed to Git and never sent anywhere except the server you deploy to.</p></details>
   <details><summary>Can Claude break my server?</summary><p>Server actions go through a guarded command that allows only safe operations on the current project, and only when you asked for a deploy. You see what changed before shipping, and a failed update rolls back automatically.</p></details>
   <details><summary>Does it work with an existing project?</summary><p>Yes. Import a folder, even read-only, and Immersa maps its services, routes, imports and logic so you can find your way around fast.</p></details>
-  <details><summary>How do I remove Immersa?</summary><p>Run <code>uninstall.bat</code> in the Immersa folder. It removes Immersa and only the programs its installer added. Anything that was already on your PC stays, and your projects and servers are never deleted. Python packages live in a private <code>.venv</code> inside the Immersa folder, never in your system Python.</p></details>
-  <details><summary>Mac or Linux?</summary><p>The one-click setup is for Windows. The code is Python and web, and other systems are on the roadmap.</p></details>
+  <details><summary>How do I remove Immersa?</summary><p>Installed with the .exe: Settings → Apps → Immersa → Uninstall (it asks whether to delete your chats and keys). Installed with the .bat: run <code>uninstall.bat</code> in the Immersa folder. It removes Immersa and only the programs its installer added. Anything that was already on your PC stays, and your projects and servers are never deleted. Python packages live in a private <code>.venv</code> inside the Immersa folder, never in your system Python.</p></details>
+  <details><summary>Mac or Linux?</summary><p>The installer and the setup script are for Windows. The code is Python and web, and other systems are on the roadmap.</p></details>
 </div></section>
 
 <section class="final"><div class="glow"></div><div class="wrap">
   <h2>Build fast. <span class="grad">Still understand it.</span></h2>
   <p class="sub" style="margin:0 auto 30px">Free and open source, MIT license.</p>
-  <div class="cta"><a class="btn pri" href="immersa-setup.bat" download><svg><use href="#i-dl"/></svg>Download for Windows</a><a class="btn sec" href="https://github.com/Drag-GameStudio/immersa"><svg><use href="#i-gh"/></svg>View on GitHub</a></div>
+  <div class="cta"><a class="btn pri" href="https://github.com/Drag-GameStudio/immersa/releases/latest/download/Immersa-Setup.exe"><svg><use href="#i-dl"/></svg>Download for Windows</a><a class="btn sec" href="https://github.com/Drag-GameStudio/immersa"><svg><use href="#i-gh"/></svg>View on GitHub</a></div>
 </div></section>
 
 <footer><div class="wrap">

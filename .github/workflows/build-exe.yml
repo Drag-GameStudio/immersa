@@ -1,9 +1,12 @@
 name: build-exe
 on:
   push:
-    branches: [exe]
+    branches: [main, exe]
     tags: ['v*']
   workflow_dispatch:
+concurrency:
+  group: build-exe-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: write
 jobs:
@@ -33,9 +36,24 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Immersa-Setup
-          path: dist/Immersa-Setup-*.exe
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+          path: dist/Immersa-Setup.exe
+      # Every push to main: the fresh installer replaces the files of the release "latest" - the site's Download button always gets the newest build.
+      - name: Publish release "latest" (push to main)
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          git tag -f latest && git push -f origin latest
+      - uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
         with:
-          files: dist/Immersa-Setup-*.exe
+          tag_name: latest
+          name: Immersa (latest build)
+          body: Automatic build of the current main branch. Run Immersa-Setup.exe.
+          files: dist/Immersa-Setup.exe
+          make_latest: true
+      # A version tag (git tag v1.2.0 && git push origin v1.2.0) makes a named release with the same installer.
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          files: dist/Immersa-Setup.exe
+          make_latest: true

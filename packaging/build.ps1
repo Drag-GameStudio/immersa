@@ -1,4 +1,4 @@
-# Builds dist\Immersa-Setup-<version>.exe on Windows. Needs: Python 3.10+, Inno Setup 6 (iscc). Run from the repo root:  powershell -File packaging\build.ps1
+# Builds dist\Immersa-Setup.exe on Windows. Needs: Python 3.10+, Inno Setup 6 (iscc). Run from the repo root:  powershell -File packaging\build.ps1
 param([string]$Version = '')
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -15,4 +15,4 @@ $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
 if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
 & $iscc "/DAppVersion=$Version" packaging\immersa.iss
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
-Write-Host "Done: dist\Immersa-Setup-$Version.exe"
+Write-Host "Done: dist\Immersa-Setup.exe"
