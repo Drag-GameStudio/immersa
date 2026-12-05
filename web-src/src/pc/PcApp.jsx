@@ -205,12 +205,12 @@ function HeadsetModal() {
   const [info, setInfo] = useState(state.info);
   useEffect(() => { C.api('/api/info').then(setInfo).catch(() => {}); }, []);
   const ips = info?.ips || [], port = info?.httpPort || 8080, sport = info?.httpsPort || 8443;
-  const urls = ips.map(ip => `http://${ip}:${port}`);
+  const urls = ips.map(ip => `https://${ip}:${sport}`);
   const copy = (t, e) => { navigator.clipboard.writeText(t); const b = e.currentTarget, o = b.textContent; b.textContent = 'Copied ✓'; setTimeout(() => { b.textContent = o; }, 1400); };
   return (
     <>
       <h3 style={{ marginTop: 0 }}>Open Immersa in the VR headset</h3>
-      <p className="muted" style={{ marginTop: 0 }}>Put the headset on the same Wi-Fi as this PC, open its browser and type the address below. Then enter the PIN.</p>
+      <p className="muted" style={{ marginTop: 0 }}>Put the headset on the same Wi-Fi as this PC, open its browser and type the address below (HTTPS, port {sport}). The browser warns about the certificate once: choose “Advanced” → “Continue”. Then enter the PIN.</p>
       {urls.length ? urls.map(u => (
         <div key={u} className="row" style={{ alignItems: 'center', gap: 8, margin: '8px 0' }}>
           <code className="hs-url" style={{ flex: 1, fontSize: 18, padding: '9px 12px', background: '#0a0e14', borderRadius: 10 }}>{u}</code>
@@ -224,7 +224,7 @@ function HeadsetModal() {
       </div>
       <p className="muted" style={{ fontSize: 13, marginBottom: 6 }}>
         If the page does not open: the first time Windows may ask to allow Immersa in the firewall (choose “Private networks”), or run the installer with “requirements” ticked (it opens ports {port} and {sport}).
-        If the headset says the connection is not secure or VR mode does not start, use <code>https://{ips[0] || 'PC-address'}:{sport}</code> and accept the warning once.
+        VR mode needs the secure (https) address. If the page does not open, check that port {sport} is allowed: the installer with “requirements” ticked opens it ({port} and {sport}).
       </p>
       <div className="row"><button className="pri" onClick={closeModal}>Done</button></div>
     </>

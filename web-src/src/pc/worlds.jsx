@@ -352,7 +352,7 @@ export function AppSettings({ onRoot, tab: tab0 = 'general', focus = null, why =
         <span><b>Read Claude’s short replies aloud</b><br /><small className="muted">Short replies (up to ~2–3 sentences) and new plans are spoken. Set separately on PC and headset.</small></span>
         <Switch on={s.voice} set={v => C.setSetting('voice', v)} />
       </label>
-      {i && <div className="set-row"><span><b>Headset</b><br /><small className="muted">{i.ips.map(ip => `http://${ip}:${i.httpPort}`).join('  ·  ')}</small></span>{i.pin && <b className="pin">PIN {i.pin}</b>}</div>}
+      {i && <div className="set-row"><span><b>Headset</b><br /><small className="muted">{i.ips.map(ip => `https://${ip}:${i.httpsPort || 8443}`).join('  ·  ')}</small></span>{i.pin && <b className="pin">PIN {i.pin}</b>}</div>}
       {onRoot && <div className="set-row"><span><b>Projects folder</b><br /><small className="muted">{i?.projectsRoot}</small></span><button onClick={onRoot}>Change</button></div>}
       {i?.fullAccess && <div className="set-row"><span><b>⚠ Full PC access</b><br /><small className="muted">Claude can work across the whole computer — but only changes things after you approve a plan.</small></span></div>}
       <div className="row" style={{ marginTop: 10 }}>
