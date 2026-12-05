@@ -300,7 +300,10 @@ export function createWorlds(X) {
         const s = new THREE.Shape(), x = -w / 2, y = -h / 2, r = this.r, st = 0.04, ln = (x0, y0, x1, y1) => { const n = Math.max(1, Math.ceil(Math.abs(x1 - x0) / st)); for (let i = 1; i <= n; i++) s.lineTo(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n); };
         s.moveTo(x + r, y); ln(x + r, y, x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r); s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
         ln(x + w - r, y + h, x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r); s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y);
-        this.slabMat = new THREE.MeshBasicMaterial({ color: 0x222222, transparent: true, opacity: 0 }); const sg = new THREE.ExtrudeGeometry(s, { depth: 1, bevelEnabled: false, curveSegments: 5 }); this.slab = new THREE.Mesh(sg, this.slabMat);
+        this.slabMat = new THREE.MeshBasicMaterial({ color: 0x222222, transparent: true, opacity: 0 }); const pts = s.getPoints(6), np = pts.length, pos = new Float32Array(np * 2 * 3), idx = [];
+        pts.forEach((q, i) => { pos[i * 6] = q.x; pos[i * 6 + 1] = q.y; pos[i * 6 + 3] = q.x; pos[i * 6 + 4] = q.y; pos[i * 6 + 5] = 1; });
+        for (let i = 0; i < np; i++) { const j = (i + 1) % np; idx.push(i * 2, i * 2 + 1, j * 2, i * 2 + 1, j * 2 + 1, j * 2); }
+        const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); sg.setIndex(idx); this.slabMat.side = THREE.DoubleSide; this.slab = new THREE.Mesh(sg, this.slabMat);
         { const arr = sg.attributes.position.array; this.ox = Float32Array.from({ length: arr.length / 3 }, (_, i) => arr[i * 3]); this.oz = Float32Array.from({ length: arr.length / 3 }, (_, i) => arr[i * 3 + 2]); } this.setDepth(this.d);
         this.mesh = mkPlane(w - 0.003, h - 0.003); this.mesh.userData.tile = this; this.mesh.material.opacity = 0; Object.assign(this.mesh.material, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); this.mesh.renderOrder = 2; this.slab.renderOrder = 1;
         this.mats.push(this.slabMat, this.mesh.material); this.body.add(this.slab, this.mesh); this._click = () => { if (!this.fn) return; this.press = 0.16; this.fn(); this.redraw(); };
