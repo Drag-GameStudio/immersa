@@ -225,8 +225,12 @@ export function createWorlds(X) {
     const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
     const shade = (h, f) => { const t = f < 0 ? 0 : 255, p = Math.abs(f); return '#' + hex(h).map(v => Math.round(v + (t - v) * p).toString(16).padStart(2, '0')).join(''); };
     const ease = k => 1 - Math.pow(1 - k, 3);
-    const mkPlane = (w, h) => { const px = Math.min(1100, Math.floor(2048 / Math.max(1, w))) * w; return canvasPlane(w, h, Math.max(64, Math.round(px))); };
+    const mkPlane = (w, h) => { const px = Math.min(1100, Math.floor(2048 / Math.max(1, w))) * w, m = canvasPlane(w, h, Math.max(64, Math.round(px))); m.geometry.dispose(); m.geometry = new THREE.PlaneGeometry(w, h, Math.max(1, Math.ceil(w / 0.04)), 1); bendPlane(m.geometry); return m; };
     const begin = (mesh, w, h) => { const cv = mesh.userData.canvas, c = cv.getContext('2d'), sc = cv.width / (w * LU); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cv.width, cv.height); c.setTransform(sc, 0, 0, sc, 0, 0); return c; };
+
+    // bend everything around the viewer like a curved screen (cylinder of radius R)
+    const cz = x => R * (1 - Math.cos(x / R));
+    const bendPlane = geo => { const a = geo.attributes.position.array; for (let i = 0; i < a.length; i += 3) { const x = a[i]; a[i] = R * Math.sin(x / R); a[i + 2] += cz(x); } geo.attributes.position.needsUpdate = true; geo.computeBoundingSphere?.(); return geo; };
 
     class Base {
       constructor(sp, w, h, delay) {
@@ -293,14 +297,16 @@ export function createWorlds(X) {
       constructor(sp, w, h, delay) {
         super(sp, w, h, delay);
         this.r = Math.min(h * 0.3, 0.032); this.D = 0.018; this.d = 0.018; this.press = 0;
-        const s = new THREE.Shape(), x = -w / 2, y = -h / 2, r = this.r;
-        s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r); s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-        s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r); s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y);
-        this.slabMat = new THREE.MeshBasicMaterial({ color: 0x222222, transparent: true, opacity: 0 }); this.slab = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: 1, bevelEnabled: false, curveSegments: 5 }), this.slabMat);
+        const s = new THREE.Shape(), x = -w / 2, y = -h / 2, r = this.r, st = 0.04, ln = (x0, y0, x1, y1) => { const n = Math.max(1, Math.ceil(Math.abs(x1 - x0) / st)); for (let i = 1; i <= n; i++) s.lineTo(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n); };
+        s.moveTo(x + r, y); ln(x + r, y, x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r); s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ln(x + w - r, y + h, x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r); s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y);
+        this.slabMat = new THREE.MeshBasicMaterial({ color: 0x222222, transparent: true, opacity: 0 }); const sg = new THREE.ExtrudeGeometry(s, { depth: 1, bevelEnabled: false, curveSegments: 5 }); this.slab = new THREE.Mesh(sg, this.slabMat);
+        { const arr = sg.attributes.position.array; this.ox = Float32Array.from({ length: arr.length / 3 }, (_, i) => arr[i * 3]); this.oz = Float32Array.from({ length: arr.length / 3 }, (_, i) => arr[i * 3 + 2]); } this.setDepth(this.d);
         this.mesh = mkPlane(w - 0.003, h - 0.003); this.mesh.userData.tile = this; this.mesh.material.opacity = 0;
         this.mats.push(this.slabMat, this.mesh.material); this.body.add(this.slab, this.mesh); this._click = () => { if (!this.fn) return; this.press = 0.16; this.fn(); this.redraw(); };
         this.redraw();
       }
+      setDepth(d) { const a = this.slab.geometry.attributes.position, arr = a.array; for (let i = 0; i < this.ox.length; i++) { const x = this.ox[i]; arr[i * 3] = R * Math.sin(x / R); arr[i * 3 + 2] = this.oz[i] * d + cz(x); } a.needsUpdate = true; this.slab.geometry.computeBoundingSphere?.(); this.dd = d; }
       target() { const sp = this.sp; if (sp.disabled) return 0.003; if (this.press > 0 || (sp.active && sp.rail)) return 0.005; return this.hover ? 0.03 : this.D; }
       redraw() {
         const sp = this.sp, W = (this.w - 0.003) * LU, H = (this.h - 0.003) * LU, role = ROLE[sp.role] || ROLE.neutral, dis = !!sp.disabled, hov = this.hover && !dis, down = this.press > 0 || (sp.active && sp.rail);
@@ -317,7 +323,7 @@ export function createWorlds(X) {
         const k = this.enter(dt);
         if (this.press > 0) { this.press -= dt; if (this.press <= 0) this.redraw(); }
         this.d += (this.target() - this.d) * Math.min(1, dt * 16);
-        this.slab.scale.z = Math.max(0.001, this.d); this.mesh.position.z = this.d + 0.0008; this.body.position.z = (1 - k) * -0.07;
+        if (Math.abs((this.dd ?? -1) - this.d) > 2e-4) this.setDepth(Math.max(0.001, this.d)); this.mesh.position.z = this.d + 0.0008; this.body.position.z = (1 - k) * -0.07;
         if (this.hover !== this.hv) { this.hv = this.hover; this.redraw(); }
       }
     }
