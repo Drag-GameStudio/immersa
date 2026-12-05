@@ -166,7 +166,7 @@ export function createWorlds(X) {
       }
       const cols = [];
       const m = new Map(); for (const x of mods) { if (!m.has(x.card)) { m.set(x.card, []); cols.push(x.card); } m.get(x.card).push(x); }
-      const n = cols.length, step = Math.min(0.42, 2.7 / Math.max(1, n));
+      const n = cols.length, step = Math.min(0.52, 3.3 / Math.max(1, n));
       cols.forEach((cid, ci) => {
         const card = C.cardById(cid), col = C.COLORS[card?.category] || C.COLORS.other, a = (ci - (n - 1) / 2) * step;
         const head = new Tile(G, 0.4, 0.08, (c, W, H) => {
@@ -175,9 +175,9 @@ export function createWorlds(X) {
           c.font = FONT(19); c.fillStyle = col; c.textAlign = 'right'; c.fillText(card?.category || '', W - 24, H / 2 + 8); c.textAlign = 'left';
         }, { color: col, delay: ci * 0.06, px: 512 });
         place(head.mesh, a, 2.05, 2.05); tiles.push(head); head.colMods = m.get(cid);
-        const list = m.get(cid), dy = Math.min(0.13, 1.25 / list.length);
+        const list = m.get(cid), dy = Math.min(0.17, 1.5 / list.length);
         list.forEach((mod, k) => {
-          const t = new Tile(G, 0.38, Math.min(0.11, dy - 0.015), (c, W, H, self) => {
+          const t = new Tile(G, 0.38, Math.min(0.11, dy - 0.05), (c, W, H, self) => {
             c.font = FONT(17, true); const kw = c.measureText(mod.kind || '').width + 18;
             rrect(c, 22, 20, kw, 28, 7, '#1a2a3c'); c.fillStyle = '#9fc6ee'; c.fillText((mod.kind || '').toUpperCase(), 31, 40);
             lines(c, mod.name, 34 + kw, 42, W - 60 - kw - 60, 30, 1, FONT(27, true), '#ffffff');

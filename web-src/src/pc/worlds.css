@@ -135,13 +135,13 @@ button:active:not(:disabled) { transform: scale(.96); }
 .switch.on { background: #1f6feb; border-color: #58a6ff; } .switch.on i { transform: translateX(20px); background: #fff; }
 
 /* ---- логика ---- */
-.logic-cols { display: flex; gap: 14px; align-items: flex-start; overflow-x: auto; padding-bottom: 14px; }
-.lcol { flex: 0 0 330px; background: #0a121bcc; border: 1px solid #1d2a3a; border-top: 3px solid var(--c); border-radius: 14px; padding: 10px;
+.logic-cols { display: flex; gap: 34px; align-items: flex-start; overflow-x: auto; padding: 4px 18px 14px 4px; }
+.lcol { flex: 0 0 350px; background: #0a121bcc; border: 1px solid #1d2a3a; border-top: 3px solid var(--c); border-radius: 14px; padding: 10px;
   box-shadow: 0 -8px 30px -12px var(--c); }
 .lcol-h { display: flex; align-items: center; gap: 8px; font-weight: 700; margin: 2px 4px 10px; }
 .lcol-h i { width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 10px currentColor; }
 .lcol-h small { margin-left: auto; color: #6e7f99; font-weight: 400; }
-.mod { background: #0f1824; border: 1px solid #1f2e40; border-radius: 12px; margin-bottom: 8px; overflow: hidden; }
+.mod { background: #0f1824; border: 1px solid #1f2e40; border-radius: 12px; margin-bottom: 14px; overflow: hidden; }
 .mod:hover { border-color: #2f4a66; }
 .mod.open { border-color: #355a80; box-shadow: 0 0 18px #58a6ff1a; }
 .mod.flash { animation: flash 1.4s var(--ease); }
@@ -153,7 +153,7 @@ button:active:not(:disabled) { transform: scale(.96); }
 .files { display: flex; gap: 5px; flex-wrap: wrap; padding: 0 11px 8px; }
 .fchip, .cchip { font-size: 11.5px; padding: 2px 8px; border-radius: 99px; background: #13202f; border: 1px solid #263a52; cursor: pointer; font-family: ui-monospace, Consolas, monospace; }
 .fchip:hover, .cchip:hover { border-color: var(--hud); color: #fff; }
-.fn { margin: 0 8px 8px; padding: 9px 10px; border-radius: 10px; background: #0b131d; border: 1px solid #1a2736; animation: rise .45s var(--spring) both; }
+.fn { margin: 0 8px 8px; padding: 11px 12px; margin-bottom: 12px; border-radius: 10px; background: #0b131d; border: 1px solid #1a2736; animation: rise .45s var(--spring) both; }
 .fn-sig { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; color: #d2a8ff; margin-bottom: 3px; overflow-wrap: anywhere; }
 .fn ol { margin: 6px 0 4px; padding-left: 20px; font-size: 13px; color: #c9d1d9; }
 .fn li { margin: 2px 0; }

@@ -158,7 +158,7 @@ let savedLayout = JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}');
 const DEFAULTS = { // угол (рад, минус — слева), дистанция, высота шапки
   dock: [0, 0.7, 1.0], details: [0.62, 0.85, 1.45], chat: [-0.62, 0.85, 1.45], code: [0.62, 0.85, 1.45], console: [-1.3, 0.95, 1.42],
   history: [-2.5, 1.0, 1.45], prompt: [0.55, 0.78, 1.35], import: [0, 0.8, 1.2],
-  logic: [0.62, 0.85, 1.45], devopsw: [0.62, 0.85, 1.45], warnings: [0.68 + 0.55, 0.9, 1.45], endpoints: [1.85, 0.95, 1.45], sim: [2.45, 1.0, 1.45],
+  logic: [0.62, 0.85, 1.45], devopsw: [0.62, 0.85, 1.45], hosts: [-0.62, 0.85, 1.45], warnings: [0.68 + 0.55, 0.9, 1.45], endpoints: [1.85, 0.95, 1.45], sim: [2.45, 1.0, 1.45],
 };
 function headPos() { const p = V(); camera.getWorldPosition(p); if (!renderer.xr.isPresenting) p.set(0, 1.6, 0); return p; }
 
@@ -702,6 +702,7 @@ function updateToasts(dt) {
 // =====================================================================
 // СОДЕРЖИМОЕ ОКОН
 // =====================================================================
+let hostsTab = null, vrHosts = null, vrScan = null, vrScanErr = '', vrVs = null, vrJob = null, vrSid = '', vrHostBusy = '', vrJobTimer = 0;
 let archTab = null, devTier = false, codeTab = 'tree';
 const control = new Win('dock', 'Immersa', '◎', { w: 0.6, maxH: 0.42, onClick: handle, everywhere: true });
 const chatW = new Win('chat', 'Claude', '💬', { w: 0.58, maxH: 0.8, follow: true, onClick: handle, when: () => state.chatOpen });
@@ -709,6 +710,7 @@ const detailsW = new Win('details', 'Component', '🔍', { w: 0.52, maxH: 0.8, o
 const importW = new Win('import', 'Import project', '📥', { w: 0.6, maxH: 0.75, onClick: handle, world: 'hub' }); importW.hidden = true;
 const logicW = new Win('logic', 'Module', '🧠', { w: 0.6, maxH: 0.85, onClick: handle, world: 'logic', when: () => !!logicMod });
 const devopsW = new Win('devopsw', 'Load test', '⚡', { w: 0.54, maxH: 0.8, onClick: handle, world: 'devops', when: () => devTier });
+const hostsW = new Win('hosts', 'Servers', '🖥', { w: 0.6, maxH: 0.85, onClick: handle, world: 'devops', when: () => !!hostsTab });
 const codeW = new Win('code', 'Project files', '🗂', { w: 0.62, maxH: 0.9, onClick: handle, world: 'code' });
 // старые имена ведут в общие инспекторы: каждое окно показывает только свою вкладку
 const warningsW = detailsW, endpointsW = detailsW, simW = devopsW, historyW = codeW, treeW = codeW, fileW = codeW, consoleW = chatW;
@@ -803,9 +805,9 @@ function renderHistory() {
 function renderControl() {
   const busy = state.busy, rec = C.recording(), pl = C.plan(), hasP = !!state.project, w = state.world, b = C.board();
   const ctx = {
-    arch: [{ id: 'arch:risks', label: `⚠ Risks · ${b.warnings.length}` }, { id: 'arch:api', label: `Requests · ${b.endpoints.length}` }],
+    arch: [{ id: 'relayout', label: '▦ Arrange', disabled: b.cards.length < 2 }, { id: 'arch:risks', label: `⚠ Risks · ${b.warnings.length}` }, { id: 'arch:api', label: `Requests · ${b.endpoints.length}` }],
     logic: [{ id: 'run:logic', label: C.logic().length ? 'Refresh logic' : 'Map the logic', disabled: !!busy || !b.cards.length }],
-    devops: [{ id: 'run:devops', label: C.devops()?.tiers?.length ? 'Prices' : 'Find prices', disabled: !!busy || !b.cards.length },
+    devops: [{ id: 'hosts:open', label: 'Servers', active: hostsTab === 'servers' }, { id: 'hosts:opt', label: 'Optimize', active: hostsTab === 'opt' }, { id: 'run:devops', label: C.devops()?.tiers?.length ? 'Prices' : 'Find prices', disabled: !!busy || !b.cards.length },
       { id: 'deploy', label: 'Go live · PC', disabled: !!busy || !!C.deployBlock('docker') },
       { id: 'oracle', label: 'Go live · Server', disabled: !!busy || !!C.deployBlock('docker') },
       ...(state.project?.meta?.deploy?.oracle?.ok || state.project?.meta?.deploy?.docker?.ok ? [{ id: 'test:deployed', label: 'Test', disabled: !!busy }] : []),
@@ -912,7 +914,7 @@ function renderDetails() {
   ]);
   detailsW.badge = ws.length ? `⚠ ${ws.length}` : ''; detailsW.badgeColor = ws[0] ? C.SEV[ws[0].severity].color : '#2f81f7';
 }
-function renderAllWindows() { renderControl(); renderChat(); renderConsole(); renderWarnings(); renderEndpoints(); renderSim(); renderDetails(); renderHistory(); renderLogicW(); renderDevopsW(); renderTree(); renderFileW(); }
+function renderAllWindows() { renderControl(); renderChat(); renderConsole(); renderWarnings(); renderEndpoints(); renderSim(); renderDetails(); renderHistory(); renderLogicW(); renderDevopsW(); renderHostsW(); renderTree(); renderFileW(); }
 
 // ---------------- окна миров ----------------
 let logicMod = null;
@@ -1039,6 +1041,97 @@ async function renderImport(path) {
 // =====================================================================
 // ДЕЙСТВИЯ
 // =====================================================================
+
+// ---- DevOps: servers and optimization (same functions as on the PC, without typing forms) ----
+const gbv = mb => (mb / 1024).toFixed(1) + ' GB';
+const HOST_ST = { new: 'New', checking: 'Checking…', checked: 'Checked', setting_up: 'Setting up…', ready: 'Ready', updating: 'Updating…', error: 'Error' };
+async function hostsReload() { try { vrHosts = (await C.hosts()).hosts || []; } catch (e) { setStatus('Servers: ' + e.message, '#ff7b72'); } renderHostsW(); }
+async function scanHost(sid) {
+  vrSid = sid; vrScan = null; vrScanErr = ''; vrJob = null; vrVs = null; renderHostsW();
+  try {
+    const j = await C.optJob(sid); if (j.status === 'running') { vrJob = j; pollJob(); return; }
+    vrScan = await C.optScan(sid); vrVs = Object.fromEntries(vrScan.variants.filter(v => v.recommended).map(v => [v.id, true]));
+  } catch (e) { vrScanErr = e.message; }
+  renderHostsW();
+}
+function pollJob() {
+  clearTimeout(vrJobTimer);
+  vrJobTimer = setTimeout(async () => {
+    if (!hostsTab || !vrSid) return;
+    try { vrJob = await C.optJob(vrSid); } catch { /* try again */ }
+    renderHostsW();
+    if (vrJob?.status === 'running') pollJob();
+  }, 2000);
+}
+function renderHostsW() {
+  if (!hostsTab) return;
+  const hs = vrHosts, B = [{ t: 'btns', size: 24, items: [{ id: 'hs:tab:servers', label: 'Servers', active: hostsTab === 'servers' }, { id: 'hs:tab:opt', label: 'Optimize', active: hostsTab === 'opt' }, { id: 'hs:reload', label: 'Refresh' }, { id: 'hs:close', label: '✕' }] }];
+  if (!hs) { B.push({ t: 'text', text: 'Loading servers…', color: '#8b949e', size: 22 }); hostsW.set(B); return; }
+  if (!hs.length) B.push({ t: 'text', text: 'No servers yet. Adding a server needs typing (address, login, key) — do it once on the PC: Servers → Add server. After that you can pick it here in VR.', size: 21, color: '#e3b341' });
+  if (hostsTab === 'servers') {
+    for (const h of hs) {
+      const bad = (h.report || []).some(x => x.level === 'bad');
+      B.push({ t: 'item', title: h.name + (h.active ? '  · ACTIVE' : ''), sub: `${h.deployUser || h.user}@${h.host}:${h.port}${h.error ? '\n⚠ ' + h.error : ''}`, badge: HOST_ST[h.status] || h.status, badgeColor: h.status === 'ready' ? '#3fb950' : h.status === 'error' ? '#ff7b72' : '#e3b341', active: h.active, mb: 4 });
+      const it = [];
+      if (!h.trusted) B.push({ t: 'text', text: 'Confirm the fingerprint on the PC first (Servers → “Yes, this is my server”).', size: 18, color: '#e3b341' });
+      else {
+        if (h.status === 'ready' && !h.active) it.push({ id: 'hs:act:' + h.id, label: 'Make active', disabled: !!vrHostBusy });
+        if (['new', 'error', 'checked', 'ready'].includes(h.status) && !(h.authMode === 'password' && !h.keyReady && h.status === 'new')) it.push({ id: 'hs:chk:' + h.id, label: 'Check', disabled: !!vrHostBusy });
+        if (['checked', 'error'].includes(h.status) && h.report && !bad) it.push({ id: 'hs:set:' + h.id, label: 'Set up', disabled: !!vrHostBusy });
+        if (h.status === 'ready') it.push({ id: 'hs:opt:' + h.id, label: 'Optimize…' });
+      }
+      if (it.length) B.push({ t: 'btns', size: 21, items: it });
+      for (const r of h.report || []) B.push({ t: 'text', text: `${r.level === 'ok' ? '✓' : r.level === 'warn' ? '⚠' : '✗'} ${r.title}: ${r.detail || ''}`, size: 16, mono: true, color: r.level === 'ok' ? '#7ee787' : r.level === 'warn' ? '#e3b341' : '#ff7b72', mb: 2 });
+      B.push({ t: 'gap', h: 10 });
+    }
+    B.push({ t: 'text', text: 'Pick the active server here, then use “Go live · Server”.', size: 18, color: '#6e7f99' });
+  } else {
+    B.push({ t: 'text', text: 'One shared database and cache for all apps on a server (saves memory). Pick a server:', size: 20, color: '#93a4b8' });
+    B.push({ t: 'btns', size: 21, items: hs.filter(h => h.status === 'ready').map(h => ({ id: 'hs:opt:' + h.id, label: h.name, active: h.id === vrSid })) });
+    const h = hs.find(x => x.id === vrSid);
+    if (vrScanErr) B.push({ t: 'text', text: 'Could not read the server: ' + vrScanErr, color: '#ff7b72', size: 20 }, { t: 'btns', size: 21, items: [{ id: 'hs:opt:' + vrSid, label: 'Try again' }] });
+    else if (vrJob && vrJob.status !== 'none') {
+      B.push({ t: 'hdr', text: vrJob.status === 'running' ? 'Optimizing…' : vrJob.status === 'done' ? 'Finished' : 'Stopped with an error' });
+      if (vrJob.error) B.push({ t: 'text', text: vrJob.error, size: 19, color: '#ff7b72' });
+      const ic = { wait: '○', run: '◔', ok: '✓', bad: '✗', skip: '–' };
+      for (const st of vrJob.steps || []) B.push({ t: 'text', text: `${ic[st.state] || '○'} ${st.title}${st.detail ? ' — ' + String(st.detail).split('\n')[0].slice(0, 110) : ''}`, size: 18, color: st.state === 'bad' ? '#ff7b72' : st.state === 'ok' ? '#7ee787' : '#c9d1d9', mb: 3 });
+      B.push({ t: 'btns', size: 21, items: vrJob.status === 'running' ? [{ id: 'hs:stop', label: 'Stop', danger: true }] : [{ id: 'hs:opt:' + vrSid, label: 'Scan again' }] });
+    } else if (vrSid && !vrScan) B.push({ t: 'text', text: 'Reading the server… nothing is changed.', size: 20, color: '#8b949e' });
+    else if (vrScan) {
+      const t = vrScan.totals, chosen = vrScan.variants.filter(v => vrVs?.[v.id]);
+      B.push({ t: 'kv', rows: [['Memory', `${gbv(t.memUsed)} of ${gbv(t.memTotal)}`], ['Disk', `${gbv(t.diskUsed)} of ${gbv(t.diskTotal)}`], ['Immersa apps', String(vrScan.apps.length)]] });
+      if (h && !h.active) B.push({ t: 'text', text: 'This server is not active yet — make it active on the Servers tab first.', size: 19, color: '#e3b341' });
+      for (const v of vrScan.variants) B.push({ t: 'item', title: (vrVs?.[v.id] ? '☑ ' : '☐ ') + v.title, sub: v.text + (v.savesMb > 0 ? `\nsaves ≈ ${gbv(v.savesMb)}` : ''), badge: v.recommended ? 'recommended' : v.running ? 'running' : '', badgeColor: '#3fb950', click: 'hs:var:' + v.id, active: !!vrVs?.[v.id], subSize: 18, titleSize: 23, mb: 6 });
+      for (const n of vrScan.notes || []) B.push({ t: 'text', text: n, size: 17, color: '#93a4b8' });
+      B.push({ t: 'text', text: 'Claude may change every app that is not blocked. A backup is taken first; old data is not deleted.', size: 17, color: '#6e7f99' });
+      B.push({ t: 'btns', size: 23, items: [{ id: 'hs:go', label: chosen.length ? `Start (${chosen.length})` : 'Nothing selected', disabled: !chosen.length || !h?.active || !!vrHostBusy }, { id: 'hs:opt:' + vrSid, label: 'Scan again' }] });
+    }
+  }
+  hostsW.set(B); hostsW.badge = (hs.find(x => x.active)?.name) || ''; hostsW.badgeColor = '#238636';
+}
+async function hostsHandle(id) {
+  if (id === 'hs:close') { hostsTab = null; clearTimeout(vrJobTimer); return renderControl(); }
+  if (id === 'hs:reload') return hostsReload();
+  if (id.startsWith('hs:tab:')) { hostsTab = id.slice(7); if (hostsTab === 'opt' && !vrSid) { const r = (vrHosts || []).find(x => x.active && x.status === 'ready') || (vrHosts || []).find(x => x.status === 'ready'); if (r) return scanHost(r.id); } return renderHostsW(); }
+  if (id.startsWith('hs:opt:')) { hostsTab = 'opt'; return scanHost(id.slice(7)); }
+  if (id.startsWith('hs:var:')) { const k = id.slice(7); vrVs = { ...(vrVs || {}), [k]: !vrVs?.[k] }; return renderHostsW(); }
+  if (id === 'hs:stop') { await C.optStop(vrSid); return setStatus('Stopping after the current step…', '#e3b341'); }
+  if (id === 'hs:go') {
+    const chosen = vrScan.variants.filter(v => vrVs?.[v.id]), touched = {};
+    for (const v of chosen) for (const p of v.projects) if (!p.blocked) (touched[p.pid] = touched[p.pid] || []).push(v.id);
+    vrHostBusy = 'go'; renderHostsW();
+    try { await C.optApply(vrSid, { variants: chosen.map(v => v.id), projects: touched }); vrJob = await C.optJob(vrSid); pollJob(); setStatus('Optimization started — watch the Servers window.', '#3fb950'); }
+    finally { vrHostBusy = ''; renderHostsW(); }
+    return;
+  }
+  const m = id.match(/^hs:(act|chk|set):(.+)$/); if (!m) return;
+  const [, op, hid] = m; vrHostBusy = op; renderHostsW();
+  try {
+    if (op === 'act') { await C.hostActivate(hid); setStatus('Server is now active', '#3fb950'); }
+    else if (op === 'chk') { setStatus('Reading the server… nothing is changed.', '#5ee7ff'); await C.hostCheck(hid, ''); }
+    else { await C.hostSetup(hid); setStatus('Setting up the server — this takes a few minutes.', '#5ee7ff'); }
+  } finally { vrHostBusy = ''; await hostsReload(); }
+}
 async function toggleRec(cardId) {
   try {
     if (!C.recording()) { await C.startRec(); setStatus('Listening… press “⏹ Send” when you’re done.', '#ff7b72'); C.beep(880, 0.08); return; }
@@ -1054,6 +1147,9 @@ async function handle(id) {
   const b = C.board();
   try {
     if (id === 'noop') return;
+    if (id.startsWith('hs:')) return await hostsHandle(id);
+    if (id === 'hosts:open') { hostsTab = hostsTab ? null : 'servers'; if (hostsTab) hostsReload(); return renderControl(); }
+    if (id === 'hosts:opt') { hostsTab = 'opt'; await hostsReload(); const r = (vrHosts || []).find(x => x.active && x.status === 'ready') || (vrHosts || []).find(x => x.status === 'ready'); if (r) scanHost(r.id); return renderControl(); }
     if (id.startsWith('world:')) return goWorld(id.slice(6));
     if (id === 'chat') { C.setChatOpen(!state.chatOpen); return; }
     if (id === 'unfocus') { C.setFocusCard(null); return; }
