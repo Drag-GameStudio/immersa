@@ -14,7 +14,9 @@ from fastapi.staticfiles import StaticFiles
 
 from shared.app import AppError, make_app
 from shared.client import ServiceError, activity, call
-from shared.config import DATA, FULL_ACCESS, HOME, HTTP_PORT, INTERNAL_TOKEN, KEYS, ROOT, VERSION, WEB, env_value, set_env
+from shared.config import DATA, FROZEN, FULL_ACCESS, HOME, HTTP_PORT, INTERNAL_TOKEN, KEYS, ROOT, VERSION, WEB, env_value, set_env
+
+DEFAULT_REPO = "Drag-GameStudio/immersa"
 from shared.util import lan_ips, now_ms
 
 app = make_app("gateway", internal_only=False)
@@ -584,7 +586,7 @@ def _ver(t: str) -> tuple:
 @app.get("/api/version")
 async def version():
     """Current version and the newest tag on GitHub (checked at most every 6 hours; offline = no update shown)."""
-    repo = _repo()
+    repo = _repo() or (DEFAULT_REPO if FROZEN else None)  # the installer build has no .git: it knows its repository by name
     if repo and time.time() - _upd["at"] > 6 * 3600:
         _upd["at"] = time.time()
         try:

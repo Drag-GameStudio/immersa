@@ -16,11 +16,16 @@ import time
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
-os.chdir(ROOT)
-sys.path.insert(0, str(ROOT))
 os.environ.setdefault("IMMERSA_INTERNAL_TOKEN", secrets.token_hex(16))
-os.environ["PYTHONPATH"] = str(ROOT) + os.pathsep + os.environ.get("PYTHONPATH", "")
+FROZEN = bool(getattr(sys, "frozen", False)) or os.environ.get("IMMERSA_FROZEN_TEST") == "1"
+if FROZEN:  # Windows installer build: the code is inside Immersa.exe, data lives in %LOCALAPPDATA%\\Immersa
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from shared.config import ROOT  # noqa: E402
+else:
+    ROOT = Path(__file__).resolve().parent
+    sys.path.insert(0, str(ROOT))
+    os.environ["PYTHONPATH"] = str(ROOT) + os.pathsep + os.environ.get("PYTHONPATH", "")
+os.chdir(ROOT)
 os.environ["PYTHONIOENCODING"] = "utf-8"
 os.environ["PYTHONUNBUFFERED"] = "1"
 
@@ -80,12 +85,20 @@ def out(name: str, line: str) -> None:
         pass  # окно не успевает — строка всё равно есть в logs/services.log
 
 
+def service_cmd(name: str) -> list[str]:
+    """How to start one service. From source: python -m services.<name>. Installer build: the same Immersa.exe with --service <name>
+    (IMMERSA_ENTRY lets the tests do the same with a plain Python and the entry script)."""
+    if FROZEN:
+        return [sys.executable, *([os.environ["IMMERSA_ENTRY"]] if os.environ.get("IMMERSA_ENTRY") else []), "--service", name]
+    return [sys.executable, "-m", f"services.{name}"]
+
+
 class Service:
     def __init__(self, name: str):
         self.name, self.proc, self.restarts = name, None, []
 
     def start(self) -> None:
-        self.proc = subprocess.Popen([sys.executable, "-m", f"services.{self.name}"], cwd=ROOT, env=os.environ.copy(),
+        self.proc = subprocess.Popen(service_cmd(self.name), cwd=ROOT, env=os.environ.copy(),
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         threading.Thread(target=self._pump, daemon=True).start()
 
@@ -142,7 +155,7 @@ def port_busy(port: int) -> bool:
 
 
 def main() -> None:
-    missing = [n for n in ORDER if not (ROOT / "services" / n / "__main__.py").exists()]
+    missing = [] if FROZEN else [n for n in ORDER if not (ROOT / "services" / n / "__main__.py").exists()]
     if missing:
         out("launcher", "THIS COPY OF IMMERSA IS INCOMPLETE — missing: " + ", ".join(f"services/{n}" for n in missing))
         out("launcher", "Update it (open a terminal in this folder and run: git pull) or run the setup again, then start.bat.")

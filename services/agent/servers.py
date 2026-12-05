@@ -15,13 +15,13 @@ import time
 import uuid
 from pathlib import Path
 
-from shared.config import DATA, IS_WIN
+from shared.config import DATA, IS_WIN, RES
 
 from . import oracle as O
 
 DIR = DATA / "servers"
 REG = DIR / "servers.json"
-SCRIPTS = Path(__file__).parent / "scripts"
+SCRIPTS = RES / "services" / "agent" / "scripts"
 _tasks: dict[str, asyncio.Task] = {}
 _lock = asyncio.Lock()
 

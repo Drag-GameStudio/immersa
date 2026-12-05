@@ -3,15 +3,28 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+# Two kinds of folders:
+#   RES  - files that ship with the program and are only read (web/, tools/, server scripts);
+#   ROOT - where Immersa writes (data, logs, certs, .env, projects). From source both are the repository folder.
+# In the Windows installer build (PyInstaller) the program lives in "Program Files" (read-only), so ROOT is
+# %LOCALAPPDATA%\Immersa (or IMMERSA_HOME). IMMERSA_FROZEN_TEST=1 lets the tests simulate this build on any system.
+FROZEN = bool(getattr(sys, "frozen", False)) or os.environ.get("IMMERSA_FROZEN_TEST") == "1"
+_SRC = Path(__file__).resolve().parents[1]
+RES = Path(getattr(sys, "_MEIPASS", _SRC)) if getattr(sys, "frozen", False) else _SRC
+if FROZEN:
+    ROOT = Path(os.environ.get("IMMERSA_HOME") or (Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "Immersa"))
+    ROOT.mkdir(parents=True, exist_ok=True)
+else:
+    ROOT = _SRC
 VERSION = "1.0.0"
 DATA = ROOT / "data"
 LOGS = ROOT / "logs"
 SPECS = ROOT / "specs"
 CERTS = ROOT / "certs"
-WEB = ROOT / "web"
+WEB = RES / "web"
 for _d in (DATA, LOGS, SPECS, CERTS):
     _d.mkdir(parents=True, exist_ok=True)
 

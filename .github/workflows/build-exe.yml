@@ -1,0 +1,41 @@
+name: build-exe
+on:
+  push:
+    branches: [exe]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Build Immersa-Setup.exe
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build.ps1
+      - name: Smoke test (launch the built exe, check the UI answers)
+        shell: pwsh
+        run: |
+          $env:IMMERSA_HOME = "$env:RUNNER_TEMP\immersa-home"
+          $env:HTTP_PORT = '8290'
+          $p = Start-Process -FilePath dist\Immersa\Immersa.exe -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\out.log" -RedirectStandardError "$env:RUNNER_TEMP\err.log"
+          $ok = $false
+          foreach ($i in 1..40) { Start-Sleep 2; try { if ((Invoke-WebRequest http://127.0.0.1:8290/api/version -UseBasicParsing).StatusCode -eq 200) { $ok = $true; break } } catch { } }
+          Get-Content "$env:RUNNER_TEMP\out.log" -ErrorAction SilentlyContinue | Select-Object -Last 30
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Get-Process -Name Immersa -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not $ok) { throw 'Immersa.exe did not start' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Immersa-Setup
+          path: dist/Immersa-Setup-*.exe
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Immersa-Setup-*.exe

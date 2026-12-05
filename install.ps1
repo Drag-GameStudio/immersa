@@ -2,7 +2,7 @@
 # Python 3.12, Git, Node.js LTS, Docker Desktop (+ WSL 2), OpenSSH client, Claude Code, Python packages, firewall rule.
 # -Auto: called by the one-click setup (no pause at the end).
 # It writes .immersa-install.json: only what THIS installer added to the PC. uninstall.bat removes exactly that and nothing that was already there.
-param([switch]$Auto)
+param([switch]$Auto, [switch]$Exe)
 $ErrorActionPreference = 'Continue'
 Set-Location -LiteralPath $PSScriptRoot
 $Host.UI.RawUI.WindowTitle = 'Immersa - installer'
@@ -21,7 +21,11 @@ function Refresh-Path {
 function Has($cmd) { [bool](Get-Command $cmd -ErrorAction SilentlyContinue) }
 
 # ---- record of what this installer adds (for uninstall.bat) ----
-$Manifest = Join-Path $PSScriptRoot '.immersa-install.json'
+# -Exe: called by the Windows installer (Immersa-Setup.exe). The program has its own Python inside, so Python and pip are skipped;
+# the install record lives next to the user data in %LOCALAPPDATA%\Immersa.
+$DataHome = if ($Exe) { Join-Path $env:LOCALAPPDATA 'Immersa' } else { $PSScriptRoot }
+if (-not (Test-Path $DataHome)) { New-Item -ItemType Directory -Path $DataHome -Force | Out-Null }
+$Manifest = Join-Path $DataHome '.immersa-install.json'
 $rec = $null
 if (Test-Path $Manifest) { try { $rec = Get-Content $Manifest -Raw | ConvertFrom-Json } catch { $rec = $null } }
 if (-not $rec) {
@@ -54,7 +58,7 @@ Say "`n=== Immersa installer ===`n" 'White'
 
 Say '1. Programs'
 $py = { foreach ($v in '3.13', '3.12', '3.11', '3.10') { if (Has 'py') { & py "-$v" -c "import sys" 2>$null; if ($LASTEXITCODE -eq 0) { return $true } } }; return $false }
-Need 'py' 'Python.Python.3.12' 'Python 3.12' $py
+if (-not $Exe) { Need 'py' 'Python.Python.3.12' 'Python 3.12' $py }
 Need 'git' 'Git.Git' 'Git'
 Need 'node' 'OpenJS.NodeJS.LTS' 'Node.js LTS (needed for cloud CLIs)'
 
@@ -102,6 +106,7 @@ if ((Test-Path "$bin\claude.exe") -and (([Environment]::GetEnvironmentVariable('
 if (Has 'claude') { Ok 'Claude Code' } else { Bad 'Claude Code was not installed: https://docs.claude.com/en/docs/claude-code' }
 
 Say '5. Python packages'
+if ($Exe) { Ok 'Python is built into Immersa.exe - nothing to install' } else {
 $pyCmd = $null
 foreach ($v in '3.13', '3.12', '3.11', '3.10') { if (-not $pyCmd -and (Has 'py')) { & py "-$v" -c "import sys" 2>$null; if ($LASTEXITCODE -eq 0) { $pyCmd = @('py', "-$v") } } }
 if (-not $pyCmd -and (Has 'python')) { $pyCmd = @('python') }
@@ -118,6 +123,7 @@ if ($pyCmd) {
     }
 } else { Bad 'Python not found - open a new window and run install.bat again' }
 if ((-not (Test-Path '.env')) -and (Test-Path '.env.example')) { Copy-Item .env.example .env }
+}
 
 Say '6. Headset access (Windows firewall, ports 8080 and 8443)'
 netsh advfirewall firewall show rule name=Immersa *> $null
