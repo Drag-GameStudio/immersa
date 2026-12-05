@@ -1,5 +1,5 @@
 # Immersa one-click setup: gets Git, downloads Immersa, installs everything it needs, adds a desktop shortcut and starts it.
-# Run:  powershell -ExecutionPolicy Bypass -c "irm https://drag-gamestudio.github.io/immersa/setup.ps1 | iex"
+# Run:  powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/Drag-GameStudio/immersa/main/docs/setup.ps1 | iex"
 # Safe to run again: it updates the existing copy and only installs what is missing.
 $ErrorActionPreference = 'Stop'
 $Repo = 'https://github.com/Drag-GameStudio/immersa.git'

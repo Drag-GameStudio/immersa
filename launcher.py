@@ -142,6 +142,11 @@ def port_busy(port: int) -> bool:
 
 
 def main() -> None:
+    missing = [n for n in ORDER if not (ROOT / "services" / n / "__main__.py").exists()]
+    if missing:
+        out("launcher", "THIS COPY OF IMMERSA IS INCOMPLETE — missing: " + ", ".join(f"services/{n}" for n in missing))
+        out("launcher", "Update it (open a terminal in this folder and run: git pull) or run the setup again, then start.bat.")
+        return
     services = {n: Service(n) for n in ORDER}
     if services["gateway"].healthy():
         out("launcher", "Immersa is ALREADY RUNNING in another window — no need to start it twice.")

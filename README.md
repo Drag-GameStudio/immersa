@@ -84,10 +84,10 @@ Voice input uses Gemini speech-to-text (optional, free key).
 
 ## Install
 
-**One click:** download [`immersa-setup.bat`](https://drag-gamestudio.github.io/immersa/immersa-setup.bat) from the [website](https://drag-gamestudio.github.io/immersa/) and double-click it. It installs Git, downloads Immersa to `%USERPROFILE%\Immersa`, runs the installer below, adds a desktop shortcut and starts Immersa. In PowerShell the same thing is:
+**One click:** download [`immersa-setup.bat`](docs/immersa-setup.bat) (also on the website) and double-click it. It installs Git, downloads Immersa to `%USERPROFILE%\Immersa`, runs the installer below, adds a desktop shortcut and starts Immersa. In PowerShell the same thing is:
 
 ```
-powershell -ExecutionPolicy Bypass -c "irm https://drag-gamestudio.github.io/immersa/setup.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/Drag-GameStudio/immersa/main/docs/setup.ps1 | iex"
 ```
 
 **By hand:**
@@ -103,6 +103,12 @@ powershell -ExecutionPolicy Bypass -c "irm https://drag-gamestudio.github.io/imm
    Restart the PC if it asks (after WSL / Docker were installed).
 3. Sign in to Claude Code once: a window opens by itself, so sign in with your Claude account there.
    Docker needs **no** sign-in: when Docker Desktop opens the first time, accept the terms and press **Skip**.
+
+Everything Immersa needs for Python goes into a private environment, the `.venv` folder inside the Immersa folder. Nothing is installed into your system Python.
+
+## Uninstall
+
+Run **`uninstall.bat`** in the Immersa folder and type `YES`. It removes Immersa (program, `.venv`, chats, saved keys, desktop shortcut, firewall rule) and **only the programs the Immersa installer added** (it keeps a record in `.immersa-install.json`). Python, Git, Node.js, Docker or Claude Code that were already on your PC before Immersa are not touched. Your projects folder and your servers are never deleted.
 
 ## Run
 
@@ -151,6 +157,7 @@ npm run build      # → ../web/app
 ```
 launcher.py          starts and watches the services
 install.bat/.ps1     one-time installer
+uninstall.bat/.ps1   removes Immersa and only what the installer added
 start.bat/.ps1       starter
 services/
   gateway/           network entry, PIN, UI, API proxy, event stream
@@ -162,7 +169,7 @@ shared/              config and helpers used by all services
 tools/               immersa-devops: the command Claude uses for deploy operations
 web-src/             UI source (React, Three.js / WebXR)
 web/                 built UI served by the gateway
-docs/                website (GitHub Pages), one-click setup, images for this README
+docs/                website (static, host it anywhere), one-click setup, images for this README
 ```
 
 ## Where your data lives (never committed)

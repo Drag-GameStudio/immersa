@@ -10,13 +10,17 @@ node_modules/
 .env
 .env.*
 !.env.example
-certs/
+/certs/
 
-# User data: database, projects, chats, logs
-data/
-logs/
-specs/
-projects/
+# User data: database, projects, chats, logs.
+# The leading slash matters: "projects/" without it would also hide the source folder services/projects/.
+/data/
+/logs/
+/specs/
+/projects/
+
+# Install record (what the installer added to this PC, used by uninstall.bat)
+/.immersa-install.json
 
 # Leftovers
 _to_delete/

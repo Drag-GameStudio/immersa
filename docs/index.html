@@ -170,7 +170,7 @@ code.i{font:13px ui-monospace,Consolas,monospace;background:rgba(255,255,255,.07
     <div class="cta-note">One file: it downloads Immersa, installs everything it needs and starts it. Windows 10/11.</div>
     <div class="cmd">
       <label for="cmd">Or paste this into PowerShell</label>
-      <div class="box"><code id="cmd">powershell -ExecutionPolicy Bypass -c "irm <b>https://drag-gamestudio.github.io/immersa/setup.ps1</b> | iex"</code>
+      <div class="box"><code id="cmd">powershell -ExecutionPolicy Bypass -c "irm <b>https://raw.githubusercontent.com/Drag-GameStudio/immersa/main/docs/setup.ps1</b> | iex"</code>
         <button class="btn sec small" id="copy" type="button"><svg><use href="#i-copy"/></svg><span>Copy</span></button></div>
     </div>
     <div class="window">
@@ -262,6 +262,7 @@ code.i{font:13px ui-monospace,Consolas,monospace;background:rgba(255,255,255,.07
   <details><summary>Where do my projects and keys live?</summary><p>On your PC only. The database, chats, keys and server credentials are never committed to Git and never sent anywhere except the server you deploy to.</p></details>
   <details><summary>Can Claude break my server?</summary><p>Server actions go through a guarded command that allows only safe operations on the current project, and only when you asked for a deploy. You see what changed before shipping, and a failed update rolls back automatically.</p></details>
   <details><summary>Does it work with an existing project?</summary><p>Yes. Import a folder, even read-only, and Immersa maps its services, routes, imports and logic so you can find your way around fast.</p></details>
+  <details><summary>How do I remove Immersa?</summary><p>Run <code>uninstall.bat</code> in the Immersa folder. It removes Immersa and only the programs its installer added. Anything that was already on your PC stays, and your projects and servers are never deleted. Python packages live in a private <code>.venv</code> inside the Immersa folder, never in your system Python.</p></details>
   <details><summary>Mac or Linux?</summary><p>The one-click setup is for Windows. The code is Python and web, and other systems are on the roadmap.</p></details>
 </div></section>
 
