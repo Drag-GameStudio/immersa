@@ -366,13 +366,21 @@ async def publish_site(run, pid: str, port: int) -> str:
 
 
 async def take_down(pid: str) -> str:
+    """Stop the app and switch its HTTPS address off. Files, images and data stay (Start brings it back)."""
     s = state()
     if not s.get("ip") or pid not in (s.get("ports") or {}):
         return "this project is not running on the server"
-    code, out = await ssh(None, compose_cmd(pid, s["ports"][pid], "down") +
-                          f" ; rm -f {home()}/vrsb-edge/sites/{pid}.caddy ; sudo docker exec vrsb-edge caddy reload "
-                          "--config /etc/caddy/Caddyfile --adapter caddyfile", timeout=180)
-    return "stopped on the server" if code == 0 else out[-300:]
+    from .hosting import project_name
+    sel = f"--filter label=com.docker.compose.project={project_name(pid)}"
+    # the exit code is the one of "down", not of the Caddy reload (a failed reload must not hide a successful stop)
+    code, out = await ssh(None, f"( {compose_cmd(pid, s['ports'][pid], 'down')} ) 2>&1 ; "
+                                f"ids=$(sudo docker ps -aq {sel}); [ -z \"$ids\" ] || sudo docker stop $ids >/dev/null 2>&1 ; "
+                                f"rm -f {home()}/vrsb-edge/sites/{pid}.caddy ; {_RELOAD} >/dev/null 2>&1 ; "
+                                f"echo __LEFT__ $(sudo docker ps -q {sel} | wc -l)", timeout=180)
+    m = re.search(r"__LEFT__ (\d+)", out)
+    if m and int(m.group(1)) == 0:
+        return "stopped on the server"
+    return "could not stop everything:\n" + out[-300:]
 
 
 _RELOAD = "sudo docker exec vrsb-edge caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile"
@@ -380,26 +388,49 @@ _RELOAD = "sudo docker exec vrsb-edge caddy reload --config /etc/caddy/Caddyfile
 
 async def cleanup(pid: str, mode: str) -> str:
     """Free space on the VM. "free": containers + images go, data volumes and uploaded files stay.
-    "delete": the project is removed from the VM completely (containers, images, volumes, files, HTTPS site)."""
-    from .hosting import _reclaimed
+    "delete": the project is removed from the VM completely (containers, images, volumes, networks, files, HTTPS site).
+    The result is CHECKED on the server: if something is still there, an error says what (it never reports a success that did not happen)."""
+    from .hosting import _reclaimed, project_name
     s = state()
     if not s.get("ip"):
         raise OracleError("No server is selected: add one in the Servers menu")
     port = (s.get("ports") or {}).get(pid, 0)
-    rmi = "all"
-    cmd = (f"( {compose_cmd(pid, port, 'down', '--remove-orphans', '--rmi', rmi, *(['-v'] if mode == 'delete' else []))} ) 2>&1 ; "
-           f"rm -f {home()}/vrsb-edge/sites/{pid}.caddy ; {_RELOAD} >/dev/null 2>&1 ; ")
-    if mode == "delete":
-        cmd += f"sudo rm -rf {home()}/apps/{pid} ; "
-    cmd += "sudo docker image prune -f 2>&1 ; sudo docker builder prune -f 2>&1 ; df -h / | tail -1"
-    code, out = await ssh(None, cmd, timeout=600, keep=2000)
-    if mode == "delete":
+    d = f"{home()}/apps/{pid}"
+    sel = f"--filter label=com.docker.compose.project={project_name(pid)}"
+    delete = mode == "delete"
+    down = compose_cmd(pid, port, "down", "--remove-orphans", "--rmi", "all", *(["-v"] if delete else []))
+    steps = [
+        # 1) the normal way (compose knows its file)
+        f"( [ -f {d}/.immersa_cache/deploy/docker-compose.yml ] && {down} ) 2>&1",
+        # 2) fallback by label: works when the deploy files are already gone or compose failed
+        f"ids=$(sudo docker ps -aq {sel}); [ -z \"$ids\" ] || sudo docker rm -f $ids 2>&1",
+    ]
+    if delete:
+        steps += [f"vols=$(sudo docker volume ls -q {sel}); [ -z \"$vols\" ] || sudo docker volume rm -f $vols 2>&1",
+                  f"nets=$(sudo docker network ls -q {sel}); [ -z \"$nets\" ] || sudo docker network rm $nets 2>&1"]
+    steps += [f"rm -f {home()}/vrsb-edge/sites/{pid}.caddy", f"{_RELOAD} >/dev/null 2>&1"]
+    if delete:
+        steps.append(f"sudo rm -rf {d} 2>&1")
+    steps += ["sudo docker image prune -f 2>&1", "sudo docker builder prune -f 2>&1", "df -h / | tail -1",
+              f"echo __LEFT__ c=$(sudo docker ps -aq {sel} | wc -l) v=$(sudo docker volume ls -q {sel} | wc -l) "
+              f"d=$([ -d {d} ] && echo 1 || echo 0)"]
+    code, out = await ssh(None, " ; ".join(steps), timeout=600, keep=2000)
+    m = re.search(r"__LEFT__ c=(\d+) v=(\d+) d=(\d)", out)
+    if not m:
+        raise OracleError("The server did not confirm the removal (no answer or the connection dropped):\n" + out[-300:])
+    c, v, dr = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    left = [x for x in (f"{c} container(s) still exist" if c else "", f"{v} data volume(s) still exist" if delete and v else "",
+                        "the app folder is still there" if delete and dr else "") if x]
+    if left:
+        raise OracleError("Could not remove everything from the server: " + "; ".join(left) + ".\n" + "\n".join(out.splitlines()[-6:]))
+    if delete:
         ports = dict(s.get("ports") or {})
         ports.pop(pid, None)
         save_state(ports=ports)
-    disk = out.strip().splitlines()[-1].split() if out.strip() else []
+    body = [l for l in out.splitlines() if not l.startswith("__LEFT__")]
+    disk = body[-1].split() if body else []
     free = f" · disk {disk[2]} used of {disk[1]}" if len(disk) >= 4 else ""
-    what = "containers and images removed, data kept" if mode == "free" else "project removed from the server"
+    what = "containers and images removed, data kept" if mode == "free" else "everything removed from the server (containers, images, data, files, HTTPS address)"
     return f"{what} · freed {_reclaimed(out)}{free}"
 
 
