@@ -509,7 +509,7 @@ button.mini.bad { background: rgba(255, 69, 58, .2) !important; color: var(--bad
 .ptile:hover .pt-del, .pt-del:focus-visible { opacity: 1; transform: none; }
 .pt-del:hover { background: rgba(255,69,58,.22); }
 .pt-del:disabled { display: none; }
-.pt-ren { right: 48px; color: #9fb3c8; }
+.ptile .pt-del.pt-ren { right: 48px; color: #9fb3c8; }
 .pt-ren:hover { background: rgba(10,132,255,.25); color: #fff; }
 .rn-input { width: 100%; padding: 11px 14px; font-size: 16px; border-radius: 10px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.06); color: inherit; outline: none; }
 .rn-input:focus { border-color: #0a84ff; }
