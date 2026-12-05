@@ -6,7 +6,7 @@ import { ChatPanel, DetailsPanel, EndpointsPanel, WarningsPanel, useWarningToast
 import { Bare, StopBtn, UiProvider, useUi } from './ui.jsx';
 import { OptimizeView } from './Optimize.jsx';
 import { AppSettings, ServersView, CodeView, DevopsView, HubView, LogicView, WorldNav, WorldStage } from './worlds.jsx';
-import { Gear, Home, Mic, Terminal, Visor } from './icons.jsx';
+import { Gear, Home, Mic, Terminal, Visor, Wifi } from './icons.jsx';
 
 const { state } = C;
 
@@ -105,6 +105,8 @@ function Shell() {
       C.on('error', e => toast('Error', e.message, '#ff7b72')),
       C.on('askKey', ({ name, why }) => setModal(<AppSettings tab="keys" focus={name} why={why} onRoot={() => setModal(<Settings />)} />)),
       C.on('alert', a => toast(a.level === 'ok' ? 'Back to normal' : 'Server alert', a.text, a.level === 'ok' ? '#3fb950' : '#ff9f0a')),
+      // window version (no console): show the headset address once on the very first start
+      C.on('info', i => { try { if (window.pywebview && i.rootChosen && i.pin && !localStorage.getItem('immersa-hs-shown')) { localStorage.setItem('immersa-hs-shown', '1'); setTimeout(() => setModal(<HeadsetModal />), 900); } } catch { /* storage blocked */ } }),
       C.on('info', i => { if (!i.rootChosen && i.pin && !sessionStorage.getItem('vrsb-asked-root')) { sessionStorage.setItem('vrsb-asked-root', '1'); setTimeout(() => setModal(<Settings first />), 600); } }),
       C.on('project', (p, switched) => {
         document.title = `${p.title} — Immersa`;
@@ -196,6 +198,39 @@ function ChatFab() {
   );
 }
 
+// How to open Immersa in the VR headset: the address (this PC in the local network) and the PIN. With the window version of the
+// app there is no console that prints them, so they live here.
+function HeadsetModal() {
+  const { closeModal } = useUi();
+  const [info, setInfo] = useState(state.info);
+  useEffect(() => { C.api('/api/info').then(setInfo).catch(() => {}); }, []);
+  const ips = info?.ips || [], port = info?.httpPort || 8080, sport = info?.httpsPort || 8443;
+  const urls = ips.map(ip => `http://${ip}:${port}`);
+  const copy = (t, e) => { navigator.clipboard.writeText(t); const b = e.currentTarget, o = b.textContent; b.textContent = 'Copied ✓'; setTimeout(() => { b.textContent = o; }, 1400); };
+  return (
+    <>
+      <h3 style={{ marginTop: 0 }}>Open Immersa in the VR headset</h3>
+      <p className="muted" style={{ marginTop: 0 }}>Put the headset on the same Wi-Fi as this PC, open its browser and type the address below. Then enter the PIN.</p>
+      {urls.length ? urls.map(u => (
+        <div key={u} className="row" style={{ alignItems: 'center', gap: 8, margin: '8px 0' }}>
+          <code className="hs-url" style={{ flex: 1, fontSize: 18, padding: '9px 12px', background: '#0a0e14', borderRadius: 10 }}>{u}</code>
+          <button onClick={e => copy(u, e)}>Copy</button>
+        </div>
+      )) : <p className="muted">No network address found. Connect this PC to Wi-Fi or a cable and open this window again.</p>}
+      <div style={{ margin: '14px 0 4px', color: 'var(--mut, #8b949e)', fontSize: 13 }}>PIN</div>
+      <div className="row" style={{ alignItems: 'center', gap: 8 }}>
+        <code style={{ flex: 1, fontSize: 30, letterSpacing: 8, textAlign: 'center', padding: '8px 12px', background: '#0a0e14', borderRadius: 10 }}>{info?.pin || '——'}</code>
+        {info?.pin && <button onClick={e => copy(info.pin, e)}>Copy</button>}
+      </div>
+      <p className="muted" style={{ fontSize: 13, marginBottom: 6 }}>
+        If the page does not open: the first time Windows may ask to allow Immersa in the firewall (choose “Private networks”), or run the installer with “requirements” ticked (it opens ports {port} and {sport}).
+        If the headset says the connection is not secure or VR mode does not start, use <code>https://{ips[0] || 'PC-address'}:{sport}</code> and accept the warning once.
+      </p>
+      <div className="row"><button className="pri" onClick={closeModal}>Done</button></div>
+    </>
+  );
+}
+
 function TopBar() {
   useCoreEvents('project', 'busy', 'connection', 'world', 'rec');
   const { toast, setModal } = useUi();
@@ -231,6 +266,7 @@ function TopBar() {
       {state.project && state.world !== 'hub' && <button className="proj-pill" onClick={() => C.setWorld('hub')} title="Switch project">{state.project.title}</button>}
       {state.project && <button className={'roundbtn' + (C.recording() ? ' rec' : '')} title="Talk to Claude" onClick={mic}>{stt ? '…' : <Mic />}</button>}
       <button className="roundbtn" title="Settings" onClick={() => setModal(<AppSettings onRoot={() => setModal(<Settings />)} />)}><Gear /></button>
+      <button className="roundbtn" title="Open in VR headset: address and PIN" onClick={() => setModal(<HeadsetModal />)}><Wifi /></button>
       <a href="/vr" title="Open VR"><button className="roundbtn" title="Open VR"><Visor /></button></a>
       <div id="conn" className={state.connected ? 'ok' : ''} title={state.connected ? 'Connected' : 'No connection to the server'} />
     </div>
@@ -244,7 +280,7 @@ function PinModal({ onDone }) {
     <>
       <img src="/logo.svg" alt="Immersa" width="48" height="48" style={{ display: 'block', margin: '0 auto 12px', borderRadius: 11 }} />
       <h3 style={{ marginTop: 0, textAlign: 'center' }}>Enter PIN</h3>
-      <p className="muted">The PIN is shown in the server window on your PC.</p>
+      <p className="muted">The PIN is in Immersa on your PC: the headset button (top right), or in the server console.</p>
       <input autoFocus inputMode="numeric" maxLength={6} value={pin} onChange={e => setPin(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') go(); }}
         style={{ width: '100%', fontSize: 22, letterSpacing: 6, textAlign: 'center' }} />
       <p style={{ color: '#ff7b72' }}>{err}</p>
