@@ -95,6 +95,35 @@ def _think(edits: str, level: str | None) -> dict:
     return {"MAX_THINKING_TOKENS": cap} if cap else {}
 
 
+_AUTH_MARKS = ("failed to authenticate", "oauth session expired", "could not be refreshed", "please run /login", "invalid api key", "authentication_error",
+               "not logged in", "credit balance is too low")
+_login_at = 0.0
+
+
+def is_auth_error(text: str) -> bool:
+    t = (text or "").lower()
+    return any(m in t for m in _AUTH_MARKS)
+
+
+def open_claude_login() -> bool:
+    """Opens a console window with the Claude sign-in (the browser opens; the user taps Allow). At most once per 2 minutes."""
+    global _login_at
+    if time.time() - _login_at < 120:
+        return False
+    _login_at = time.time()
+    exe = shutil.which(CLAUDE_CMD) or CLAUDE_CMD
+    cmd = subprocess.list2cmdline([exe, "auth", "login"])
+    try:
+        if IS_WIN:
+            subprocess.Popen(f'start "Claude sign-in" cmd /k {cmd}', shell=True)
+        else:
+            subprocess.Popen(["sh", "-c", cmd])
+        return True
+    except OSError:
+        return False
+
+
+
 async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, model: str | None = None, session: bool = True,
                      cwd: str | None = None, tools: list[str] | None = None, env: dict | None = None, level: str | None = None,
                      _retried: bool = False) -> str:
@@ -217,6 +246,8 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
                     bad_model = True
                 elif is_err:
                     await act("error", f"❌ {ev.get('subtype') or 'error'}: {result[:300]}")
+                    if is_auth_error(result) and await asyncio.to_thread(open_claude_login):
+                        await act("info", "🔑 Claude is signed out — the sign-in window is open. Finish it in the browser, then ask again.")
                 else:
                     await act("done", f"✓ {title} — {round((ev.get('duration_ms') or 0) / 1000)} s")
         code = await asyncio.to_thread(proc.wait)
