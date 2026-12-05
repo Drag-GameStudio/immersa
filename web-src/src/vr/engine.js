@@ -158,7 +158,7 @@ let savedLayout = JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}');
 const DEFAULTS = { // угол (рад, минус — слева), дистанция, высота шапки
   dock: [0, 0.7, 1.0], details: [0.62, 0.85, 1.45], chat: [-0.62, 0.85, 1.45], code: [0.62, 0.85, 1.45], console: [-1.3, 0.95, 1.42],
   history: [-2.5, 1.0, 1.45], prompt: [0.55, 0.78, 1.35], import: [0, 0.8, 1.2],
-  logic: [0.62, 0.85, 1.45], devopsw: [0.62, 0.85, 1.45], menu_hub: [1.15, 0.9, 1.35], menu_arch: [1.15, 0.9, 1.35], menu_logic: [1.15, 0.9, 1.35], menu_code: [1.15, 0.9, 1.35], menu_devops: [0.55, 0.85, 1.5], warnings: [0.68 + 0.55, 0.9, 1.45], endpoints: [1.85, 0.95, 1.45], sim: [2.45, 1.0, 1.45],
+  logic: [0.62, 0.85, 1.45], devopsw: [0.62, 0.85, 1.45], menu_hub: [1.15, 0.9, 1.35], menu_arch: [1.15, 0.9, 1.35], menu_logic: [1.15, 0.9, 1.35], menu_code: [1.15, 0.9, 1.35], menu_devops: [0, 1.5, 2.0], warnings: [0.68 + 0.55, 0.9, 1.45], endpoints: [1.85, 0.95, 1.45], sim: [2.45, 1.0, 1.45],
 };
 function headPos() { const p = V(); camera.getWorldPosition(p); if (!renderer.xr.isPresenting) p.set(0, 1.6, 0); return p; }
 
@@ -711,7 +711,7 @@ const importW = new Win('import', 'Import project', '📥', { w: 0.6, maxH: 0.75
 const logicW = new Win('logic', 'Module', '🧠', { w: 0.6, maxH: 0.85, onClick: handle, world: 'logic', when: () => !!logicMod });
 const devopsW = new Win('devopsw', 'Load test', '⚡', { w: 0.54, maxH: 0.8, onClick: handle, world: 'devops', when: () => false });
 const menuWs = Object.fromEntries([['hub', 'Home', '◎'], ['arch', 'Architecture', '1'], ['logic', 'Logic', '2'], ['code', 'Code', '3']].map(([w, t, i]) => [w, new Win('menu_' + w, t + ' · menu', i, { w: 0.46, maxH: 0.6, onClick: handle, world: w })]));
-const devopsM = new Win('menu_devops', 'DevOps', '4', { w: 0.74, maxH: 0.95, onClick: handle, world: 'devops' });
+const devopsM = new Win('menu_devops', 'DevOps', '4', { w: 1.4, maxH: 1.35, onClick: handle, world: 'devops' });
 menusReady = true;
 const codeW = new Win('code', 'Project files', '🗂', { w: 0.62, maxH: 0.9, onClick: handle, world: 'code' });
 // старые имена ведут в общие инспекторы: каждое окно показывает только свою вкладку
@@ -731,7 +731,7 @@ W3 = createWorlds({ C, state, groups: worldGroups, canvasPlane, solid, FONT, rre
   newProject: async () => { selectedId = null; C.sim.running = false; await C.newProject(); goWorld('arch'); setStatus('New project. Press “Talk” and describe your idea — Claude will show a plan first.', '#79b8ff'); },
   openImport: () => { importW.hidden = false; renderImport(); },
   run: kind => handle('run:' + kind),
-  chooseTier: id => { devTier = true; handle('tier:' + id); },
+  chooseTier: () => {},
   showModule: mod => { logicMod = mod?.id || null; renderLogicW(); if (logicW.collapsed) { logicW.collapsed = false; logicW.dirty = true; } },
   showFile: i => { codeTab = i == null ? 'tree' : 'file'; openFile(i); },
 });

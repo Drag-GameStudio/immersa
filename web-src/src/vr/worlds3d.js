@@ -224,57 +224,8 @@ export function createWorlds(X) {
       towers.splice(0).forEach(o => { G.remove(o); o.traverse(x => { x.geometry?.dispose(); x.material?.dispose?.(); }); });
     }
     const TCOL = { min: '#3fb950', mid: '#58a6ff', max: '#ffb547' };
-    function rebuild() {
-      clear();
-      const dv = C.devops(), b = C.board(), tiers = dv?.tiers || [];
-      const refresh = new Tile(G, 0.36, 0.075, (c, W, H) => { c.font = FONT(28, true); c.fillStyle = '#e6f6ff'; c.textAlign = 'center';
-        c.fillText(tiers.length ? 'Refresh prices' : 'Find current prices', W / 2, H / 2 + 10); c.textAlign = 'left'; },
-      { color: '#3fb950', onClick: b.cards.length ? () => X.run('devops') : null, px: 512, delay: 0.4 });
-      place(refresh.mesh, 0, 1.7, 0.62); tiles.push(refresh);
-      if (!tiers.length) {
-        const t = new Tile(G, 0.7, 0.2, (c, W) => { c.textAlign = 'center'; c.font = FONT(44); c.fillText('💰', W / 2, 66);
-          lines(c, 'Claude will look up current hosting plans and price three tiers: free, standard and scale.', 40, 112, W - 80, 30, 2, FONT(23), '#c9d1d9'); c.textAlign = 'left'; },
-        { color: '#3fb950', px: 768 });
-        place(t.mesh, 0, 1.8, 1.5); tiles.push(t); return;
-      }
-      const maxUsd = Math.max(1, ...tiers.map(t => t.monthlyUsd || 0));
-      tiers.forEach((tr, i) => {
-        const col = TCOL[tr.id] || HUD, a = (i - (tiers.length - 1) / 2) * 0.6, on = b.activeSetup === tr.id;
-        const t = new Tile(G, 0.52, 0.86, (c, W, H) => {
-          c.font = FONT(21, true); c.fillStyle = '#93a4b8'; c.fillText((tr.title || tr.id).toUpperCase(), 26, 52);
-          if (on) { c.textAlign = 'right'; c.fillStyle = HUD; c.fillText('✓ SELECTED', W - 26, 52); c.textAlign = 'left'; }
-          c.font = FONT(82, true); c.fillStyle = col; c.shadowColor = col; c.shadowBlur = 24; c.fillText(money(tr.monthlyUsd), 24, 140); c.shadowBlur = 0;
-          const pw = c.measureText(money(tr.monthlyUsd)).width; c.font = FONT(24); c.fillStyle = '#6e7f99'; c.fillText('/mo', 34 + pw, 140);
-          rrect(c, 26, 160, W - 52, 6, 3, '#16222f'); rrect(c, 26, 160, Math.max(8, (W - 52) * (tr.monthlyUsd || 0) / maxUsd), 6, 3, col);
-          const perf = [[tr.users || '—', 'users'], [tr.rps ?? '—', 'req/s'], [tr.p95Ms ? `${tr.p95Ms} ms` : '—', 'p95 latency'], [tr.uptime || '—', 'uptime']];
-          perf.forEach(([v, k], j) => { const x = 26 + (j % 2) * ((W - 52) / 2 + 4), y = 186 + Math.floor(j / 2) * 70;
-            rrect(c, x, y, (W - 52) / 2 - 4, 62, 10, '#0c1520', '#1a2736', 2);
-            lines(c, String(v), x + 12, y + 30, (W - 52) / 2 - 28, 24, 1, FONT(22, true), '#e6edf3'); c.font = FONT(16); c.fillStyle = '#6e7f99'; c.fillText(k, x + 12, y + 52); });
-          let y = 340;
-          for (const s of (tr.services || []).slice(0, 8)) {
-            rrect(c, 26, y, W - 52, 56, 10, '#0c1520', '#172433', 2);
-            c.fillStyle = C.COLORS[C.cardById(s.card)?.category] || '#30363d'; c.fillRect(34, y + 10, 6, 36);
-            lines(c, `${s.provider} ${s.plan || ''}`, 52, y + 25, W - 200, 22, 1, FONT(21, true), '#e6edf3');
-            lines(c, `${C.cardName(s.card)}${s.limits ? ' · ' + s.limits : ''}`, 52, y + 46, W - 200, 20, 1, FONT(16), '#6e7f99');
-            c.font = FONT(22, true); c.fillStyle = '#e6edf3'; c.textAlign = 'right'; c.fillText(money(s.priceUsd), W - 40, y + 36); c.textAlign = 'left';
-            y += 64;
-          }
-          (tr.notes || []).slice(0, 3).forEach(nt => { y += lines(c, '• ' + nt, 30, y + 22, W - 60, 24, 2, FONT(18), '#93a4b8') * 24 + 4; });
-          c.font = FONT(20, true); c.fillStyle = on ? HUD : '#6e8fa9'; c.textAlign = 'center'; c.fillText(on ? 'This tier goes into the build prompt' : 'Tap to choose this tier', W / 2, H - 26); c.textAlign = 'left';
-        }, { color: col, delay: i * 0.12, onClick: () => X.chooseTier(tr.id), px: 768 });
-        t.sel = on; t.redraw(); place(t.mesh, a, 1.9, 1.55); tiles.push(t);
-        // башня цены: высота ~ log(цена)
-        const hgt = 0.08 + 0.9 * Math.log10(1 + (tr.monthlyUsd || 0)) / Math.log10(1 + Math.max(10, maxUsd));
-        const tw = new THREE.Group(); place(tw, a, 1.9, 0);
-        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, hgt, 32, 1, true), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.18, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-        cyl.position.y = hgt / 2; tw.add(cyl);
-        const ring = new THREE.Mesh(new THREE.RingGeometry(0.15, 0.17, 48), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
-        ring.rotation.x = -Math.PI / 2; ring.position.y = 0.01; tw.add(ring);
-        const top = new THREE.Mesh(new THREE.RingGeometry(0.0, 0.11, 32), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
-        top.rotation.x = -Math.PI / 2; top.position.y = hgt; tw.add(top);
-        tw.userData = { cyl, ring, top, hgt, t: -i * 0.15 }; cyl.scale.y = 0.001; G.add(tw); towers.push(tw);
-      });
-    }
+    // The price tiers are gone (the PC DevOps has none): this world is the big DevOps panel, drawn as a window by engine.js.
+    function rebuild() { clear(); }
     function update(dt, time) {
       tiles.forEach(t => t.update(dt, time));
       towers.forEach((tw, i) => {
