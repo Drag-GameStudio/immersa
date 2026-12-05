@@ -89,7 +89,8 @@ HOME = Path.home()
 
 HTTP_PORT = int(os.getenv("HTTP_PORT", "8080"))
 HTTPS_PORT = int(os.getenv("PORT", "8443"))
-PORTS = {"gateway": HTTP_PORT, "projects": 8101, "agent": 8102, "vcs": 8103, "speech": 8104}
+_OFF = int(os.getenv("IMMERSA_PORT_OFFSET", "0"))  # tests / a second copy next to a running Immersa: shifts the internal service ports
+PORTS = {"gateway": HTTP_PORT, "projects": 8101 + _OFF, "agent": 8102 + _OFF, "vcs": 8103 + _OFF, "speech": 8104 + _OFF}
 
 
 def service_url(name: str) -> str:
