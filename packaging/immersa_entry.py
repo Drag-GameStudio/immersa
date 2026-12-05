@@ -66,7 +66,12 @@ def main() -> None:
         runpy.run_path(a[0], run_name="__main__")
     else:
         import launcher
-        launcher.main()
+        try:
+            launcher.main()
+        finally:
+            launcher.drain()
+            sys.stdout.flush()
+            os._exit(0)
 
 
 if __name__ == "__main__":

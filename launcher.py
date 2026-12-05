@@ -68,9 +68,19 @@ def _console_writer() -> None:
             print(s, flush=True)
         except Exception:
             pass
+        finally:
+            console_q.task_done()
 
 
 threading.Thread(target=_console_writer, daemon=True).start()
+
+
+def drain(timeout: float = 3.0) -> None:
+    """Wait until everything is printed. Without this, ending the program while the writer thread is printing
+    crashes Python ("Fatal Python error: _enter_buffered_busy") - seen when Immersa was already running."""
+    end = time.time() + timeout
+    while console_q.unfinished_tasks and time.time() < end:
+        time.sleep(0.02)
 
 
 def out(name: str, line: str) -> None:
@@ -154,6 +164,16 @@ def port_busy(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+def hold() -> None:
+    """Double-clicked Immersa.exe: keep the window open so the message can be read."""
+    drain()
+    if FROZEN and sys.stdin and sys.stdin.isatty():
+        try:
+            input("\nPress Enter to close this window...")
+        except Exception:
+            pass
+
+
 def main() -> None:
     missing = [] if FROZEN else [n for n in ORDER if not (ROOT / "services" / n / "__main__.py").exists()]
     if missing:
@@ -165,11 +185,13 @@ def main() -> None:
         out("launcher", "Immersa is ALREADY RUNNING in another window — no need to start it twice.")
         banner()
         out("launcher", "To restart, close that window and run start.bat again.")
+        hold()
         return
     busy = [f"{n}:{PORTS[n]}" for n in ORDER if port_busy(PORTS[n])]
     if busy:
         out("launcher", "PORTS ARE BUSY (another program): " + ", ".join(busy))
         out("launcher", "Close the old server window (or restart the PC) and run start.bat again.")
+        hold()
         return
     out("launcher", "starting services: " + ", ".join(f"{n}:{PORTS[n]}" for n in ORDER))
     for n in ORDER:
@@ -235,4 +257,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    finally:
+        drain()
+        sys.stdout.flush()
+        os._exit(0)
