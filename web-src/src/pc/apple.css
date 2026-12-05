@@ -583,3 +583,12 @@ button.mini.bad { background: rgba(255, 69, 58, .2) !important; color: var(--bad
 .ld img{width:30px;height:30px}
 .ld-s{display:inline-flex;padding:0;gap:6px}.ld-s img{width:16px;height:16px}
 .spin,.lt-spin{border:0!important;border-radius:0!important;background:url(/loader.svg) center/contain no-repeat!important;animation:none!important;width:16px!important;height:16px!important}
+
+.set-tabs{display:flex;gap:4px;margin:-4px 0 14px;border-bottom:1px solid rgba(255,255,255,.08)}
+.set-tabs button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;padding:6px 12px;color:var(--muted,#8b949e)}
+.set-tabs button.on{color:var(--text,#e6edf3);border-bottom-color:#8b7bff}
+.key-card{border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:12px 14px;margin-bottom:10px}
+.key-card.focus{border-color:#8b7bff;box-shadow:0 0 0 3px rgba(139,123,255,.18);animation:keyIn .6s ease}
+.key-why{font-size:12px;color:#c8bfff;margin-bottom:8px}
+.key-card .chip.ok{color:#3fb950}.key-card .chip.warn{color:#d29922}
+@keyframes keyIn{0%{box-shadow:0 0 0 0 rgba(139,123,255,.6)}100%{box-shadow:0 0 0 3px rgba(139,123,255,.18)}}

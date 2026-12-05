@@ -35,6 +35,7 @@ function Shell() {
     const offs = [
       C.on('needPin', () => { window.__splash?.(); setModal(<PinModal onDone={() => { closeModal(); boot(); }} />); }),
       C.on('error', e => toast('Error', e.message, '#ff7b72')),
+      C.on('askKey', ({ name, why }) => setModal(<AppSettings tab="keys" focus={name} why={why} onRoot={() => setModal(<Settings />)} />)),
       C.on('alert', a => toast(a.level === 'ok' ? 'Back to normal' : 'Server alert', a.text, a.level === 'ok' ? '#3fb950' : '#ff9f0a')),
       C.on('info', i => { if (!i.rootChosen && i.pin && !sessionStorage.getItem('vrsb-asked-root')) { sessionStorage.setItem('vrsb-asked-root', '1'); setTimeout(() => setModal(<Settings first />), 600); } }),
       C.on('project', (p, switched) => {
@@ -133,11 +134,18 @@ function TopBar() {
   const [stt, setStt] = useState(false);
   const mic = async () => {
     try {
-      if (!C.recording()) { await C.startRec(); return; }
+      if (!C.recording()) {
+        const need = C.missingKey('voice');
+        if (need) { C.askKey(need.name, 'Voice input needs this key. Paste it once — it works right away, no restart.'); return; }
+        await C.startRec(); return;
+      }
       const { b64, seconds } = C.stopRec(); if (seconds < 0.6) return;
       setStt(true); C.setChatOpen(true);
       await C.sendChat({ audio: b64 });
-    } catch (e) { toast('Microphone', e.message, '#ff7b72'); }
+    } catch (e) {
+      if (/gemini|settings → keys/i.test(e.message)) { const k = (state.keys || []).find(x => x.feature === 'voice'); if (k) { C.askKey(k.name, 'Voice input needs this key. Paste it once — it works right away, no restart.'); return; } }
+      toast('Microphone', e.message, '#ff7b72');
+    }
     finally { setStt(false); }
   };
   useEffect(() => {

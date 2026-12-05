@@ -334,13 +334,18 @@ function ImportModal() {
   );
 }
 
-export function AppSettings({ onRoot }) {
+export function AppSettings({ onRoot, tab: tab0 = 'general', focus = null, why = '' }) {
   useCoreEvents('settings');
   const { closeModal } = useUi();
+  const [tab, setTab] = useState(tab0);
   const s = state.settings, i = state.info;
   return (
     <>
       <h3 style={{ marginTop: 0 }}>Settings</h3>
+      <div className="set-tabs">
+        {[['general', 'General'], ['keys', 'Keys']].map(([id, n]) => <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{n}{id === 'keys' && (state.keys || []).some(k => !k.set) ? <span className="tab-dot" /> : null}</button>)}
+      </div>
+      {tab === 'keys' ? <KeysPanel focus={focus} why={why} /> : <>
       <label className="switch-row">
         <span><b>Read Claude’s short replies aloud</b><br /><small className="muted">Short replies (up to ~2–3 sentences) and new plans are spoken. Set separately on PC and headset.</small></span>
         <Switch on={s.voice} set={v => C.setSetting('voice', v)} />
@@ -353,7 +358,56 @@ export function AppSettings({ onRoot }) {
         <span style={{ flex: 1 }} />
         <button className="pri" onClick={closeModal}>Done</button>
       </div>
+      </>}
     </>
+  );
+}
+
+// Settings → Keys: every key Immersa can use, in one place. Saved into .env on this PC, works without a restart.
+function KeysPanel({ focus, why }) {
+  useCoreEvents('keys');
+  const { closeModal, toast } = useUi();
+  useEffect(() => { C.loadKeys(); }, []);
+  const keys = state.keys;
+  if (!keys) return <Loader />;
+  return (
+    <>
+      <p className="muted small" style={{ marginTop: 0 }}>Keys are stored only on this PC (in <code>.env</code>), never in Git or the chat. Claude itself needs no key — it runs on your Claude subscription.</p>
+      {keys.map(k => <KeyRow key={k.name} k={k} focus={focus === k.name} why={focus === k.name ? why : ''} toast={toast} />)}
+      <div className="row" style={{ marginTop: 10 }}><span style={{ flex: 1 }} /><button className="pri" onClick={closeModal}>Done</button></div>
+    </>
+  );
+}
+
+function KeyRow({ k, focus, why, toast }) {
+  const [v, setV] = useState(''), [busy, setBusy] = useState(false), [res, setRes] = useState(null);
+  const ref = useRef(null);
+  useEffect(() => { if (focus) setTimeout(() => ref.current?.focus(), 80); }, [focus]);
+  const save = async () => {
+    setBusy(true); setRes(null);
+    try { await C.saveKey(k.name, v.trim()); setV(''); const r = v.trim() ? await C.checkKey(k.name) : { ok: true, text: 'Removed' }; setRes(r); if (r.ok) toast('Keys', `${k.title}: ${r.text}`, '#3fb950'); }
+    catch (e) { setRes({ ok: false, text: e.message }); } finally { setBusy(false); }
+  };
+  return (
+    <div className={'key-card' + (focus ? ' focus' : '')}>
+      {why && <div className="key-why">{why}</div>}
+      <div className="row" style={{ gap: 8 }}>
+        <b>{k.title}</b>
+        <span className={'chip ' + (k.set ? 'ok' : 'warn')}>{k.set ? `saved ${k.hint}` : 'not set'}</span>
+        {k.free && <span className="chip">free</span>}
+        <span style={{ flex: 1 }} />
+        <a href={k.url} target="_blank" rel="noreferrer" className="small">Get a key ↗</a>
+      </div>
+      <div className="muted small" style={{ margin: '4px 0 8px' }}>{k.use}</div>
+      <div className="row" style={{ gap: 8 }}>
+        <input ref={ref} type="password" autoComplete="off" spellCheck={false} placeholder={k.set ? 'Paste a new key to replace' : 'Paste the key here'} value={v}
+          onChange={e => setV(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && v.trim()) save(); }} style={{ flex: 1 }} />
+        <button className="pri" disabled={busy || !v.trim()} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
+        {k.set && !v && <button disabled={busy} onClick={async () => { setBusy(true); setRes(await C.checkKey(k.name).catch(e => ({ ok: false, text: e.message }))); setBusy(false); }}>Check</button>}
+        {k.set && !v && <button className="ghost-btn" disabled={busy} onClick={() => { if (confirm(`Remove the ${k.title} key from this PC?`)) { setV(''); C.saveKey(k.name, '').then(() => setRes({ ok: true, text: 'Removed' })); } }}>Remove</button>}
+      </div>
+      {res && <div className="small" style={{ marginTop: 6, color: res.ok ? '#3fb950' : '#ff7b72' }}>{res.ok ? '✓ ' : '✕ '}{res.text}</div>}
+    </div>
   );
 }
 

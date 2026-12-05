@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from shared.app import AppError, make_app
 import httpx
 
-from shared.config import GEMINI_API_KEY, STT_MODELS, TTS_MODELS, TTS_VOICE
+from shared.config import STT_MODELS, TTS_MODELS, TTS_VOICE, env_value
 
 app = make_app("speech")
 _http = httpx.AsyncClient(timeout=60.0)  # отдельный клиент: внутренний токен наружу не уходит
@@ -19,19 +19,20 @@ class SttIn(BaseModel):
 
 @app.get("/info")
 async def info():
-    return {"provider": "gemini", "model": STT_MODELS[0] if STT_MODELS else None, "ready": bool(GEMINI_API_KEY)}
+    return {"provider": "gemini", "model": STT_MODELS[0] if STT_MODELS else None, "ready": bool(env_value("GEMINI_API_KEY"))}
 
 
 @app.post("/stt")
 async def stt(b: SttIn):
-    if not GEMINI_API_KEY:
-        raise AppError(400, "Voice needs GEMINI_API_KEY in .env (or type on the PC)")
+    key = env_value("GEMINI_API_KEY")
+    if not key:
+        raise AppError(400, "Voice needs a Gemini key: Settings → Keys (or type on the PC)")
     last = "Speech-to-text unavailable"
     for model in STT_MODELS:
         try:
             r = await _http.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                headers={"x-goog-api-key": GEMINI_API_KEY},
+                headers={"x-goog-api-key": key},
                 json={"contents": [{"role": "user", "parts": [{"text": PROMPT}, {"inlineData": {"mimeType": "audio/wav", "data": b.audio}}]}],
                       "generationConfig": {"temperature": 0}},
                 timeout=60.0)
@@ -72,8 +73,9 @@ async def tts(b: TtsIn):
     text = " ".join(b.text.split())[:600]
     if not text:
         raise AppError(400, "Empty text")
-    if not GEMINI_API_KEY:
-        raise AppError(400, "No GEMINI_API_KEY")
+    key = env_value("GEMINI_API_KEY")
+    if not key:
+        raise AppError(400, "No Gemini key: Settings → Keys")
     key = hashlib.sha1(text.encode()).hexdigest()
     if key in _tts_cache:
         return {"audio": _tts_cache[key], "cached": True}
@@ -84,7 +86,7 @@ async def tts(b: TtsIn):
         try:
             r = await _http.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                headers={"x-goog-api-key": GEMINI_API_KEY},
+                headers={"x-goog-api-key": key},
                 json={"contents": [{"role": "user", "parts": [{"text": f"Say this calmly and warmly, in the language it is written in: {text}"}]}],
                       "generationConfig": {"responseModalities": ["AUDIO"],
                                            "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": TTS_VOICE}}}}},

@@ -28,6 +28,49 @@ def _load_env() -> None:
 
 _load_env()
 
+
+# ---------------- keys the user pastes in Settings → Keys (stored in .env) ----------------
+KEYS = [
+    {"name": "GEMINI_API_KEY", "title": "Google Gemini", "feature": "voice",
+     "use": "Voice input and spoken replies. Everything else works without it.",
+     "url": "https://aistudio.google.com/apikey", "free": True},
+]
+_env_cache: tuple[float, dict] = (0.0, {})
+
+
+def env_value(name: str) -> str:
+    """Current value from .env (re-read when the file changes), so a key saved in Settings works without a restart."""
+    global _env_cache
+    p = ROOT / ".env"
+    try:
+        mt = p.stat().st_mtime
+    except OSError:
+        return os.environ.get(name, "")
+    if mt != _env_cache[0]:
+        vals = {}
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            m = re.match(r"^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$", line)
+            if m:
+                vals[m.group(1)] = m.group(2).strip("\"'")
+        _env_cache = (mt, vals)
+    return _env_cache[1].get(name) or os.environ.get(name, "")
+
+
+def set_env(name: str, value: str) -> None:
+    """Write NAME=value into .env (replace the line or add it); empty value clears it."""
+    p = ROOT / ".env"
+    lines = p.read_text(encoding="utf-8", errors="replace").splitlines() if p.exists() else []
+    out, done = [], False
+    for line in lines:
+        if re.match(rf"^\s*{re.escape(name)}\s*=", line):
+            out.append(f"{name}={value}"); done = True
+        else:
+            out.append(line)
+    if not done:
+        out.append(f"{name}={value}")
+    p.write_text("\n".join(out) + "\n", encoding="utf-8")
+    os.environ[name] = value
+
 IS_WIN = os.name == "nt"
 HOME = Path.home()
 
@@ -52,7 +95,6 @@ SESSION_RESET_TOKENS = int(os.getenv("SESSION_RESET_TOKENS", "150000"))  # вы�
 CLAUDE_EXTRA = [a for a in os.getenv("CLAUDE_EXTRA_ARGS", "").split(" ") if a]
 FULL_ACCESS = os.getenv("CLAUDE_FULL_ACCESS", "").lower() in ("1", "true", "yes")
 
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 STT_MODELS = [m.strip() for m in os.getenv(
     "GEMINI_STT_MODELS", "gemini-flash-lite-latest,gemini-flash-latest,gemini-3.5-flash").split(",") if m.strip()]
 TTS_MODELS = [m.strip() for m in os.getenv(

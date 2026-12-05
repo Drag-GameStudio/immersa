@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from shared.app import AppError, make_app
 from shared.client import ServiceError, activity, call
-from shared.config import DATA, FULL_ACCESS, HOME, HTTP_PORT, INTERNAL_TOKEN, ROOT, VERSION, WEB
+from shared.config import DATA, FULL_ACCESS, HOME, HTTP_PORT, INTERNAL_TOKEN, KEYS, ROOT, VERSION, WEB, env_value, set_env
 from shared.util import lan_ips, now_ms
 
 app = make_app("gateway", internal_only=False)
@@ -501,6 +501,54 @@ async def show(pid: str, hash: str):
 @app.get("/vr")
 async def vr_page():
     return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-store"})
+
+
+# ---------------- Settings → Keys ----------------
+def _key_rows() -> list[dict]:
+    out = []
+    for k in KEYS:
+        v = env_value(k["name"])
+        out.append({**k, "set": bool(v), "hint": ("…" + v[-4:]) if len(v) > 8 else ("set" if v else "")})
+    return out
+
+
+@app.get("/api/keys")
+async def keys_list():
+    return {"keys": _key_rows()}
+
+
+@app.put("/api/keys/{name}")
+async def keys_set(name: str, b: dict):
+    if name not in {k["name"] for k in KEYS}:
+        raise AppError(404, "Unknown key")
+    v = str(b.get("value") or "").strip().strip("\"'")
+    if any(c.isspace() for c in v):
+        raise AppError(400, "A key has no spaces — check what you pasted")
+    set_env(name, v)
+    return {"keys": _key_rows()}
+
+
+@app.post("/api/keys/{name}/check")
+async def keys_check(name: str):
+    """Ask the provider whether the saved key works (no tokens spent)."""
+    v = env_value(name)
+    if not v:
+        return {"ok": False, "text": "No key saved"}
+    if name == "GEMINI_API_KEY":
+        import httpx
+        try:
+            async with httpx.AsyncClient(timeout=10) as c:
+                r = await c.get("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1", headers={"x-goog-api-key": v})
+            if r.status_code == 200:
+                return {"ok": True, "text": "Key works"}
+            try:
+                msg = (r.json().get("error") or {}).get("message") or f"HTTP {r.status_code}"
+            except ValueError:
+                msg = f"Google answered HTTP {r.status_code}"
+            return {"ok": False, "text": msg[:160]}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "text": f"Could not reach Google: {e.__class__.__name__}"}
+    return {"ok": True, "text": "Saved"}
 
 
 # ---------------- version and update check ----------------

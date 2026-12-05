@@ -80,6 +80,7 @@ export async function submitPin(pin) {
 export async function start() {
   state.info = await api('/api/info');
   emit('info', state.info);
+  loadKeys();
   await refreshProjects();
   connect();
 }
@@ -341,6 +342,15 @@ export const hygieneGet = () => api(`/api/hygiene/${state.current}`);
 export const hygieneScan = () => api(`/api/hygiene/${state.current}/scan`, {});
 export const hygieneFix = ids => api(`/api/hygiene/${state.current}/fix`, { ids });
 export const hygieneKeep = ids => api(`/api/hygiene/${state.current}/keep`, { ids });
+// ---------------- Settings → Keys ----------------
+state.keys = null;
+export async function loadKeys() { try { state.keys = (await api('/api/keys')).keys; emit('keys', state.keys); } catch {} return state.keys; }
+export async function saveKey(name, value) { state.keys = (await api(`/api/keys/${name}`, { value }, 'PUT')).keys; emit('keys', state.keys); }
+export const checkKey = name => api(`/api/keys/${name}/check`, {});
+/** Key a feature needs, if it is missing (null when ready or unknown). */
+export const missingKey = feature => (state.keys || []).find(k => k.feature === feature && !k.set) || null;
+/** Ask the UI to open Settings → Keys with this key highlighted. */
+export const askKey = (name, why) => emit('askKey', { name, why });
 export const versionInfo = () => api('/api/version');
 export const memorySave = text => api(`/api/memory/${state.current}`, { text }, 'PUT');
 export const domainGet = () => api(`/api/p/${state.project.id}/domain`);

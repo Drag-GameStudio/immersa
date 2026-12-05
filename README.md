@@ -108,9 +108,11 @@ The version is shown next to the logo. When a newer version is tagged on GitHub,
 
 API docs of each service: `http://127.0.0.1:<port>/docs` (this PC only).
 
-## Settings (`.env`)
+## Settings
 
-Copied from `.env.example` on the first install.
+**Keys** (⚙ → Keys): paste API keys here; they are saved to `.env` on this PC and work right away, without a restart. Today this is only the free Google Gemini key for voice. Everything else works without it, and pressing the mic without a key opens this tab by itself.
+
+Other settings live in `.env` (copied from `.env.example` on the first install):
 
 | Variable | Meaning |
 |---|---|
