@@ -198,3 +198,6 @@ Branch `exe`: Immersa as a normal Windows program - one `Immersa-Setup.exe`, no 
 - Your data (chats, keys, settings) lives in `%LOCALAPPDATA%\Immersa`, so updating = running a newer setup over the old one.
 - Uninstall: Windows Settings > Apps. It asks whether to delete your data too; it removes only what the installer added; your projects are never deleted.
 - Build (automatic): every push to `main` or `exe` builds it on GitHub Actions (`.github/workflows/build-exe.yml`, tested by starting the built exe). A push to `main` also refreshes the release `latest`, which the site's Download button points to; a `v*` tag makes a named release. Locally: `powershell -File packaging\build.ps1` (needs Python 3.10+ and Inno Setup 6).
+
+### Windows warnings (SmartScreen / antivirus)
+Unsigned programs from a new publisher always show "Windows protected your PC". What the build already does to look less suspicious: onedir (not a self-extracting single file), no UPX packing, file version info and an icon, installer without an admin prompt. The warning itself disappears only with a code-signing certificate: free for open source via SignPath Foundation (signpath.org), or Azure Trusted Signing. If Defender flags a build by mistake, send it to https://www.microsoft.com/wdsi/filesubmission (false positive).
