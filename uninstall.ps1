@@ -47,6 +47,24 @@ $recFile = Join-Path $AppDir '.immersa-install.json'
 if (Test-Path $recFile) { try { $rec = Get-Content $recFile -Raw | ConvertFrom-Json } catch { $rec = $null } }
 $winget = @(); if ($rec) { $winget = @($rec.winget | Where-Object { $_ }) }
 $names = @{ 'Python.Python.3.12' = 'Python 3.12'; 'Git.Git' = 'Git'; 'OpenJS.NodeJS.LTS' = 'Node.js'; 'Docker.DockerDesktop' = 'Docker Desktop' }
+# programs the installer downloaded directly (no winget on that PC): found in the Windows uninstall list
+$direct = @(); if ($rec -and ($rec.PSObject.Properties.Name -contains 'direct')) { $direct = @($rec.direct | Where-Object { $_ }) }
+$dName = @{ git = 'Git'; node = 'Node.js'; python = 'Python 3.12'; docker = 'Docker Desktop' }
+$dMatch = @{ git = '^Git(\s|$)'; node = '^Node\.js'; python = '^Python 3\.12'; docker = '^Docker Desktop' }
+$dArgs = @{ git = '/VERYSILENT /NORESTART'; python = '/quiet'; docker = '--quiet' }
+function Uninstall-Direct($key) {
+    $roots = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    $e = Get-ItemProperty $roots -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match $dMatch[$key] } | Select-Object -First 1
+    if (-not $e) { return $false }
+    if ($key -eq 'docker') { Get-Process -Name 'Docker Desktop', 'com.docker.backend', 'com.docker.proxy' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
+    $cmd = $e.QuietUninstallString
+    if (-not $cmd) {
+        $u = $e.UninstallString
+        if ($u -match 'msiexec') { $cmd = ($u -replace '/I', '/X') + ' /qn /norestart' } else { $cmd = "$u $($dArgs[$key])" }
+    }
+    $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', "`"$cmd`"" -Wait -PassThru -WindowStyle Hidden
+    return ($p.ExitCode -eq 0 -or $p.ExitCode -eq 3010)
+}
 
 # Where the user's own projects live (shown, never deleted)
 $projRoot = ''
@@ -67,6 +85,7 @@ Write-Host "  - Immersa itself: $AppDir (program, private Python environment .ve
 Write-Host '  - the "Immersa" desktop shortcut and the Windows firewall rule "Immersa"'
 if ($rec) {
     foreach ($id in $winget) { $n = if ($names[$id]) { $names[$id] } else { $id }; Write-Host "  - $n (it was installed by the Immersa installer)" }
+    foreach ($k in $direct) { if ($dName[$k]) { Write-Host "  - $($dName[$k]) (it was installed by the Immersa installer)" } }
     if ($rec.claude) { $extra = if (-not $rec.claudeDirExisted) { ' and its sign-in' } else { '' }; Write-Host ('  - Claude Code (installed by the Immersa installer)' + $extra) }
     if ($rec.openssh) { Write-Host '  - OpenSSH client (added by the Immersa installer)' }
     if ($rec.wsl) { Write-Host '  - WSL 2 (added by the Immersa installer)' }
@@ -106,6 +125,14 @@ if ($rec) {
             if ($LASTEXITCODE -eq 0) { Done $n } else { Warn "$n could not be removed automatically - remove it in Settings > Apps" }
         }
     } elseif ($winget.Count) { Warn ('winget was not found - remove these in Settings > Apps: ' + ($winget -join ', ')) }
+
+    if ($direct.Count) {
+        [array]::Reverse($direct)
+        foreach ($k in $direct) {
+            if (-not $dName[$k]) { continue }
+            if (Uninstall-Direct $k) { Done $dName[$k] } else { Warn "$($dName[$k]) could not be removed automatically - remove it in Settings > Apps" }
+        }
+    }
 
     if ($rec.claude) {
         if ($rec.claudeViaNpm -and (Get-Command npm -ErrorAction SilentlyContinue)) { npm uninstall -g '@anthropic-ai/claude-code' 2>&1 | Out-Null }

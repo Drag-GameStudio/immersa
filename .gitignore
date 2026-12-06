@@ -48,3 +48,4 @@ desktop.ini
 *.msi
 /dist-*/
 *.spec.bak
+packaging/check-scripts.txt
