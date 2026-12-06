@@ -10,6 +10,7 @@ import { ArchPanel, ServerStats } from './Arch.jsx';
 import { DomainPanel } from './Domain.jsx';
 import { DeployPanel, HostsPanel } from './Servers.jsx';
 import { LoadPanel } from './Load.jsx';
+import { TestsPanel } from './Tests.jsx';
 import { SecretsPanel } from './Secrets.jsx';
 
 const { state } = C;
@@ -371,9 +372,9 @@ export function AppSettings({ onRoot, tab: tab0 = 'general', focus = null, why =
     <>
       <h3 style={{ marginTop: 0 }}>Settings</h3>
       <div className="set-tabs">
-        {[['general', 'General'], ['keys', 'Keys']].map(([id, n]) => <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{n}{id === 'keys' && (state.keys || []).some(k => !k.set) ? <span className="tab-dot" /> : null}</button>)}
+        {[['general', 'General'], ['keys', 'Keys'], ['backup', 'Backup']].map(([id, n]) => <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{n}{id === 'keys' && (state.keys || []).some(k => !k.set) ? <span className="tab-dot" /> : null}</button>)}
       </div>
-      {tab === 'keys' ? <KeysPanel focus={focus} why={why} /> : <>
+      {tab === 'backup' ? <BackupPanel /> : tab === 'keys' ? <KeysPanel focus={focus} why={why} /> : <>
       <label className="switch-row">
         <span><b>Read Claude’s short replies aloud</b><br /><small className="muted">Short replies (up to ~2–3 sentences) and new plans are spoken. Set separately on PC and headset.</small></span>
         <Switch on={s.voice} set={v => C.setSetting('voice', v)} />
@@ -387,6 +388,85 @@ export function AppSettings({ onRoot, tab: tab0 = 'general', focus = null, why =
         <button className="pri" onClick={closeModal}>Done</button>
       </div>
       </>}
+    </>
+  );
+}
+
+// Settings → Backup: Immersa's own settings in one JSON file - to move to another PC or to survive a Windows reinstall.
+function BackupPanel() {
+  const { toast } = useUi();
+  const [secrets, setSecrets] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(null);
+  const [file, setFile] = useState(null); // { name, doc, info }
+  const [what, setWhat] = useState({ general: true, projects: true, servers: true, keys: true, ui: true });
+  const [res, setRes] = useState(null);
+  const fail = e => toast('Backup', e.message, '#ff7b72');
+
+  const doExport = async () => {
+    setBusy(true); setSaved(null);
+    try {
+      const r = await C.backupExport(secrets);
+      setSaved(r.savedTo);
+      if (!window.pywebview) { // in a normal browser also start a download
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([JSON.stringify(r.doc, null, 2)], { type: 'application/json' }));
+        a.download = r.savedTo.split(/[\\/]/).pop(); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      }
+    } catch (e) { fail(e); } finally { setBusy(false); }
+  };
+  const pickFile = async ev => {
+    const f = ev.target.files?.[0]; ev.target.value = ''; setRes(null);
+    if (!f) return;
+    try {
+      const doc = JSON.parse(await f.text());
+      const info = await C.backupInspect(doc);
+      setFile({ name: f.name, doc, info });
+    } catch (e) { setFile(null); fail(e instanceof SyntaxError ? new Error('This file is not valid JSON') : e); }
+  };
+  const doImport = async () => {
+    setBusy(true);
+    try { setRes(await C.backupImport(file.doc, what)); } catch (e) { fail(e); } finally { setBusy(false); }
+  };
+  const tick = (k, label, n) => <label className="switch-row" style={{ padding: '4px 0' }}><span>{label}{n != null ? <small className="muted"> · {n}</small> : null}</span><input type="checkbox" checked={!!what[k]} onChange={e => setWhat(w => ({ ...w, [k]: e.target.checked }))} /></label>;
+
+  return (
+    <>
+      <p className="muted small" style={{ marginTop: 0 }}>Save Immersa's settings to one JSON file and restore them on a new PC or after reinstalling Windows.
+        The file holds the projects folder, the list of projects, your servers (address and login) and interface preferences. Project files stay in their own folders.</p>
+
+      <h4 style={{ margin: '12px 0 4px' }}>Export</h4>
+      <label className="switch-row">
+        <span><b>Include keys</b><br /><small className="muted">API keys from Settings → Keys and the SSH keys that open your servers. Without them, servers must be re-added. Passwords are never saved anywhere.</small></span>
+        <input type="checkbox" checked={secrets} onChange={e => setSecrets(e.target.checked)} />
+      </label>
+      {secrets && <p className="small" style={{ color: '#d29922', margin: '4px 0' }}>⚠ With keys the file gives access to your servers. Keep it private: do not put it in Git, e-mail or a chat.</p>}
+      <div className="row"><button className="pri" disabled={busy} onClick={doExport}>Export settings</button>
+        {saved && <span className="muted small">Saved: <code>{saved}</code></span>}</div>
+
+      <h4 style={{ margin: '16px 0 4px' }}>Import</h4>
+      <div className="row"><input type="file" accept=".json,application/json" onChange={pickFile} disabled={busy} /></div>
+      {file && (
+        <div style={{ marginTop: 8 }}>
+          <div className="muted small">{file.name} · made {file.info.exportedAt || '?'} · Immersa {file.info.appVersion || '?'}{file.info.includesSecrets ? ' · contains keys' : ''}</div>
+          {tick('general', 'Projects folder')}
+          {tick('projects', 'Projects (re-add the ones whose folders exist)', file.info.projects)}
+          {tick('servers', 'Servers', file.info.servers)}
+          {file.info.includesSecrets && tick('keys', 'API keys', file.info.keys)}
+          {tick('ui', 'Interface preferences', file.info.ui)}
+          <p className="muted small">Existing servers are never overwritten. Nothing is deleted.</p>
+          <div className="row"><button className="pri" disabled={busy} onClick={doImport}>Import</button></div>
+        </div>
+      )}
+      {res && (
+        <div className="set-row" style={{ display: 'block' }}>
+          <b>Done</b>
+          <div className="small">Servers added: {res.servers}{res.serversSkipped ? ` (${res.serversSkipped} already here)` : ''} · SSH keys: {res.sshKeys} · API keys: {res.keys} · projects: {res.projects}{res.projectsRoot ? ' · projects folder set' : ''}</div>
+          {res.projectsRootSkipped && <div className="small muted">Projects folder {res.projectsRootSkipped} does not exist on this PC — pick one in Settings → General.</div>}
+          {(res.projectsMissing || []).map((m, i) => <div key={i} className="small muted">• {m}</div>)}
+          {res.servers > 0 && <div className="small muted">Servers show as “new”: open Servers and press Check once to verify the connection.</div>}
+        </div>
+      )}
     </>
   );
 }
@@ -526,6 +606,7 @@ const DEVOPS_TABS = [
   { id: 'secrets', name: 'Secrets' },
   { id: 'domain', name: 'Domain' },
   { id: 'monitor', name: 'Containers' },
+  { id: 'tests', name: 'Tests' },
   { id: 'load', name: 'Load test' },
   { id: 'memory', name: 'Memory' },
   { id: 'tidy', name: 'Tidy' },
@@ -575,6 +656,7 @@ export function DevopsView() {
         {tab === 'domain' && <DomainPanel />}
         {tab === 'secrets' && <SecretsPanel goDeploy={() => go('deploy')} />}
         {tab === 'monitor' && <><ServerStats /><ArchPanel /></>}
+        {tab === 'tests' && <TestsPanel />}
         {tab === 'load' && <LoadPanel />}
         {tab === 'memory' && <MemoryPanel />}
         {tab === 'tidy' && <TidyPanel />}

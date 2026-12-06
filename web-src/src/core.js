@@ -617,3 +617,15 @@ export function beep(freq = 880, dur = 0.12, vol = 0.08) {
 
 export const QUICK = ['Find vulnerabilities and problems', 'Simplify the architecture', 'Prepare for 10× load', 'Rebuild the architecture from the code', 'Explain how it all works'];
 export const fmtTime = ts => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+export const runSuite = (target = 'auto', pid = state.project?.id) => api(`/api/p/${pid}/suite/${target}`, {});
+
+// ---- Settings backup (JSON): export / import of Immersa's own settings ----
+const uiPrefs = () => { const o = {}; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('vrsb-') && k !== 'vrsb-pin') o[k] = localStorage.getItem(k); } } catch { /* private mode */ } return o; };
+export const backupExport = includeSecrets => api('/api/backup/export', { includeSecrets, ui: uiPrefs() });
+export const backupInspect = doc => api('/api/backup/inspect', { doc });
+export async function backupImport(doc, what) {
+  const r = await api('/api/backup/import', { doc, what });
+  try { for (const [k, v] of Object.entries(r.ui || {})) if (typeof v === 'string' && k.startsWith('vrsb-') && k !== 'vrsb-pin') localStorage.setItem(k, v); } catch { /* ignore */ }
+  refreshProjects();
+  return r;
+}

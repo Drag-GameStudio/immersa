@@ -152,6 +152,11 @@ npm install
 npm run build      # → ../web/app
 ```
 
+## Saved tests and settings backup
+
+- **DevOps → Tests.** Claude writes HTTP scenario tests for the running site **once** (sign-up, sign-in, protected pages, bad input) and saves them in the project (`.immersa_cache/deploy/tests.json`). After that the **Run tests** button runs them in seconds, without Claude and without tokens, and shows every scenario with its result. *Rewrite with Claude* replaces them when the site changes.
+- **Settings → Backup.** *Export* saves the projects folder, the list of projects, your servers and interface preferences to one JSON file in your Downloads folder; *Import* restores them on a new PC or after reinstalling Windows (projects come back from their own `.immersa_cache`). API keys and the SSH keys to your servers are included only if you tick *Include keys*; passwords are never stored.
+
 ## Documentation and tests
 
 - [Architecture](docs/ARCHITECTURE.md): services, agent design, safety boundaries, deployment.

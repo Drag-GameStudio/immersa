@@ -304,6 +304,12 @@ async def set_deploy(pid: str, part: str, value: dict) -> None:
     p = await project(pid)
     d = dict((p.get("meta") or {}).get("deploy") or {})
     d[part] = {**value, "at": int(time.time() * 1000)}
+    if part == "lastTest":  # the full test (after every deploy and by the Test button) also runs the saved scenarios: show them in DevOps -> Tests
+        rows = [c for c in (value.get("checks") or []) if str(c.get("name", "")).startswith("scenario: ")]
+        if rows:
+            d["lastSuite"] = {"ok": all(c.get("ok") for c in rows), "at": int(time.time() * 1000), "target": value.get("target"), "base": "",
+                              "rows": [{"name": c["name"][10:], "ok": bool(c.get("ok")), "detail": str(c.get("detail", ""))[:900],
+                                        "mutates": bool(c.get("mutates"))} for c in rows]}
     await set_meta(pid, "deploy", d)
 
 
@@ -561,6 +567,50 @@ async def test_run(run: Run, p: dict, target: str) -> None:
                   f"✗ {n.get('fail', 0)}. Full report: DevOps world → Tests, and .immersa_cache/deploy/DEVOPS.md.", {"test": target}, run)
 
 
+async def suite_run(run: Run, p: dict, target: str | None) -> None:
+    """Только сохранённые сценарные тесты (tests.json): без Claude, без токенов, за секунды. Результат по каждому тесту сохраняется."""
+    pid = p["id"]
+    target = target if target in ("local", "oracle") else deployed_target(p)
+    if not target:
+        raise ClaudeError("Deploy the project first (PC or your server) — the tests run against the running site.")
+    t = DT.target_of(p, target)
+    suite = DT.suite_cfg(t.w)
+    if not suite:
+        raise ClaudeError("There are no saved tests yet. Press “Write tests with Claude” first — he writes them once, then you can run them any time.")
+    where = DT.TITLES.get(target, target)
+    await message(pid, "user", f"Run saved tests on {where}")
+    rows = DT.parse_json_lines((await t.compose(None, "ps", "-a", "--format", "json", timeout=90))[1])
+    ports = DT.published_ports(rows)
+    base = DT.suite_base(t, t.port if t.port in ports else (ports[0] if ports else None))
+    if not base:
+        raise ClaudeError(f"The site is not running on {where} (no published port or public address). Deploy it first.")
+    n = len((suite.get("tests") or [])[:60])
+    live = LiveTest(pid, target)
+    live("phase", {"text": f"saved tests: 0/{n}…", "total": n})
+    done = [0]
+    out: list[dict] = []
+
+    def one(row: dict) -> None:
+        done[0] += 1
+        out.append(row)
+        live("check", {"i": len(out) - 1, "check": {"name": row["name"], "ok": row["ok"], "detail": row["detail"], "level": row["level"]}})
+        live("phase", {"text": f"saved tests: {done[0]}/{n}…"})
+    rep = None
+    try:
+        res = await DT.run_suite(base, suite, one)
+        good = sum(1 for r in res if r["ok"])
+        rep = {"ok": good == len(res), "counts": {"ok": good, "fail": len(res) - good, "warn": 0, "skip": 0}}
+    finally:
+        await live.end(rep)
+    last = {"ok": rep["ok"], "at": int(time.time() * 1000), "target": target, "base": base,
+            "rows": [{"name": r["name"][10:], "ok": r["ok"], "detail": r["detail"][:900], "mutates": r.get("mutates", False)} for r in res]}
+    await set_deploy(pid, "lastSuite", last)
+    await set_deploy(pid, "suite", DT.suite_info(t.w))
+    bad = [r for r in last["rows"] if not r["ok"]]
+    await message(pid, "assistant", f"Saved tests on {where}: {'all passed ✓' if rep['ok'] else 'FAILED ✗'} — {len(res) - len(bad)}/{len(res)} passed."
+                  + ("".join(f"\n✗ {r['name']}: {r['detail'].splitlines()[0]}" for r in bad[:5])), {"test": target}, run)
+
+
 def deployed_target(p: dict) -> str | None:
     w = Path(p["workDir"]) / ".immersa_cache" / "deploy"
     tg = DT.load(w).get("targets") or {}
@@ -802,6 +852,8 @@ async def execute(run: Run, b: "RunIn") -> None:
             await tests_write_run(run, p)
         elif kind == "test":
             await test_run(run, p, b.text if b.text in ("local", "oracle") else "oracle")
+        elif kind == "suite":
+            await suite_run(run, p, b.text)
         elif kind == "cloud":
             m = p.get("meta") or {}
             docker = (m.get("deploy") or {}).get("docker") or {}
@@ -903,7 +955,7 @@ class RunIn(BaseModel):
 
 TITLES = {"chat": "Claude is planning", "approve": "Running the plan", "spec": "Writing the spec", "implement": "Preparing an implementation plan",
           "analyze": "Scanning the imported project", "analyze_ai": "Deep analysis of the imported project", "deploy": "Deploying containers", "docker": "Deploying containers",
-          "cloud": "Choosing clouds", "oracle": "Deploying to your server", "test": "Testing the deployment", "tests": "Claude is writing tests", "logic": "Mapping the code logic", "devops": "Pricing hosting"}
+          "cloud": "Choosing clouds", "oracle": "Deploying to your server", "test": "Testing the deployment", "tests": "Claude is writing tests", "suite": "Running the saved tests", "logic": "Mapping the code logic", "devops": "Pricing hosting"}
 
 
 def deploy_block(p: dict, kind: str = "docker") -> str | None:
