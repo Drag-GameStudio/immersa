@@ -94,7 +94,7 @@ powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/Dra
 
 1. Download or clone this repository.
 2. Run **`install.bat`** once and click **Yes** in the Windows admin prompt. It installs only what is missing:
-   - Python 3.12, Git, Node.js LTS
+   - Python 3.12, Git, Node.js LTS (through winget, or signed installers downloaded directly when winget is missing)
    - Docker Desktop with WSL 2, OpenSSH client
    - Claude Code
    - the Python packages
@@ -152,6 +152,12 @@ npm install
 npm run build      # → ../web/app
 ```
 
+## Documentation and tests
+
+- [Architecture](docs/ARCHITECTURE.md): services, agent design, safety boundaries, deployment.
+- [Benchmark](docs/BENCHMARK.md): the instant (no-AI) project scan measured on real open-source projects (under 160 ms; route counts match `grep`).
+- Tests: `python -m unittest discover tests -v`. Benchmark: `python tools/bench_scan.py <folder>`.
+
 ## Project structure
 
 ```
@@ -166,7 +172,8 @@ services/
   vcs/               Git versions
   speech/            speech ↔ text
 shared/              config and helpers used by all services
-tools/               immersa-devops: the command Claude uses for deploy operations
+tools/               immersa-devops (the command Claude uses for deploy operations), bench_scan.py
+tests/               unit tests of the project scanner
 web-src/             UI source (React, Three.js / WebXR)
 web/                 built UI served by the gateway
 docs/                website (static, host it anywhere), one-click setup, images for this README

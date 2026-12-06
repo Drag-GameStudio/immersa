@@ -29,7 +29,7 @@ RE_C_INC = re.compile(r'^\s*#include\s+"([^"]+)"', re.M)
 RE_ROUTE_PY = re.compile(r"""@\w+\.(get|post|put|patch|delete|route|websocket|api_route)\(\s*['"]([^'"]*)['"]""")
 RE_PREFIX_PY = re.compile(r"""APIRouter\([^)]*prefix\s*=\s*['"]([^'"]+)['"]""")
 RE_ROUTE_JS = re.compile(r"""\b(?:app|router|server|api|r|route|fastify|hono)\.(get|post|put|patch|delete|all|use)\(\s*['"`](/[^'"`]*)['"`]""")
-RE_ROUTE_DJ = re.compile(r"""\b(?:path|re_path)\(\s*r?['"]([^'"]*)['"]""")
+RE_ROUTE_DJ = re.compile(r"""\b(?:path|re_path|url)\(\s*r?['"]([^'"]*)['"]""")   # url() is the pre-Django-2 spelling of re_path()
 RE_CALL = re.compile(r"""(?:fetch|api|apiFetch|axios(?:\.(?:get|post|put|patch|delete))?|\$http\.\w+|http\.(?:get|post|put|patch|delete)|api\.(?:get|post|put|patch|delete)|request)\(\s*['"`]((?:https?://[^/'"`]+)?/[^'"`\s]*)['"`]""")
 RE_CALL_METHOD = re.compile(r"""method\s*:\s*['"](\w+)['"]""")
 
@@ -41,6 +41,12 @@ def lang_of(name: str) -> str:
     if low in SPECIAL:
         return SPECIAL[low]
     return LANG.get(os.path.splitext(low)[1], "other")
+
+
+def _dj_path(p: str) -> str:
+    """A Django route pattern as a plain path: r'^profiles/(?P<username>\\w+)/?$' -> 'profiles/{username}'."""
+    p = re.sub(r"\(\?P<(\w+)>[^)]*\)", r"{\1}", p)
+    return p.replace("/?", "").lstrip("^/").rstrip("$").rstrip("/")
 
 
 def norm_path(p: str) -> list[str]:
@@ -181,8 +187,10 @@ def scan(root: str) -> dict:
                 method = m.group(1).upper().replace("ROUTE", "ANY").replace("API_ROUTE", "ANY")
                 routes.append({"f": i, "method": method, "path": (prefix.rstrip("/") + "/" + m.group(2).lstrip("/")) or "/"})
             if f["p"].endswith("urls.py"):
-                for m in RE_ROUTE_DJ.finditer(text):
-                    routes.append({"f": i, "method": "ANY", "path": "/" + m.group(1).lstrip("^/").rstrip("$")})
+                code = re.sub(r"(\"\"\"|\'\'\').*?\1", "", text, flags=re.S)   # the "how to add a URL" examples in the Django template docstring are not routes
+                code = re.sub(r"(?m)^\s*#.*$", "", code)
+                for m in RE_ROUTE_DJ.finditer(code):
+                    routes.append({"f": i, "method": "ANY", "path": "/" + _dj_path(m.group(1))})
         if lg in ("js", "ts"):
             for m in RE_ROUTE_JS.finditer(text):
                 if m.group(1) == "use" and "router" not in text[m.end():m.end() + 80].lower():

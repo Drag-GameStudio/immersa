@@ -1,0 +1,52 @@
+name: ci
+on:
+  push:
+    branches: [main, nativeUI, exe]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -r requirements.txt
+      - name: Unit and smoke tests
+        run: python -m unittest discover tests -v
+      - name: Benchmark harness runs (scans this repository)
+        run: python tools/bench_scan.py .
+
+  powershell-syntax:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse every PowerShell script (install, uninstall, start, setup, build)
+        shell: pwsh
+        run: |
+          $bad = 0
+          foreach ($f in 'install.ps1','uninstall.ps1','start.ps1','docs/setup.ps1','packaging/build.ps1','packaging/verify-local.ps1','packaging/check-scripts.ps1') {
+            $err = $null; [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$null, [ref]$err)
+            if ($err) { $bad++; $err | ForEach-Object { Write-Host "$f : $($_.Message) (line $($_.Extent.StartLineNumber))" } } else { Write-Host "ok  $f" }
+          }
+          if ($bad) { exit 1 }
+
+  ui-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - name: Build the PC and VR UI from source
+        working-directory: web-src
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+      - name: The bundle exists
+        run: test -n "$(ls web/app/*.js)"

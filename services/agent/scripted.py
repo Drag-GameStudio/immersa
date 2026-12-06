@@ -139,12 +139,13 @@ TECH = [  # (regex over dependency files + code, id, category, name, why, layer)
     (r"[\"']vite[\"']\s*:", "vite", "frontend", "Vite", "frontend build tool", 0), (r"tailwindcss", "tailwind", "frontend", "Tailwind CSS", "utility-first styling", 0),
     (r"psycopg|asyncpg|[\"']pg[\"']\s*:|postgres", "postgres", "database", "PostgreSQL", "relational database", 3), (r"mysql|mariadb", "mysql", "database", "MySQL", "relational database", 3),
     (r"pymongo|mongoose|motor", "mongodb", "database", "MongoDB", "document database", 3), (r"sqlite", "sqlite", "database", "SQLite", "file database", 3),
+    (r"prisma|sequelize|typeorm|knex|sqlalchemy|sqlmodel|tortoise-orm|peewee", "sqldb", "database", "SQL database (via an ORM)", "tables and queries through an ORM; the engine is set in the settings", 3),
     (r"\bredis\b|ioredis", "redis", "database", "Redis", "cache / queue / sessions", 3), (r"celery|\bbullmq\b|\barq\b|dramatiq|apscheduler", "jobs", "backend", "Background jobs", "scheduled and queued work", 2),
     (r"rabbitmq|pika|amqplib", "rabbitmq", "backend", "RabbitMQ", "message broker", 3), (r"kafka", "kafka", "backend", "Kafka", "event streaming", 3),
     (r"pyjwt|python-jose|jsonwebtoken|passlib|bcrypt|authlib|next-auth|oauth", "auth", "auth", "Authentication", "sign-in, tokens, password hashing", 1),
     (r"\bopenai\b|anthropic|sentence-transformers|transformers|langchain|ollama", "ai", "ai", "AI / ML models", "model calls or local inference", 2),
     (r"stripe|yookassa|liqpay", "payments", "other", "Payments", "online payments", 2), (r"smtplib|nodemailer|sendgrid|brevo|aiosmtplib|fastapi-mail", "mail", "other", "E-mail sending", "transactional e-mail", 2),
-    (r"boto3|minio|multer|multipart", "files", "assets", "File storage", "uploads and files", 3), (r"websockets?\b|socket\.io", "realtime", "backend", "WebSockets", "real-time channel", 1),
+    (r"boto3|minio|multer|\bs3\b", "files", "assets", "File storage", "uploads and files", 3), (r"websockets?\b|socket\.io", "realtime", "backend", "WebSockets", "real-time channel", 1),
     (r"playwright|selenium|puppeteer", "browser", "tools", "Browser automation", "headless browser", 2),
 ]
 LINKS = [("frontend", "backend", "REST", "http"), ("backend", "database", "SQL / queries", "sql"), ("backend", "ai", "SDK calls", "sdk"), ("backend", "assets", "files", "file")]
@@ -221,10 +222,14 @@ def analyze(p: dict, codemap: dict, root: str) -> dict:
     code_text = "\n".join(t for _, t, dep in files if not dep)[:6_000_000]
     cards = []
     for rx, cid, cat, name, why, layer in TECH:
-        if re.search(rx, dep_text) or (cat in ("auth", "ai") and re.search(rx, code_text)):
+        if cid == "nextjs" and not re.search(r"from ['\"]next/|require\(['\"]next|next\.config", code_text + " ".join(f for f, _, _ in files)):
+            continue   # "next" as a word in a lock file is not the Next.js framework
+        if re.search(rx, dep_text) or (cat in ("auth", "ai") and re.search(rx, code_text)) or (cid == "sqlite" and re.search(r"django\.db\.backends\.sqlite3|sqlite3\.connect", code_text)):
             if cid in ("vite", "tailwind") and any(c["id"] in ("nextjs",) for c in cards):
                 continue
             cards.append({"id": cid, "category": cat, "name": name, "why": why, "layer": layer})
+    if any(c["id"] in ("postgres", "mysql", "mongodb", "sqlite") for c in cards):
+        cards = [c for c in cards if c["id"] != "sqldb"]   # the ORM card is only for projects where no concrete database was found
     has = lambda c: next((x for x in cards if x["category"] == c), None)
     if not has("backend") and codemap.get("routes"):
         cards.append({"id": "api", "category": "backend", "name": "API", "why": "HTTP routes found in the code", "layer": 1})
