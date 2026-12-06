@@ -629,3 +629,5 @@ export async function backupImport(doc, what) {
   refreshProjects();
   return r;
 }
+export const testSettings = (pid = state.project?.id) => api(`/api/p/${pid}/test-settings`);
+export const setTestSettings = (b, pid = state.project?.id) => api(`/api/p/${pid}/test-settings`, b, 'PUT');

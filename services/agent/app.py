@@ -307,9 +307,7 @@ async def set_deploy(pid: str, part: str, value: dict) -> None:
     if part == "lastTest":  # the full test (after every deploy and by the Test button) also runs the saved scenarios: show them in DevOps -> Tests
         rows = [c for c in (value.get("checks") or []) if str(c.get("name", "")).startswith("scenario: ")]
         if rows:
-            d["lastSuite"] = {"ok": all(c.get("ok") for c in rows), "at": int(time.time() * 1000), "target": value.get("target"), "base": "",
-                              "rows": [{"name": c["name"][10:], "ok": bool(c.get("ok")), "detail": str(c.get("detail", ""))[:900],
-                                        "mutates": bool(c.get("mutates"))} for c in rows]}
+            d["lastSuite"] = suite_record(rows, value.get("target"), "", "public" if value.get("target") == "oracle" else "local")
     await set_meta(pid, "deploy", d)
 
 
@@ -334,6 +332,64 @@ async def docker_run(run: Run, p: dict) -> None:
 
 async def oracle_run(run: Run, p: dict) -> None:
     await deploy_run(run, p, "oracle")
+
+
+async def predeploy_gate(run: Run, p: dict, w: Path, say, stopped, on_line) -> None:
+    """Before anything goes to the server: start the project in Docker on THIS PC and run the saved tests there (data-creating tests allowed,
+    their cleanup per the "local" run settings). A failure stops the deploy: nothing is sent. Skipped on the first deploy (no tests yet) and when
+    the check is switched off in DevOps → Tests."""
+    pid = p["id"]
+    ts = DT.test_settings(w)
+    suite = DT.suite_cfg(w)
+    if not ts["preDeploy"] or not suite or not (w / "docker-compose.yml").exists():
+        return
+    n = len((suite.get("tests") or [])[:60])
+    await say(f"pre-deploy check: starting the project in Docker on this PC and running {n} saved tests before anything goes to the server…")
+    try:
+        await H.ensure_docker(say, stopped)
+    except RuntimeError as e:
+        raise ClaudeError("The pre-deploy tests need Docker on this PC, and it is not ready: " + str(e) +
+                          "\n\nStart Docker Desktop, or switch the check off in DevOps → Tests. Nothing was sent to the server.")
+    t = DT.target_of(p, "local")
+    rows0 = DT.parse_json_lines((await t.compose(None, "ps", "-a", "--format", "json", timeout=90))[1])
+    was_up = bool(DT.published_ports(rows0))
+    h = DT.Holder()
+    run.subs.append(h)
+    code, out = await DT.op(p, "local", ["up"], h, on_line)
+    if run.stopped:
+        raise ClaudeError("Stopped")
+    live = LiveTest(pid, "local")
+    res: list[dict] = []
+    base = ""
+    try:
+        if code != 0:
+            raise ClaudeError("The project does not start in Docker on this PC, so it was not sent to the server:\n" + out[-900:])
+        rows = DT.parse_json_lines((await t.compose(None, "ps", "-a", "--format", "json", timeout=90))[1])
+        ports = DT.published_ports(rows)
+        base = DT.suite_base(t, t.port if t.port in ports else (ports[0] if ports else None))
+        if not base:
+            raise ClaudeError("The project started on this PC but publishes no port, so the tests cannot reach it. Nothing was sent to the server.")
+        live("phase", {"text": f"pre-deploy tests: 0/{n}…", "total": n})
+        done = [0]
+
+        def one(row: dict) -> None:
+            done[0] += 1
+            live("check", {"i": done[0] - 1, "check": {"name": row["name"], "ok": row["ok"], "detail": row["detail"], "level": row["level"]}})
+            live("phase", {"text": f"pre-deploy tests: {done[0]}/{n}…"})
+        res = await DT.run_suite(base, suite, one, mode="local", settings=ts["local"], exec_fn=DT.exec_in(t))
+    finally:
+        ran = [r for r in res if not r.get("skipped")]
+        await live.end({"ok": bool(res) and all(r["ok"] for r in ran), "counts": {"ok": sum(1 for r in ran if r["ok"]), "fail": sum(1 for r in ran if not r["ok"])}})
+        if not was_up:  # leave this PC as it was
+            await DT.op(p, "local", ["down"])
+    rec = suite_record(res, "local", base, "local")
+    await set_deploy(pid, "preDeploy", rec)
+    bad = [r for r in rec["rows"] if not r["ok"]]
+    if bad:
+        raise ClaudeError(f"Pre-deploy tests failed on this PC ({len(bad)} of {len(res)}), so nothing was sent to the server:\n" +
+                          "\n".join(f"✗ {r['name']}: {r['detail'].splitlines()[0]}" for r in bad[:6]) +
+                          "\n\nFix the problem, then deploy again (or switch the check off in DevOps → Tests).")
+    await say(f"pre-deploy tests passed on this PC ({len(res) - sum(1 for r in rec['rows'] if r['skipped'])}/{len(res)} ran) — deploying to the server")
 
 
 async def deploy_run(run: Run, p: dict, target: str) -> None:
@@ -377,6 +433,8 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
         w = t.w
         DT.ensure_docs(p, w)
         await say(f"deploy files go to the project folder: {w}")
+        if not local:
+            await predeploy_gate(run, p, w, say, stopped, on_line)
         if not local and DT.load(w).get("backupBeforeDeploy", True) and (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}).get("ok"):
             await say("backing up the app's data before the update…")
             okb, msgb = await R.backup(pid, "predeploy")
@@ -567,6 +625,13 @@ async def test_run(run: Run, p: dict, target: str) -> None:
                   f"✗ {n.get('fail', 0)}. Full report: DevOps world → Tests, and .immersa_cache/deploy/DEVOPS.md.", {"test": target}, run)
 
 
+def suite_record(rows: list[dict], target: str | None, base: str, mode: str) -> dict:
+    ran = [r for r in rows if not r.get("skipped")]
+    return {"ok": all(r["ok"] for r in ran), "at": int(time.time() * 1000), "target": target, "base": base, "mode": mode,
+            "rows": [{"name": r["name"][10:] if str(r["name"]).startswith("scenario: ") else r["name"], "ok": bool(r["ok"]), "detail": str(r["detail"])[:900],
+                      "mutates": bool(r.get("mutates")), "skipped": bool(r.get("skipped")), "cleanup": r.get("cleanup", "")} for r in rows]}
+
+
 async def suite_run(run: Run, p: dict, target: str | None) -> None:
     """Только сохранённые сценарные тесты (tests.json): без Claude, без токенов, за секунды. Результат по каждому тесту сохраняется."""
     pid = p["id"]
@@ -597,17 +662,20 @@ async def suite_run(run: Run, p: dict, target: str | None) -> None:
         live("phase", {"text": f"saved tests: {done[0]}/{n}…"})
     rep = None
     try:
-        res = await DT.run_suite(base, suite, one)
-        good = sum(1 for r in res if r["ok"])
-        rep = {"ok": good == len(res), "counts": {"ok": good, "fail": len(res) - good, "warn": 0, "skip": 0}}
+        mode = "public" if target == "oracle" else "local"
+        res = await DT.run_suite(base, suite, one, mode=mode, settings=DT.test_settings(t.w)[mode], exec_fn=DT.exec_in(t))
+        ran = [r for r in res if not r.get("skipped")]
+        good = sum(1 for r in ran if r["ok"])
+        rep = {"ok": good == len(ran), "counts": {"ok": good, "fail": len(ran) - good, "warn": 0, "skip": len(res) - len(ran)}}
     finally:
         await live.end(rep)
-    last = {"ok": rep["ok"], "at": int(time.time() * 1000), "target": target, "base": base,
-            "rows": [{"name": r["name"][10:], "ok": r["ok"], "detail": r["detail"][:900], "mutates": r.get("mutates", False)} for r in res]}
+    last = suite_record(res, target, base, mode)
     await set_deploy(pid, "lastSuite", last)
     await set_deploy(pid, "suite", DT.suite_info(t.w))
     bad = [r for r in last["rows"] if not r["ok"]]
-    await message(pid, "assistant", f"Saved tests on {where}: {'all passed ✓' if rep['ok'] else 'FAILED ✗'} — {len(res) - len(bad)}/{len(res)} passed."
+    nskip = sum(1 for r in last["rows"] if r.get("skipped"))
+    await message(pid, "assistant", f"Saved tests on {where} ({'public site' if mode == 'public' else 'this PC'}): {'all passed ✓' if rep['ok'] else 'FAILED ✗'} — "
+                  f"{len(ran) - len(bad)}/{len(ran)} passed" + (f", {nskip} skipped" if nskip else "") + "."
                   + ("".join(f"\n✗ {r['name']}: {r['detail'].splitlines()[0]}" for r in bad[:5])), {"test": target}, run)
 
 
@@ -642,8 +710,17 @@ Endpoints from the architecture:
 What to cover (based on the actual code, not guesses — check paths, request fields and responses):
 1. Home page and /health. 2. Every endpoint group: the main happy path (sign up → sign in → actions with the token).
 3. Protection: private endpoints answer 401/403 without sign-in. 4. Validation: bad input → 4xx, not 500.
-Rules: test users only with {{{{rand}}}} in the email/name (new ones every run); mark tests that create data with "mutates": true;
-never delete anything or touch other people's data; no admin or paid actions, no emails to real addresses; 8–25 tests.
+These tests run in two places: BEFORE every deploy on the user's PC in Docker ("local", a throwaway copy), and on the real public site ("public").
+The user chooses per place whether data-creating tests may run and whether their cleanup runs. So:
+- Cover the PRIVATE endpoints too (the ones that need an account): sign up a new test user inside the test, sign in, save the token, call the private endpoints with it.
+  Also check that they answer 401/403 without a token and that one user cannot read another user's data.
+- Rules: test users only with {{{{rand}}}} in the email/name (new ones every run); mark every test that creates data with "mutates": true;
+  never touch other people's data; no admin or paid actions, no emails to real addresses; 8–25 tests.
+- CLEANUP: give every "mutates" test a "cleanup": [...] list that removes what it created, most important the test user: use the app's own delete endpoint
+  (e.g. DELETE /api/users/me with the saved token, expect [200,204,404]); if the app has no such endpoint, use an {"exec": {"service": ..., "command": ...}} step
+  that deletes the rows inside the right compose service (read the code and docker-compose.yml for the table, the database user and the service name).
+  If neither is possible, say so in your answer. Cleanup must never delete anything except the data this very test created ({{{{email}}}} etc.).
+- Local-only or public-only checks: "only": "local" | "public". Variables per place: "env": {{"local": {{"vars": {{}}}}, "public": {{"vars": {{}}}}}}.
 
 Tool (one command per Bash call): immersa-devops suite — run tests.json; immersa-devops http <path>; immersa-devops logs api.
 Run the suite and fix the TESTS until they reflect the real behaviour. If a test fails because of a real bug in the site —
@@ -1331,6 +1408,34 @@ async def deploy_settings_set(pid: str, b: DeploySettingsIn):
     kv = {k: v for k, v in (("backupBeforeDeploy", b.backupBeforeDeploy), ("alerts", b.alerts)) if v is not None}
     d = DT.save(w, **kv)
     return {"backupBeforeDeploy": bool(d.get("backupBeforeDeploy", True)), "alerts": bool(d.get("alerts", True))}
+
+
+class TestSettingsIn(BaseModel):
+    preDeploy: bool | None = None
+    local: dict | None = None
+    public: dict | None = None
+
+
+@app.get("/deploy/{pid}/test-settings")
+async def test_settings_get(pid: str):
+    p = await project(pid)
+    return DT.test_settings(DT.target_of(p, "oracle").w)
+
+
+@app.post("/deploy/{pid}/test-settings")
+async def test_settings_set(pid: str, b: TestSettingsIn):
+    p = await project(pid)
+    w = DT.target_of(p, "oracle").w
+    w.mkdir(parents=True, exist_ok=True)
+    cur = DT.test_settings(w)
+    if b.preDeploy is not None:
+        cur["preDeploy"] = b.preDeploy
+    for m in ("local", "public"):
+        for k, v in (getattr(b, m) or {}).items():
+            if k in ("mutate", "cleanup"):
+                cur[m][k] = bool(v)
+    DT.save(w, testSettings=cur)
+    return cur
 
 
 @app.post("/deploy/{pid}/backup")

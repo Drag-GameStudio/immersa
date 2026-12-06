@@ -382,7 +382,8 @@ async def test(t: Target, public: bool = True, endpoints: list[dict] | None = No
                 push(row)
                 if done[0] < n:
                     say("phase", {"text": f"scenarios from tests.json: {done[0]}/{n}…"})
-            await run_suite(base, suite, one)
+            mode = "public" if t.name == "oracle" else "local"
+            await run_suite(base, suite, one, mode=mode, settings=test_settings(t.w)[mode], exec_fn=exec_in(t))
         else:
             add("scenarios", False, "no public address for scenario tests", "warn")
     say("phase", {"text": "reading logs…"})
@@ -596,10 +597,12 @@ async def op(p: dict, target: str, args: list[str], holder=None, on_line=None) -
         base = suite_base(t, t.port if t.port in ports else (ports[0] if ports else None))
         if not base:
             return 1, "the site is not running or has no public address"
-        res = await run_suite(base, suite)
-        good = sum(1 for r in res if r["ok"])
-        return (0 if good == len(res) else 1), f"scenarios: {good}/{len(res)} passed (base {base})\n" + "\n".join(
-            ("✓ " if r["ok"] else "✗ ") + r["name"][10:] + ": " + r["detail"] for r in res)
+        mode = "public" if t.name == "oracle" else "local"
+        res = await run_suite(base, suite, mode=mode, settings=test_settings(t.w)[mode], exec_fn=exec_in(t))
+        ran = [r for r in res if not r.get("skipped")]
+        good = sum(1 for r in ran if r["ok"])
+        return (0 if good == len(ran) else 1), f"scenarios: {good}/{len(ran)} passed, {len(res) - len(ran)} skipped (mode {mode}, base {base})\n" + "\n".join(
+            ("– " if r.get("skipped") else "✓ " if r["ok"] else "✗ ") + r["name"][10:] + ": " + r["detail"] for r in res)
     if cmd == "graph":
         g = await graph(t)
         if not g["nodes"]:
@@ -845,71 +848,133 @@ def _dig(obj, path: str):
     return obj
 
 
-async def run_suite(base: str, suite: dict, on_result=None) -> list[dict]:
-    """Каждый тест — цепочка запросов с общими переменными и куками. Возвращает строки отчёта."""
+TEST_DEFAULTS = {"preDeploy": True, "local": {"mutate": True, "cleanup": False}, "public": {"mutate": True, "cleanup": True}}
+
+
+def test_settings(w: Path) -> dict:
+    """How the saved tests behave. local = on this PC in Docker (a throwaway copy: data may be created and left), public = the real site
+    (data may be created, and removed again by the tests' own cleanup steps). Stored per project; the Tests panel edits it."""
+    cur = load(w).get("testSettings") or {}
+    out = {"preDeploy": bool(cur.get("preDeploy", TEST_DEFAULTS["preDeploy"]))}
+    for m in ("local", "public"):
+        out[m] = {k: bool((cur.get(m) or {}).get(k, v)) for k, v in TEST_DEFAULTS[m].items()}
+    return out
+
+
+def _skip_row(name: str, why: str, mutates: bool = False) -> dict:
+    return {"name": f"scenario: {name}", "ok": True, "detail": why, "level": "skip", "mutates": mutates, "skipped": True, "cleanup": ""}
+
+
+def _unresolved(v) -> bool:
+    return bool(VAR_RE.search(json.dumps(v, ensure_ascii=False)))
+
+
+async def _steps(c: httpx.AsyncClient, steps: list, env: dict, lines: list[str], cleanup: bool = False, exec_fn=None) -> tuple[bool, str]:
+    """Run request steps one after another; returns (ok, why-not). In cleanup mode a step whose variables were never filled in
+    (the test stopped before the sign-up) is skipped, and `exec` steps (a command inside a service) are allowed."""
+    for st in steps:
+        st = _sub(st, env)
+        if cleanup and _unresolved(st):
+            continue
+        if cleanup and isinstance(st.get("exec"), dict):
+            if not exec_fn:
+                return False, "exec step: no running service to run it in"
+            x = st["exec"]
+            code, out = await exec_fn(str(x.get("service") or ""), str(x.get("command") or ""))
+            lines.append(f"exec {x.get('service')} → {'ok' if code == 0 else 'exit ' + str(code)}")
+            if code != 0:
+                return False, f"exec in {x.get('service')} failed: {str(out).strip()[-160:]}"
+            continue
+        method = str(st.get("method") or "GET").upper()
+        path = "/" + str(st.get("path") or "/").lstrip("/")
+        headers = dict(st.get("headers") or {})
+        if st.get("auth"):
+            headers["Authorization"] = str(st["auth"])
+        s0 = time.time()
+        try:
+            r = await c.request(method, path, params=st.get("query") or None, headers=headers,
+                                json=st.get("json") if "json" in st else None, data=st.get("form") if "form" in st else None)
+        except httpx.HTTPError as e:
+            return False, f"{method} {path}: no response ({e.__class__.__name__})"
+        ms = (time.time() - s0) * 1000
+        exp = st.get("expect", 200)
+        exp_list = exp if isinstance(exp, list) else [exp]
+        line = f"{method} {path} → {r.status_code} ({ms:.0f} ms)"
+        lines.append(line)
+        try:
+            body = r.json()
+        except ValueError:
+            body = None
+        if r.status_code not in [int(x) for x in exp_list if str(x).isdigit()]:
+            return False, f"{line}, expected {exp}: {r.text[:160]}"
+        if st.get("contains") and str(st["contains"]) not in r.text:
+            return False, f"{line}: response does not contain “{st['contains']}”"
+        bad = next(((k, v) for k, v in (st.get("check") or {}).items()
+                    if (v == "exists" and _dig(body, k) is None) or (v != "exists" and str(_dig(body, k)) != str(v))), None)
+        if bad:
+            return False, f"{line}: {bad[0]} = {_dig(body, bad[0])!r}, expected {bad[1]!r}"
+        if st.get("maxMs") and ms > float(st["maxMs"]):
+            return False, f"{line}: slower than {st['maxMs']} ms"
+        for var, pth in (st.get("save") or {}).items():
+            val = r.headers.get(pth[7:]) if str(pth).startswith("header:") else _dig(body, pth)
+            if val is None:
+                return False, f"{line}: could not find “{pth}” in the response to save as {var}"
+            env[var] = val
+    return True, ""
+
+
+async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public", settings: dict | None = None, exec_fn=None) -> list[dict]:
+    """Each test is a chain of requests with shared variables and cookies. mode: "local" (Docker on this PC, before a deploy) or "public"
+    (the real site). settings = {"mutate": may tests that create data run, "cleanup": run each test's `cleanup` steps afterwards}.
+    A test's `cleanup` steps run after it, pass or fail, so a test user that was created can be deleted again."""
     import secrets as _s
+    st_ = {"mutate": True, "cleanup": mode == "public", **(settings or {})}
     out = []
     for i, tc in enumerate((suite.get("tests") or [])[:60]):
         name = str(tc.get("name") or f"test {i + 1}")
-        env = {"rand": _s.token_hex(4), "ts": str(int(time.time()))}
-        env.update(_sub(suite.get("vars") or {}, env))
-        env.update(_sub(tc.get("vars") or {}, env))
-        steps_txt, ok, why = [], True, ""
-        t0 = time.time()
-        async with httpx.AsyncClient(base_url=base, timeout=20, follow_redirects=False, trust_env=False, verify=True) as c:
-            for st in tc.get("steps") or []:
-                st = _sub(st, env)
-                method = str(st.get("method") or "GET").upper()
-                path = "/" + str(st.get("path") or "/").lstrip("/")
-                headers = dict(st.get("headers") or {})
-                if st.get("auth"):
-                    headers["Authorization"] = str(st["auth"])
-                s0 = time.time()
-                try:
-                    r = await c.request(method, path, params=st.get("query") or None, headers=headers,
-                                        json=st.get("json") if "json" in st else None,
-                                        data=st.get("form") if "form" in st else None)
-                except httpx.HTTPError as e:
-                    ok, why = False, f"{method} {path}: no response ({e.__class__.__name__})"
-                    break
-                ms = (time.time() - s0) * 1000
-                exp = st.get("expect", 200)
-                exp_list = exp if isinstance(exp, list) else [exp]
-                line = f"{method} {path} → {r.status_code} ({ms:.0f} ms)"
-                steps_txt.append(line)
-                try:
-                    body = r.json()
-                except ValueError:
-                    body = None
-                if r.status_code not in [int(x) for x in exp_list if str(x).isdigit()]:
-                    ok, why = False, f"{line}, expected {exp}: {r.text[:160]}"
-                    break
-                if st.get("contains") and str(st["contains"]) not in r.text:
-                    ok, why = False, f"{line}: response does not contain “{st['contains']}”"
-                    break
-                bad = next(((k, v) for k, v in (st.get("check") or {}).items()
-                            if (v == "exists" and _dig(body, k) is None) or (v != "exists" and str(_dig(body, k)) != str(v))), None)
-                if bad:
-                    ok, why = False, f"{line}: {bad[0]} = {_dig(body, bad[0])!r}, expected {bad[1]!r}"
-                    break
-                if st.get("maxMs") and ms > float(st["maxMs"]):
-                    ok, why = False, f"{line}: slower than {st['maxMs']} ms"
-                    break
-                for var, pth in (st.get("save") or {}).items():
-                    val = r.headers.get(pth[7:]) if str(pth).startswith("header:") else _dig(body, pth)
-                    if val is None:
-                        ok, why = False, f"{line}: could not find “{pth}” in the response to save as {var}"
-                        break
-                    env[var] = val
-                if not ok:
-                    break
-        total = (time.time() - t0) * 1000
-        detail = (f"{len(steps_txt)} step(s) in {total:.0f} ms" if ok else why) + ("\n  " + "\n  ".join(steps_txt) if steps_txt else "")
-        out.append({"name": f"scenario: {name}", "ok": ok, "detail": detail, "level": "ok" if ok else "fail",
-                    "mutates": bool(tc.get("mutates"))})
+        mutates = bool(tc.get("mutates"))
+        only = str(tc.get("only") or "")
+        if only in ("local", "public") and only != mode:
+            out.append(_skip_row(name, f"skipped: this test runs only {only}", mutates))
+        elif mutates and not st_["mutate"]:
+            out.append(_skip_row(name, f"skipped: tests that create data are switched off for {'this PC' if mode == 'local' else 'the public site'} (DevOps → Tests → settings)", True))
+        else:
+            env = {"rand": _s.token_hex(4), "ts": str(int(time.time())), "mode": mode, "base": base}
+            env.update(_sub(suite.get("vars") or {}, env))
+            env.update(_sub(((suite.get("env") or {}).get(mode) or {}).get("vars") or {}, env))
+            env.update(_sub(tc.get("vars") or {}, env))
+            steps_txt: list[str] = []
+            t0 = time.time()
+            async with httpx.AsyncClient(base_url=base, timeout=20, follow_redirects=False, trust_env=False, verify=True) as c:
+                ok, why = await _steps(c, tc.get("steps") or [], env, steps_txt)
+                cl = ""
+                if tc.get("cleanup"):
+                    if st_["cleanup"] and mutates:
+                        c_lines: list[str] = []
+                        cok, cwhy = await _steps(c, tc["cleanup"], env, c_lines, cleanup=True, exec_fn=exec_fn)
+                        cl = "done" if cok else "failed: " + cwhy
+                        steps_txt += ["cleanup:"] + c_lines
+                    else:
+                        cl = "off"
+            total = (time.time() - t0) * 1000
+            detail = (f"{len(steps_txt)} step(s) in {total:.0f} ms" if ok else why)
+            if cl.startswith("failed"):
+                detail += f"\n⚠ cleanup {cl} — remove the test data by hand"
+            detail += ("\n  " + "\n  ".join(steps_txt) if steps_txt else "")
+            out.append({"name": f"scenario: {name}", "ok": ok, "detail": detail, "level": "ok" if ok else "fail", "mutates": mutates,
+                        "skipped": False, "cleanup": cl})
         if on_result:
             on_result(out[-1])
     return out
+
+
+def exec_in(t: Target):
+    """A function that runs a shell command inside one service of the project's compose (used by tests' cleanup steps)."""
+    async def run(service: str, command: str) -> tuple[int, str]:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", service):
+            return 2, "bad service name"
+        return await t.compose(None, "exec", "-T", service, "sh", "-c", command, timeout=90)
+    return run
 
 
 def suite_base(t: Target, port: int | None) -> str:
@@ -932,4 +997,11 @@ TESTS_HELP = """Format of .immersa_cache/deploy/tests.json:
  ]}
 Step fields: method, path, query{}, json{}, form{}, headers{}, auth ("Bearer {{token}}"), expect (code or list),
 contains (substring of the response), check {"a.b": value | "exists"}, save {"variable": "json.path" | "header:Name"}, maxMs.
-Variables: {{rand}} (unique per test), {{ts}}, vars and anything stored via save. Cookies are kept within a test automatically."""
+Variables: {{rand}} (unique per test), {{ts}}, {{mode}} ("local" = Docker on this PC before a deploy, "public" = the real site), vars and anything stored via save.
+Cookies are kept within a test automatically.
+Cleaning up test data: a test that creates data has "mutates": true and a "cleanup": [steps] list. The cleanup steps run after the test (pass or fail) when the
+run settings allow it (by default: on the public site yes, on this PC no), so a created test user can be deleted again. Steps whose variables were never
+filled in (the test stopped before sign-up) are skipped. Besides normal request steps a cleanup may contain {"exec": {"service": "db", "command": "psql -U app -c \\"delete from users where email='{{email}}'\\""}}
+- a command inside a docker compose service - for apps that have no "delete my account" endpoint.
+Per-environment: "only": "local" | "public" limits a test to one place; "env": {"local": {"vars": {...}}, "public": {"vars": {...}}} adds variables per place.
+Private endpoints: sign up a new test user in the test itself, then call the private endpoints with its token (save the token with "save")."""

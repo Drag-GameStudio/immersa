@@ -1124,7 +1124,7 @@ function dvBlocks() {
   } else if (t === 'load') {
     const r = D.load, running = r?.state === 'running', eps = (D.endpoints || []).slice(0, 8);
     { const sd = p.meta?.deploy || {}, su = sd.suite || {}, ls = sd.lastSuite;
-      T(su.count ? `Saved tests: ${su.count}` + (ls ? ` · last run ${ls.rows.filter(x => x.ok).length}/${ls.rows.length} passed ${ls.ok ? '✓' : '✗'}` : ' · not run yet') : 'No saved tests yet — Claude writes them once, then one button runs them.', { size: 18, color: ls ? (ls.ok ? okc : badc) : '#93a4b8' });
+      T(su.count ? `Saved tests: ${su.count}` + (ls ? ` · last run ${ls.rows.filter(x => x.ok && !x.skipped).length}/${ls.rows.filter(x => !x.skipped).length} passed ${ls.ok ? '✓' : '✗'}` : ' · not run yet') : 'No saved tests yet — Claude writes them once, then one button runs them.', { size: 18, color: ls ? (ls.ok ? okc : badc) : '#93a4b8' });
       B.push({ t: 'btns', size: 21, items: [{ id: 'dv:tests:run', label: 'Run tests', disabled: !su.count || !!busy }, { id: 'tests:write', label: su.count ? 'Rewrite (AI)' : 'Write tests (AI)', disabled: !!busy }] });
       (ls?.rows || []).filter(x => !x.ok).slice(0, 4).forEach(x => T('✗ ' + x.name + ': ' + String(x.detail).split('\n')[0].slice(0, 90), { size: 16, color: badc })); }
     T('Many requests from this PC to the app’s public address — speed, errors and server load.', { size: 18, color: '#93a4b8' });
@@ -1370,8 +1370,8 @@ function dvScene() {
     } else P('mnone', 2.7, a, 5.3, 1, { label: 'Containers', text: A ? 'No containers yet. Deploy the app first.' : 'Reading containers…', color: C0.grey });
   } else if (t === 'load') {
     const rs = D.load, running = rs?.state === 'running', eps = (D.endpoints || []).slice(0, 7);
-    { const sd = p.meta?.deploy || {}, su = sd.suite || {}, ls = sd.lastSuite, nOk = ls ? ls.rows.filter(x => x.ok).length : 0;
-      P('tsi', 0, band(0.9), 8, 0.9, { label: 'Saved tests', title: su.count ? `${su.count} tests` : 'No tests yet', titleSize: 32, text: ls ? `${nOk}/${ls.rows.length} passed ${ls.ok ? '✓' : '✗'} in the last run` : su.count ? 'not run yet' : 'Claude writes them once; then one button runs them', color: !ls ? C0.grey : ls.ok ? C0.green : C0.red });
+    { const sd = p.meta?.deploy || {}, su = sd.suite || {}, ls = sd.lastSuite, nOk = ls ? ls.rows.filter(x => x.ok && !x.skipped).length : 0, nRan = ls ? ls.rows.filter(x => !x.skipped).length : 0;
+      P('tsi', 0, band(0.9), 8, 0.9, { label: 'Saved tests', title: su.count ? `${su.count} tests` : 'No tests yet', titleSize: 32, text: ls ? `${nOk}/${nRan} passed ${ls.ok ? '✓' : '✗'} in the last run` + (ls.rows.length > nRan ? `, ${ls.rows.length - nRan} skipped` : '') + ' · the PC app has the run settings' : su.count ? 'not run yet' : 'Claude writes them once; then one button runs them', color: !ls ? C0.grey : ls.ok ? C0.green : C0.red });
       bar([{ key: 'tr', title: 'Run tests', role: 'ok', click: 'dv:tests:run', w: 2.2, disabled: !su.count || !!busy }, { key: 'tw', title: su.count ? 'Rewrite (AI)' : 'Write tests (AI)', role: 'neutral', click: 'tests:write', w: 2.6, disabled: !!busy }]);
       const bad = (ls?.rows || []).filter(x => !x.ok).slice(0, 4);
       if (bad.length) { const fa = band(bad.length * 0.6 - 0.1); bad.forEach((x, i) => P('tf:' + i, 0, fa + i * 0.6, 8, 0.5, { small: true, title: '✗ ' + x.name.slice(0, 60), text: String(x.detail).split('\n')[0].slice(0, 110), color: C0.red })); } }

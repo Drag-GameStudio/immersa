@@ -231,6 +231,16 @@ async def test_deployed(pid: str, target: str):
     return await call("agent", "POST", "/runs", json={"pid": pid, "kind": "test", "text": target})
 
 
+@app.get("/api/p/{pid}/test-settings")
+async def test_settings_get(pid: str):
+    return await call("agent", "GET", f"/deploy/{pid}/test-settings", timeout=15)
+
+
+@app.put("/api/p/{pid}/test-settings")
+async def test_settings_put(pid: str, b: dict):
+    return await call("agent", "POST", f"/deploy/{pid}/test-settings", json={k: b[k] for k in ("preDeploy", "local", "public") if k in b}, timeout=15)
+
+
 @app.post("/api/p/{pid}/suite/{target}")
 async def run_saved_suite(pid: str, target: str):
     """Run only the saved scenario tests (tests.json): no Claude, no tokens."""

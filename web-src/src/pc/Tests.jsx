@@ -1,5 +1,6 @@
 // DevOps: saved scenario tests. Claude writes them once (tests.json inside the project); this panel runs them any time without Claude and without tokens.
-import { useState } from 'react';
+// They also run automatically on this PC in Docker BEFORE every deploy to a server. Settings say, per place, whether tests may create data and whether it is removed again.
+import { useEffect, useState } from 'react';
 import * as C from '../core.js';
 import { useCoreEvents } from '../hooks.js';
 import { useUi } from './ui.jsx';
@@ -10,25 +11,45 @@ const ago = t => {
   const s = Math.max(0, (Date.now() - t) / 1000);
   return s < 60 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : s < 86400 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago';
 };
+const DEF = { preDeploy: true, local: { mutate: true, cleanup: false }, public: { mutate: true, cleanup: true } };
+
+function Opt({ on, set, title, hint }) {
+  return (
+    <label className="switch-row" style={{ padding: '3px 0' }}>
+      <span>{title}{hint && <><br /><small className="muted">{hint}</small></>}</span>
+      <input type="checkbox" checked={!!on} onChange={e => set(e.target.checked)} />
+    </label>
+  );
+}
 
 export function TestsPanel() {
   useCoreEvents('project', 'busy', 'testLive');
   const { toast } = useUi();
   const [open, setOpen] = useState(null);
+  const [st, setSt] = useState(DEF);
+  const pid = state.project?.id;
+  useEffect(() => { if (pid) C.testSettings(pid).then(setSt).catch(() => {}); }, [pid]);
   const dep = ((state.project || {}).meta || {}).deploy || {};
-  const suite = dep.suite || {}, last = dep.lastSuite || null;
+  const suite = dep.suite || {}, last = dep.lastSuite || null, pre = dep.preDeploy || null;
   const live = state.testLive && !state.testLive.ended ? state.testLive : null;
   const busy = !!state.busy;
   const deployed = !!(dep.oracle?.ok || dep.local || dep.docker?.ok || dep.lastTest);
   const count = suite.count || 0;
   const byName = new Map((last?.rows || []).map(r => [r.name, r]));
   const fail = e => toast('Tests', e.message, '#ff7b72');
+  const ran = last ? last.rows.filter(r => !r.skipped) : [];
 
   const run = () => C.runSuite('auto').catch(fail);
   const write = () => {
     if (count && !window.confirm(`Claude will write the tests again and replace the ${count} saved ones. Continue?`)) return;
     C.runTask('tests').catch(fail);
   };
+  const change = patch => {
+    const next = { ...st, ...patch };
+    setSt(next);
+    C.setTestSettings(patch).then(setSt).catch(e => { fail(e); C.testSettings(pid).then(setSt).catch(() => {}); });
+  };
+  const place = (m, k) => v => change({ [m]: { ...st[m], [k]: v } });
 
   return (
     <div className="hs-panel">
@@ -43,7 +64,7 @@ export function TestsPanel() {
       </div>
 
       {!count && <p className="muted small">{deployed
-        ? 'Press “Write tests with Claude”: he reads your code, writes 8–25 HTTP scenarios (sign-up, sign-in, protected pages, bad input), checks them on the running site and saves them. After that “Run tests” takes seconds.'
+        ? 'Press “Write tests with Claude”: he reads your code, writes 8–25 HTTP scenarios (sign-up, sign-in, private pages that need an account, bad input), checks them on the running site, adds clean-up steps that delete the test users again, and saves everything. After that “Run tests” takes seconds.'
         : 'Deploy the project first (Deploy tab) — tests are written and checked against the running site.'}</p>}
 
       {live && <div className="lt-prog"><i style={{ width: live.total ? Math.min(100, (live.checks.filter(Boolean).length / live.total) * 100) + '%' : '20%' }} /></div>}
@@ -51,9 +72,12 @@ export function TestsPanel() {
 
       {last && !live && (
         <div className="row">
-          <span className={'lt-state ' + (last.ok ? 'done' : 'error')}>{last.ok ? 'all passed' : `${last.rows.filter(r => !r.ok).length} failed`}</span>
-          <span className="muted small">{last.rows.filter(r => r.ok).length}/{last.rows.length} · {ago(last.at)} · {last.base}</span>
+          <span className={'lt-state ' + (last.ok ? 'done' : 'error')}>{last.ok ? 'all passed' : `${ran.filter(r => !r.ok).length} failed`}</span>
+          <span className="muted small">{ran.filter(r => r.ok).length}/{ran.length} ran{last.rows.length > ran.length ? ` · ${last.rows.length - ran.length} skipped` : ''} · {last.mode === 'public' ? 'public site' : 'this PC'} · {ago(last.at)}</span>
         </div>
+      )}
+      {pre && !live && (
+        <div className="muted small">Last check before deploy (on this PC, in Docker): <b style={{ color: pre.ok ? '#3fb950' : '#ff7b72' }}>{pre.ok ? 'passed' : 'failed'}</b> · {ago(pre.at)}</div>
       )}
 
       {count > 0 && (
@@ -64,9 +88,10 @@ export function TestsPanel() {
             return (
               <div key={i} className="ts-row">
                 <div className="row" style={{ cursor: r ? 'pointer' : 'default' }} onClick={() => r && setOpen(o ? null : i)}>
-                  <b style={{ width: 18, color: !r ? 'var(--muted, #8b949e)' : r.ok ? '#3fb950' : '#ff7b72' }}>{!r ? '•' : r.ok ? '✓' : '✗'}</b>
+                  <b style={{ width: 18, color: !r || r.skipped ? 'var(--muted, #8b949e)' : r.ok ? '#3fb950' : '#ff7b72' }}>{!r ? '•' : r.skipped ? '–' : r.ok ? '✓' : '✗'}</b>
                   <span>{name}</span>
-                  {r?.mutates && <span className="muted small">creates test data</span>}
+                  {r?.mutates && <span className="muted small">creates test data{r.cleanup === 'done' ? ' · removed afterwards' : r.cleanup === 'off' ? ' · not removed (cleanup is off)' : r.cleanup?.startsWith('failed') ? ' · ⚠ cleanup failed' : ''}</span>}
+                  {r?.skipped && <span className="muted small">skipped</span>}
                 </div>
                 {o && r && <pre className="ts-detail muted small" style={{ whiteSpace: 'pre-wrap', margin: '4px 0 8px 26px' }}>{r.detail}</pre>}
               </div>
@@ -75,7 +100,23 @@ export function TestsPanel() {
           {(suite.count || 0) > (suite.names || []).length && <span className="muted small">…and {suite.count - suite.names.length} more</span>}
         </div>
       )}
-      <p className="muted small">Tests create new test users on each run (names contain a random part) and never delete or change anyone else's data. The full “Test” in the Deploy tab also runs these scenarios, together with container, log and memory checks.</p>
+
+      <h4 style={{ margin: '16px 0 4px' }}>When the tests run</h4>
+      <Opt on={st.preDeploy} set={v => change({ preDeploy: v })} title="Before every deploy to a server, run them on this PC in Docker"
+        hint="The project is started locally first and tested. If a test fails, nothing is sent to the server. Needs Docker Desktop; skipped on the first deploy (no tests yet)." />
+      <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', marginTop: 6 }}>
+        <div style={{ flex: '1 1 260px' }}>
+          <b>On this PC (Docker, before deploy)</b><br /><small className="muted">A throw-away copy: test users are harmless here.</small>
+          <Opt on={st.local.mutate} set={place('local', 'mutate')} title="Run tests that create data (sign-ups, posts…)" />
+          <Opt on={st.local.cleanup} set={place('local', 'cleanup')} title="Delete the test data afterwards" hint="Runs each test's clean-up steps." />
+        </div>
+        <div style={{ flex: '1 1 260px' }}>
+          <b>On the public site (the Run tests button after a deploy)</b><br /><small className="muted">Real users and a real database.</small>
+          <Opt on={st.public.mutate} set={place('public', 'mutate')} title="Run tests that create data (sign-ups, posts…)" hint="Off = those tests are skipped; private pages are then not checked." />
+          <Opt on={st.public.cleanup} set={place('public', 'cleanup')} title="Delete the test data afterwards" hint="The created test user is removed again by the test's clean-up steps." />
+        </div>
+      </div>
+      <p className="muted small">Each test signs up its own new test user (the name contains a random part) and never touches anyone else's data. If a clean-up step fails, the test shows a warning and tells you what to remove by hand. The full “Test” in the Deploy tab also runs these scenarios, together with container, log and memory checks.</p>
     </div>
   );
 }

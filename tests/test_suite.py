@@ -40,6 +40,13 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, {"access_token": "tok-" + b["email"]})
         self._send(404, {})
 
+    def do_DELETE(self):
+        tok = self.headers.get("Authorization", "")[7:]
+        if self.path == "/me" and tok in USERS:
+            del USERS[tok]
+            return self._send(204, {})
+        self._send(404, {})
+
 
 class Suite(unittest.TestCase):
     @classmethod
@@ -54,6 +61,9 @@ class Suite(unittest.TestCase):
 
     def run_suite(self, suite):
         return asyncio.run(DT.run_suite(self.base, suite))
+
+    def run_suite_mode(self, suite, mode, settings):
+        return asyncio.run(DT.run_suite(self.base, suite, mode=mode, settings=settings))
 
     def test_passing_scenario_with_saved_variables_and_random_user(self):
         res = self.run_suite({"vars": {"email": "u-{{rand}}@example.com"}, "tests": [
@@ -77,6 +87,74 @@ class Suite(unittest.TestCase):
     def test_unreachable_server_is_a_failure_not_a_crash(self):
         res = asyncio.run(DT.run_suite("http://127.0.0.1:9", {"tests": [{"name": "x", "steps": [{"path": "/"}]}]}))
         self.assertFalse(res[0]["ok"])
+
+    SIGNUP = [{"method": "POST", "path": "/login", "json": {"email": "{{email}}"}, "expect": 200, "save": {"token": "access_token"}}]
+    CLEAN = [{"method": "DELETE", "path": "/me", "auth": "Bearer {{token}}", "expect": [200, 204, 404]}]
+
+    def one(self, **kw):
+        t = {"name": "private area", "mutates": True, "steps": self.SIGNUP + [{"path": "/me", "auth": "Bearer {{token}}", "expect": 200}],
+             "cleanup": self.CLEAN, **kw}
+        return {"vars": {"email": "u-{{rand}}@example.com"}, "tests": [t]}
+
+    def test_cleanup_deletes_the_test_user_on_the_public_site(self):
+        USERS.clear()
+        res = self.run_suite_mode(self.one(), "public", {"mutate": True, "cleanup": True})
+        self.assertTrue(res[0]["ok"], res)
+        self.assertEqual(res[0]["cleanup"], "done")
+        self.assertEqual(USERS, {})                                   # the user created by the test is gone
+
+    def test_cleanup_off_leaves_the_user_locally(self):
+        USERS.clear()
+        res = self.run_suite_mode(self.one(), "local", {"mutate": True, "cleanup": False})
+        self.assertTrue(res[0]["ok"])
+        self.assertEqual(res[0]["cleanup"], "off")
+        self.assertEqual(len(USERS), 1)
+
+    def test_cleanup_runs_even_when_the_test_fails_after_signup(self):
+        USERS.clear()
+        res = self.run_suite_mode(self.one(steps=self.SIGNUP + [{"path": "/", "expect": 500}]), "public", {"mutate": True, "cleanup": True})
+        self.assertFalse(res[0]["ok"])
+        self.assertEqual(USERS, {})
+
+    def test_cleanup_is_skipped_when_signup_never_happened(self):
+        USERS.clear()
+        res = self.run_suite_mode(self.one(steps=[{"path": "/nope", "expect": 200}]), "public", {"mutate": True, "cleanup": True})
+        self.assertFalse(res[0]["ok"])
+        self.assertEqual(res[0]["cleanup"], "done")                   # nothing to delete: the step was skipped, not sent with a literal {{token}}
+
+    def test_data_creating_tests_can_be_switched_off(self):
+        USERS.clear()
+        res = self.run_suite_mode(self.one(), "public", {"mutate": False, "cleanup": True})
+        self.assertTrue(res[0]["skipped"])
+        self.assertEqual(USERS, {})
+
+    def test_only_local_or_public(self):
+        suite = {"tests": [{"name": "a", "only": "local", "steps": [{"path": "/"}]}, {"name": "b", "only": "public", "steps": [{"path": "/"}]}]}
+        self.assertEqual([r["skipped"] for r in self.run_suite_mode(suite, "local", {})], [False, True])
+        self.assertEqual([r["skipped"] for r in self.run_suite_mode(suite, "public", {})], [True, False])
+
+    def test_exec_cleanup_step(self):
+        calls = []
+
+        async def fake(service, command):
+            calls.append((service, command))
+            return 0, ""
+        suite = self.one(cleanup=[{"exec": {"service": "db", "command": "delete from users where email='{{email}}'"}}])
+        res = asyncio.run(DT.run_suite(self.base, suite, mode="public", settings={"mutate": True, "cleanup": True}, exec_fn=fake))
+        self.assertEqual(res[0]["cleanup"], "done")
+        self.assertEqual(calls[0][0], "db")
+        self.assertIn("@example.com", calls[0][1])                    # variables are filled in
+
+    def test_exec_is_not_allowed_in_normal_steps(self):
+        res = self.run_suite({"tests": [{"name": "x", "steps": [{"exec": {"service": "db", "command": "rm -rf /"}}]}]})
+        self.assertNotIn("exec", res[0]["detail"].lower().replace("expect", ""))   # treated as a plain GET /, never executed
+
+    def test_settings_defaults(self):
+        w = Path(tempfile.mkdtemp())
+        s = DT.test_settings(w)
+        self.assertTrue(s["preDeploy"])
+        self.assertEqual(s["local"], {"mutate": True, "cleanup": False})
+        self.assertEqual(s["public"], {"mutate": True, "cleanup": True})
 
     def test_suite_file_roundtrip(self):
         w = Path(tempfile.mkdtemp())
