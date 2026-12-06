@@ -345,7 +345,7 @@ async def predeploy_gate(run: Run, p: dict, w: Path, say, stopped, on_line) -> N
     suite = DT.suite_cfg(w)
     if not ts["preDeploy"] or not suite or not (w / "docker-compose.yml").exists():
         return
-    n = len((suite.get("tests") or [])[:60])
+    n = len((suite.get("tests") or [])[:DT.MAX_TESTS])
     await say(f"pre-deploy check: starting the project in Docker on this PC and running {n} saved tests before anything goes to the server…")
     await message(pid, "assistant", f"Step 1 of the deploy: testing on this PC first. I start the project in Docker here and run your {n} saved tests. "
                   "If one fails, nothing is sent to the server.", {"test": "local"}, run)
@@ -659,7 +659,7 @@ async def suite_run(run: Run, p: dict, target: str | None) -> None:
     base = DT.suite_base(t, t.port if t.port in ports else (ports[0] if ports else None))
     if not base:
         raise ClaudeError(f"The site is not running on {where} (no published port or public address). Deploy it first.")
-    n = len((suite.get("tests") or [])[:60])
+    n = len((suite.get("tests") or [])[:DT.MAX_TESTS])
     live = LiveTest(pid, target)
     live("phase", {"text": f"saved tests: 0/{n}…", "total": n})
     done = [0]

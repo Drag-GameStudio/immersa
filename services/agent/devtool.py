@@ -347,7 +347,7 @@ async def test(t: Target, public: bool = True, endpoints: list[dict] | None = No
     suite = suite_cfg(t.w)
     cfg0 = checks_cfg(t.w)
     total = (len(rows) + 2 + len([c for c in (cfg0.get("checks") or [])[:12] if isinstance(c, dict) and c.get("path")])
-             + ((len((endpoints or [])[:60]) + 1) if endpoints else 0) + len((suite.get("tests") or [])[:60]) + 2
+             + ((len((endpoints or [])[:60]) + 1) if endpoints else 0) + len((suite.get("tests") or [])[:MAX_TESTS]) + 2
              + (1 if public and t.public_url() else 0))
     say("phase", {"text": "checking the entry port and home page…", "total": total})
     if not ports:
@@ -373,7 +373,7 @@ async def test(t: Target, public: bool = True, endpoints: list[dict] | None = No
     if suite and port:
         base = suite_base(t, port)
         if base:
-            n = len((suite.get("tests") or [])[:60])
+            n = len((suite.get("tests") or [])[:MAX_TESTS])
             say("phase", {"text": f"scenarios from tests.json: 0/{n}…"})
             done = [0]
 
@@ -834,8 +834,14 @@ def suite_info(w: Path, endpoints: list[dict] | None = None) -> dict:
         for c in x.get("covers") or []:
             m, _, pth = str(c).strip().partition(" ")
             covered.add(_norm_ep(m, pth))
-    out = {"count": len(tests), "names": [str(x.get("name", "")) for x in tests][:60], "groups": [str(x.get("group") or "other") for x in tests][:60],
+    out = {"count": len(tests), "names": [str(x.get("name", "")) for x in tests][:MAX_TESTS], "groups": [str(x.get("group") or "other") for x in tests][:MAX_TESTS],
            "byGroup": groups, "at": int(f.stat().st_mtime * 1000) if f.exists() else None}
+    if s.get("setup"):
+        out["names"] = ["setup: shared test account (created once for all tests)"] + out["names"]
+        out["groups"] = ["setup"] + out["groups"]
+        if s.get("teardown"):
+            out["names"].append("teardown: remove the shared test account")
+            out["groups"].append("setup")
     if endpoints:
         want = {_norm_ep(e.get("method", "GET"), e.get("path", "/")): f"{str(e.get('method', 'GET')).upper()} {e.get('path', '/')}" for e in endpoints if e.get("path")}
         hit = [k for k in want if k in covered]
@@ -963,6 +969,9 @@ async def _steps(c: httpx.AsyncClient, steps: list, env: dict, lines: list[str],
     return True, ""
 
 
+MAX_TESTS = 150
+
+
 async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public", settings: dict | None = None, exec_fn=None) -> list[dict]:
     """Each test is a chain of requests with shared variables and cookies. mode: "local" (Docker on this PC, before a deploy) or "public"
     (the real site). settings = {"mutate": may tests that create data run, "cleanup": run each test's `cleanup` steps afterwards}.
@@ -970,22 +979,52 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
     import secrets as _s
     st_ = {"mutate": True, "cleanup": mode == "public", **(settings or {})}
     out = []
-    for i, tc in enumerate((suite.get("tests") or [])[:60]):
+    # Shared account: `setup` runs ONCE (e.g. sign up + sign in, `save` the token), every test that needs it gets the same variables and cookies,
+    # `teardown` runs at the very end (delete the account). Tests that must not depend on it simply do not use it.
+    shared: dict = {}
+    jar = httpx.Cookies()
+    setup_ok: bool | None = None  # None: there is no setup
+    setup_steps, teardown_steps = suite.get("setup") or [], suite.get("teardown") or []
+    base_env = {"rand": _s.token_hex(4), "ts": str(int(time.time())), "mode": mode, "base": base}
+    base_env.update(_sub(suite.get("vars") or {}, base_env))
+    base_env.update(_sub(((suite.get("env") or {}).get(mode) or {}).get("vars") or {}, base_env))
+    if setup_steps:
+        if not st_["mutate"]:
+            setup_ok = False
+            out.append(_skip_row("setup: shared test account", f"skipped: tests that create data are switched off for {'this PC' if mode == 'local' else 'the public site'}", True, {}))
+        else:
+            shared = dict(base_env)
+            lines0: list[str] = []
+            t0 = time.time()
+            async with httpx.AsyncClient(base_url=base, timeout=20, follow_redirects=False, trust_env=False, verify=True) as c:
+                setup_ok, why = await _steps(c, setup_steps, shared, lines0)
+                jar = httpx.Cookies(c.cookies)
+            ms0 = (time.time() - t0) * 1000
+            out.append({"name": "scenario: setup: shared test account (created once for all tests)", "ok": setup_ok, "level": "ok" if setup_ok else "fail", "mutates": True, "skipped": False,
+                        "cleanup": "", "group": "setup", "covers": [], "ms": round(ms0),
+                        "detail": (f"{len(lines0)} step(s) in {ms0:.0f} ms" if setup_ok else why + "\nTests that need the shared account are skipped.") + ("\n  " + "\n  ".join(lines0) if lines0 else "")})
+        if on_result:
+            on_result(out[-1])
+    for i, tc in enumerate((suite.get("tests") or [])[:MAX_TESTS]):
         name = str(tc.get("name") or f"test {i + 1}")
         mutates = bool(tc.get("mutates"))
         only = str(tc.get("only") or "")
         if only in ("local", "public") and only != mode:
             out.append(_skip_row(name, f"skipped: this test runs only {only}", mutates, tc))
+        elif tc.get("needsSetup") and setup_ok is not True:
+            out.append(_skip_row(name, "skipped: the shared test account was not created (see the setup row)", mutates, tc))
         elif mutates and not st_["mutate"]:
             out.append(_skip_row(name, f"skipped: tests that create data are switched off for {'this PC' if mode == 'local' else 'the public site'} (DevOps → Tests → settings)", True, tc))
         else:
-            env = {"rand": _s.token_hex(4), "ts": str(int(time.time())), "mode": mode, "base": base}
-            env.update(_sub(suite.get("vars") or {}, env))
-            env.update(_sub(((suite.get("env") or {}).get(mode) or {}).get("vars") or {}, env))
+            env = dict(shared) if tc.get("needsSetup") else {"rand": _s.token_hex(4), "ts": str(int(time.time())), "mode": mode, "base": base}
+            if not tc.get("needsSetup"):
+                env.update(_sub(suite.get("vars") or {}, env))
+                env.update(_sub(((suite.get("env") or {}).get(mode) or {}).get("vars") or {}, env))
             env.update(_sub(tc.get("vars") or {}, env))
             steps_txt: list[str] = []
             t0 = time.time()
-            async with httpx.AsyncClient(base_url=base, timeout=20, follow_redirects=False, trust_env=False, verify=True) as c:
+            async with httpx.AsyncClient(base_url=base, timeout=20, follow_redirects=False, trust_env=False, verify=True,
+                                         cookies=jar if tc.get("needsSetup") else None) as c:
                 ok, why = await _steps(c, tc.get("steps") or [], env, steps_txt)
                 cl = ""
                 if tc.get("cleanup"):
@@ -1004,6 +1043,18 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
             out.append({"name": f"scenario: {name}", "ok": ok, "detail": detail, "level": "ok" if ok else "fail", "mutates": mutates,
                         "skipped": False, "cleanup": cl, "group": str(tc.get("group") or ""),
                         "covers": list(tc.get("covers") or [])[:12], "ms": round(total)})
+        if on_result:
+            on_result(out[-1])
+    if setup_ok and teardown_steps:
+        if st_["cleanup"]:
+            lines1: list[str] = []
+            async with httpx.AsyncClient(base_url=base, timeout=20, follow_redirects=False, trust_env=False, verify=True, cookies=jar) as c:
+                tok, twhy = await _steps(c, teardown_steps, shared, lines1, cleanup=True, exec_fn=exec_fn)
+            out.append({"name": "scenario: teardown: remove the shared test account", "ok": tok, "level": "ok" if tok else "fail", "mutates": True, "skipped": False,
+                        "cleanup": "done" if tok else "failed: " + twhy, "group": "setup", "covers": [], "ms": 0,
+                        "detail": ("removed" if tok else twhy + "\n⚠ remove the shared test account by hand") + ("\n  " + "\n  ".join(lines1) if lines1 else "")})
+        else:
+            out.append(_skip_row("teardown: remove the shared test account", "skipped: cleanup is switched off for this place, the shared test account stays", True, {}))
         if on_result:
             on_result(out[-1])
     return out
@@ -1066,5 +1117,11 @@ Cleaning up test data: a test that creates data has "mutates": true and a "clean
 run settings allow it (by default: on the public site yes, on this PC no), so a created test user can be deleted again. Steps whose variables were never
 filled in (the test stopped before sign-up) are skipped. Besides normal request steps a cleanup may contain {"exec": {"service": "db", "command": "psql -U app -c \\"delete from users where email='{{email}}'\\""}}
 - a command inside a docker compose service - for apps that have no "delete my account" endpoint.
+Shared account (sign-up happens ONCE for the whole run, not in every test): top-level "setup": [steps] runs first (sign up + sign in, `save` the token and ids), tests that need that account
+have "needsSetup": true and just use {{token}} / {{email}} (cookies are shared too), top-level "teardown": [steps] runs at the very end and deletes the account (a request step or {"exec": ...}).
+Tests that must create their own users (sign-up, duplicate e-mail, wrong password, "user B must not see user A's data") do not use needsSetup. Example:
+ "setup": [{"method": "POST", "path": "/api/auth/register", "json": {"email": "{{email}}", "password": "{{password}}"}, "expect": [200, 201]},
+           {"method": "POST", "path": "/api/auth/login", "json": {"email": "{{email}}", "password": "{{password}}"}, "expect": 200, "save": {"token": "access_token"}}],
+ "teardown": [{"method": "DELETE", "path": "/api/users/me", "auth": "Bearer {{token}}", "expect": [200, 204, 404]}]
 Per-environment: "only": "local" | "public" limits a test to one place; "env": {"local": {"vars": {...}}, "public": {"vars": {...}}} adds variables per place.
 Private endpoints: sign up a new test user in the test itself, then call the private endpoints with its token (save the token with "save")."""

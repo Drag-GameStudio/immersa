@@ -34,17 +34,23 @@ STEP 2 - DESIGN: a coverage matrix, then the tests. Use these groups (field "gro
   security     responses never contain password hashes, tokens of other users or internal fields ("notContains"); a foreign Origin header is not reflected together with credentials;
                "expectHeader": {"x-powered-by": "absent"} only if it is true for this stack. No attack payloads that could damage data: only harmless probes (e.g. a quote and <b> in a text field stays inert).
   performance  the main GET endpoints answer in time: "maxMs" (1500 for simple reads; the local run is on a fast machine, the public one has network latency - keep budgets generous, never flaky).
-Per endpoint group aim for: 1 happy path + 1 auth/permission check + 2-3 negative cases. Typical total: 25-60 tests (the runner takes at most 60).
+Per endpoint group aim for: 1 happy path + 1 auth/permission check + 2-3 negative cases. Be exhaustive, not minimal: write MANY small tests, typically 60-150 for a real application (the runner takes at most 150). A suite of 10 tests is a failure of this task.
+  COVERAGE TARGET: at least 90% of the endpoints listed above (aim for 100%) must appear in some test's "covers", counting both the endpoint and its important methods. For each endpoint write at
+  least: success, no/invalid token (private ones), validation error (ones with a body), not-found (ones with an id). Then re-read the coverage figure and keep adding tests until the target is met.
+  SHARED ACCOUNT (important): sign-up/sign-in must NOT be repeated in every test. Put the account creation once into the top-level "setup" steps (register, log in, "save" the token) and its
+  deletion into "teardown"; every test that only needs a signed-in user gets "needsSetup": true and uses {{token}}. Only tests that are ABOUT sign-up/sign-in/duplicates/wrong passwords, and the
+  second user for "user B cannot read user A's data", create their own users (with their own cleanup).
 
 STEP 3 - WRITE tests.json with these standards
-  • Independent: no test relies on another test, on the run order or on rows that already exist. Each test creates what it needs (its own new user and data) and removes it.
+  • Independent: no test relies on another test, on the run order or on rows that already exist. Each test creates the DATA it needs (items, notes, ...) and removes it; the signed-in account comes from the shared "setup".
   • Deterministic: unique data from {{rand}} in every name/email/title; no sleeps, no times, no random failures. Never assert on values that change (timestamps, auto ids) - assert their TYPE.
   • Strong assertions: not only the status. Check the body: "check" for exact values, "types" for field types, "contains"/"notContains" for text, "expectHeader" for headers.
     Always use the narrowest "expect" (201 for create, 204 for delete) unless the API really allows several.
   • One behaviour per test. Name = "group: what happens - expected result", e.g. "authz: user B cannot read user A's note - 404".
-  • Private endpoints need an account: sign a NEW test user up inside the test, sign in, "save" the token, call the endpoint with "auth": "Bearer {{token}}" (or the cookie, which the runner keeps).
+  • Private endpoints need an account: create it ONCE in the top-level "setup" (and delete it in "teardown"), mark the tests "needsSetup": true and call with "auth": "Bearer {{token}}" (the cookie is shared too).
+    If the setup fails, those tests are skipped and the setup row shows why. If the app has no way to delete an account, use an "exec" step in "teardown".
   • Safe on the real site: only data created by the test itself; never touch other people's data; no admin, payment, e-mail/SMS or third-party actions; no bulk or heavy requests.
-  • Mark every test that creates anything with "mutates": true and give it "cleanup": [...] that removes it, the test user first. Use the app's own endpoint (DELETE /api/users/me with
+  • Mark every test that creates anything with "mutates": true and give it "cleanup": [...] that removes it (the shared account is removed by "teardown", not by each test). Use the app's own endpoint (DELETE /api/users/me with
     {{token}}, expect [200,204,404]) or, when there is none, {"exec": {"service": "<compose service>", "command": "<shell command that deletes exactly this test's rows, filtered by {{email}}>"}}.
     Cleanup runs even when the test fails halfway (steps whose variables were never filled in are skipped by the runner). If neither works, tell the user in your answer what to remove by hand.
   • "only": "local" | "public" for checks that make sense in one place only; "env": {"local": {"vars": {}}, "public": {"vars": {}}} for per-place variables.

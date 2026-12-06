@@ -211,6 +211,40 @@ class Suite(unittest.TestCase):
         for needle in ("openapi", "authz", "validation", "cleanup", "covers", "Independent", "TWICE", "never 500", "NEVER 500"):
             self.assertIn(needle.lower(), QA_PROMPT.lower().replace("never 500", "never 500"))
 
+    def test_shared_account_is_created_once_and_removed_at_the_end(self):
+        logins = []
+        orig = DT._steps
+
+        async def spy(c, steps, env, lines, cleanup=False, exec_fn=None):
+            logins.extend(1 for s in steps if s.get("path") == "/login" and not cleanup)
+            return await orig(c, steps, env, lines, cleanup, exec_fn)
+        DT._steps = spy
+        try:
+            suite = {"vars": {"email": "u-{{rand}}@example.com"}, "setup": self.SIGNUP,
+                     "teardown": [{"path": "/me", "auth": "Bearer {{token}}", "expect": 200}],
+                     "tests": [{"name": f"me {i}", "needsSetup": True, "steps": [{"path": "/me", "auth": "Bearer {{token}}", "check": {"email": "{{email}}"}}]} for i in range(5)]}
+            res = self.run_suite_mode(suite, "public", {"mutate": True, "cleanup": True})
+        finally:
+            DT._steps = orig
+        self.assertEqual(len(res), 7, [r["name"] for r in res])             # setup + 5 tests + teardown
+        self.assertTrue(all(r["ok"] for r in res), res)
+        self.assertEqual(len(logins), 1)                                    # one sign-up for all five tests
+        self.assertTrue(res[-1]["name"].endswith("remove the shared test account"))
+
+    def test_failed_or_disabled_setup_skips_dependent_tests(self):
+        bad = {"setup": [{"method": "POST", "path": "/nope", "expect": 200}], "tests": [
+            {"name": "needs it", "needsSetup": True, "steps": [{"path": "/me", "auth": "Bearer {{token}}"}]},
+            {"name": "independent", "steps": [{"path": "/"}]}]}
+        res = self.run_suite(bad)
+        self.assertFalse(res[0]["ok"])
+        self.assertTrue(res[1]["skipped"] and res[2]["ok"])
+        off = self.run_suite_mode({**bad, "setup": self.SIGNUP}, "local", {"mutate": False, "cleanup": False})
+        self.assertTrue(res[1]["skipped"] and off[0]["skipped"] and off[1]["skipped"] and off[2]["ok"])
+
+    def test_more_than_sixty_tests_are_run(self):
+        res = self.run_suite({"tests": [{"name": f"t{i}", "steps": [{"path": "/"}]} for i in range(100)]})
+        self.assertEqual(len(res), 100)
+
     def test_suite_file_roundtrip(self):
         w = Path(tempfile.mkdtemp())
         (w / "tests.json").write_text(json.dumps({"tests": [{"name": "a", "steps": []}, {"name": "b", "steps": []}]}), encoding="utf-8")
