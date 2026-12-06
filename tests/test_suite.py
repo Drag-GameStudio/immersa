@@ -27,6 +27,10 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/":
             return self._send(200, {"html": "<html>"})
+        if self.path == "/leak":
+            return self._send(500, {"error": "Traceback (most recent call last): File /app/main.py"})
+        if self.path == "/typed":
+            return self._send(200, {"id": 7, "name": "x", "tags": [], "ok": True})
         if self.path == "/me":
             tok = self.headers.get("Authorization", "")
             return self._send(200, {"email": USERS[tok[7:]]}) if tok[7:] in USERS else self._send(401, {"error": "no"})
@@ -34,7 +38,11 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
-        b = json.loads(self.rfile.read(n) or b"{}")
+        raw = self.rfile.read(n) or b"{}"
+        try:
+            b = json.loads(raw)
+        except ValueError:
+            return self._send(422, {"error": "invalid json"})
         if self.path == "/login":
             USERS["tok-" + b["email"]] = b["email"]
             return self._send(200, {"access_token": "tok-" + b["email"]})
@@ -155,6 +163,53 @@ class Suite(unittest.TestCase):
         self.assertTrue(s["preDeploy"])
         self.assertEqual(s["local"], {"mutate": True, "cleanup": False})
         self.assertEqual(s["public"], {"mutate": True, "cleanup": True})
+
+    def test_malformed_json_must_be_rejected_not_crash(self):
+        res = self.run_suite({"tests": [{"name": "bad json", "steps": [{"method": "POST", "path": "/login", "body": "{bad", "headers": {"Content-Type": "application/json"}, "expect": [400, 422]}]}]})
+        self.assertTrue(res[0]["ok"], res)
+
+    def test_not_contains_headers_and_types(self):
+        ok = self.run_suite({"tests": [{"name": "typed", "steps": [{"path": "/typed", "types": {"id": "int", "name": "str", "tags": "list", "ok": "bool"},
+                                                                    "expectHeader": {"content-type": "json", "x-powered-by": "absent"}, "notContains": ["Traceback"]}]}]})
+        self.assertTrue(ok[0]["ok"], ok)
+        bad = self.run_suite({"tests": [{"name": "a", "steps": [{"path": "/typed", "types": {"id": "str"}}]},
+                                         {"name": "b", "steps": [{"path": "/leak", "expect": 500, "notContains": "Traceback"}]},
+                                         {"name": "c", "steps": [{"path": "/typed", "expectHeader": {"content-type": "xml"}}]}]})
+        self.assertEqual([r["ok"] for r in bad], [False, False, False])
+        self.assertIn("expected str", bad[0]["detail"])
+        self.assertIn("must not contain", bad[1]["detail"])
+
+    def test_result_rows_carry_group_and_covers(self):
+        res = self.run_suite({"tests": [{"name": "t", "group": "smoke", "covers": ["GET /"], "steps": [{"path": "/"}]}]})
+        self.assertEqual((res[0]["group"], res[0]["covers"]), ("smoke", ["GET /"]))
+
+    def test_results_are_kept_separately_for_this_pc_and_the_server(self):
+        rows = [{"name": "scenario: a", "ok": True, "detail": "", "skipped": False}, {"name": "scenario: b", "ok": False, "detail": "x", "skipped": False}]
+        d = {}
+        DT.record_suite(d, "local", DT.suite_record(rows, "local", "http://127.0.0.1:1", "local"))
+        DT.record_suite(d, "public", DT.suite_record(rows[:1], "oracle", "https://x", "public"))
+        DT.record_suite(d, "local", DT.suite_record(rows[:1], "local", "http://127.0.0.1:1", "local"))
+        self.assertFalse(d["suiteRuns"]["local"]["history"][0]["ok"])      # history: first run failed ...
+        self.assertTrue(d["suiteRuns"]["local"]["ok"])                     # ... the latest passed
+        self.assertEqual(len(d["suiteRuns"]["local"]["history"]), 2)
+        self.assertEqual(len(d["suiteRuns"]["public"]["history"]), 1)
+        self.assertTrue(d["suiteRuns"]["public"]["ok"] and d["lastSuite"]["mode"] == "local")
+
+    def test_coverage_and_groups(self):
+        w = Path(tempfile.mkdtemp())
+        (w / "tests.json").write_text(json.dumps({"tests": [
+            {"name": "a", "group": "crud", "covers": ["GET /api/items/{id}"], "steps": []},
+            {"name": "b", "group": "auth", "covers": ["POST /api/login"], "steps": []}]}), encoding="utf-8")
+        eps = [{"method": "GET", "path": "/api/items/:id"}, {"method": "POST", "path": "/api/login"}, {"method": "DELETE", "path": "/api/items/:id"}]
+        info = DT.suite_info(w, eps)
+        self.assertEqual((info["coverage"]["covered"], info["coverage"]["total"]), (2, 3))
+        self.assertEqual(info["coverage"]["uncovered"], ["DELETE /api/items/:id"])
+        self.assertEqual(info["byGroup"], {"crud": 1, "auth": 1})
+
+    def test_qa_prompt_has_the_standards(self):
+        from services.agent.qaprompt import QA_PROMPT
+        for needle in ("openapi", "authz", "validation", "cleanup", "covers", "Independent", "TWICE", "never 500", "NEVER 500"):
+            self.assertIn(needle.lower(), QA_PROMPT.lower().replace("never 500", "never 500"))
 
     def test_suite_file_roundtrip(self):
         w = Path(tempfile.mkdtemp())

@@ -22,6 +22,70 @@ function Opt({ on, set, title, hint }) {
   );
 }
 
+const PLACES = [['local', 'This PC (Docker)', 'runs before every deploy'], ['public', 'Server (public site)', 'runs with the button, and after a deploy']];
+const rowOf = (run, name) => (run?.rows || []).find(r => r.name === name) || null;
+const col = r => (!r || r.skipped ? '#8b949e' : r.ok ? '#3fb950' : '#ff7b72');
+const Mark = ({ r }) => <b style={{ width: 92, textAlign: 'center', color: col(r) }} title={r?.skipped ? 'skipped' : r ? (r.ok ? 'passed' : 'failed') : 'not run yet'}>{!r ? '·' : r.skipped ? '–' : r.ok ? '✓' : '✗'}</b>;
+const cleanupNote = (a, b) => {
+  const c = [a, b].filter(Boolean).map(r => r.cleanup);
+  return c.some(x => x?.startsWith('failed')) ? ' · ⚠ cleanup failed' : c.includes('done') ? ' · removed afterwards' : c.includes('off') ? ' · not removed (cleanup off)' : '';
+};
+
+function PlaceCard({ mode, title, sub, run, live }) {
+  const rows = run?.rows || [], ran = rows.filter(r => !r.skipped), okN = ran.filter(r => r.ok).length;
+  const bad = ran.filter(r => !r.ok);
+  return (
+    <div className="sv-card" style={{ flex: '1 1 300px', padding: 10 }}>
+      <div className="row"><b>{title}</b><span className="muted small">{sub}</span></div>
+      {live ? (
+        <>
+          <div className="lt-prog"><i style={{ width: live.total ? Math.min(100, (live.checks.filter(Boolean).length / live.total) * 100) + '%' : '20%' }} /></div>
+          <div className="muted small">{live.phase || 'running…'}</div>
+        </>
+      ) : !run ? <div className="muted small" style={{ marginTop: 4 }}>{mode === 'local' ? 'Not run yet. It runs by itself before the next deploy to a server.' : 'Not run yet. Press “Run tests” after the site is deployed.'}</div> : (
+        <>
+          <div className="row" style={{ marginTop: 4 }}>
+            <span className={'lt-state ' + (run.ok ? 'done' : 'error')}>{run.ok ? 'all passed' : `${bad.length} failed`}</span>
+            <span className="muted small">{okN}/{ran.length} ran{rows.length > ran.length ? ` · ${rows.length - ran.length} skipped` : ''} · {ago(run.at)}</span>
+          </div>
+          {run.history?.length > 1 && <div style={{ display: 'flex', gap: 2, marginTop: 6 }} title="Last runs, oldest first">
+            {run.history.map((h, i) => <i key={i} style={{ width: 10, height: 10, borderRadius: 2, background: h.ok ? '#3fb950' : '#ff7b72', opacity: 0.35 + 0.65 * ((i + 1) / run.history.length) }} title={`${h.passed}/${h.ran} · ${ago(h.at)}`} />)}
+          </div>}
+          {bad.slice(0, 3).map((r, i) => <div key={i} className="small" style={{ color: '#ff7b72', marginTop: 3 }}>✗ {r.name.replace(/^[a-z]+:\s*/i, '')}: {String(r.detail).split('\n')[0].slice(0, 110)}</div>)}
+        </>
+      )}
+    </div>
+  );
+}
+
+// A small card for the Deploy tab: the check that runs on this PC before a deploy to a server, live and the last result.
+export function PreDeployCard({ goTests }) {
+  useCoreEvents('project', 'testLive');
+  const dep = ((state.project || {}).meta || {}).deploy || {};
+  const live = state.testLive && !state.testLive.ended && state.testLive.target === 'local' ? state.testLive : null;
+  const pre = dep.preDeploy;
+  if (!live && !pre) return null;
+  return (
+    <div className="sv-card" style={{ padding: 10, marginBottom: 10 }}>
+      <div className="row">
+        <b>Tests before deploy</b><span className="muted small">the project is started in Docker on this PC and tested first; a failure stops the deploy</span>
+        <span style={{ flex: 1 }} />
+        <button className="mini" onClick={goTests}>Open results</button>
+      </div>
+      {live ? <>
+        <div className="lt-prog"><i style={{ width: live.total ? Math.min(100, (live.checks.filter(Boolean).length / live.total) * 100) + '%' : '20%' }} /></div>
+        <div className="muted small">{live.phase || 'starting the project in Docker…'}</div>
+        {live.checks.filter(c => c && !c.ok).slice(0, 3).map((c, i) => <div key={i} className="small" style={{ color: '#ff7b72' }}>✗ {c.name.replace(/^scenario: /, '')}</div>)}
+      </> : (
+        <div className="small" style={{ marginTop: 4 }}>
+          <b style={{ color: pre.ok ? '#3fb950' : '#ff7b72' }}>{pre.ok ? '✓ passed' : '✗ failed'}</b>
+          <span className="muted"> · {pre.passed}/{pre.ran} tests{pre.skipped ? ` (${pre.skipped} skipped)` : ''} · {ago(pre.at)}{pre.ok ? '' : ' · nothing was sent to the server'}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function TestsPanel() {
   useCoreEvents('project', 'busy', 'testLive');
   const { toast } = useUi();
@@ -30,14 +94,13 @@ export function TestsPanel() {
   const pid = state.project?.id;
   useEffect(() => { if (pid) C.testSettings(pid).then(setSt).catch(() => {}); }, [pid]);
   const dep = ((state.project || {}).meta || {}).deploy || {};
-  const suite = dep.suite || {}, last = dep.lastSuite || null, pre = dep.preDeploy || null;
+  const suite = dep.suite || {}, cov = suite.coverage || null;
+  const runs = dep.suiteRuns || (dep.lastSuite ? { [dep.lastSuite.mode === 'public' ? 'public' : 'local']: dep.lastSuite } : {});
   const live = state.testLive && !state.testLive.ended ? state.testLive : null;
   const busy = !!state.busy;
   const deployed = !!(dep.oracle?.ok || dep.local || dep.docker?.ok || dep.lastTest);
   const count = suite.count || 0;
-  const byName = new Map((last?.rows || []).map(r => [r.name, r]));
   const fail = e => toast('Tests', e.message, '#ff7b72');
-  const ran = last ? last.rows.filter(r => !r.skipped) : [];
 
   const run = () => C.runSuite('auto').catch(fail);
   const write = () => {
@@ -67,33 +130,38 @@ export function TestsPanel() {
         ? 'Press “Write tests with Claude”: he reads your code, writes 8–25 HTTP scenarios (sign-up, sign-in, private pages that need an account, bad input), checks them on the running site, adds clean-up steps that delete the test users again, and saves everything. After that “Run tests” takes seconds.'
         : 'Deploy the project first (Deploy tab) — tests are written and checked against the running site.'}</p>}
 
-      {live && <div className="lt-prog"><i style={{ width: live.total ? Math.min(100, (live.checks.filter(Boolean).length / live.total) * 100) + '%' : '20%' }} /></div>}
-      {live && <div className="muted small">{live.phase || 'running…'}</div>}
+      {cov && (
+        <div className="muted small">Endpoints covered by tests: <b style={{ color: cov.covered >= cov.total ? '#3fb950' : '#d29922' }}>{cov.covered} of {cov.total}</b>
+          {cov.uncovered?.length ? <> · not covered: {cov.uncovered.slice(0, 6).join(', ')}{cov.uncovered.length > 6 ? '…' : ''}</> : null}
+          {suite.byGroup && <> · {Object.entries(suite.byGroup).map(([g, n]) => `${g} ${n}`).join(' · ')}</>}</div>
+      )}
 
-      {last && !live && (
-        <div className="row">
-          <span className={'lt-state ' + (last.ok ? 'done' : 'error')}>{last.ok ? 'all passed' : `${ran.filter(r => !r.ok).length} failed`}</span>
-          <span className="muted small">{ran.filter(r => r.ok).length}/{ran.length} ran{last.rows.length > ran.length ? ` · ${last.rows.length - ran.length} skipped` : ''} · {last.mode === 'public' ? 'public site' : 'this PC'} · {ago(last.at)}</span>
-        </div>
-      )}
-      {pre && !live && (
-        <div className="muted small">Last check before deploy (on this PC, in Docker): <b style={{ color: pre.ok ? '#3fb950' : '#ff7b72' }}>{pre.ok ? 'passed' : 'failed'}</b> · {ago(pre.at)}</div>
-      )}
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', margin: '10px 0' }}>
+        {PLACES.map(([m, title, sub]) => <PlaceCard key={m} mode={m} title={title} sub={sub} run={runs[m]} live={live && ((m === 'local') === (live.target === 'local')) ? live : null} />)}
+      </div>
 
       {count > 0 && (
         <div className="lt-reqs">
+          <div className="row muted small" style={{ borderBottom: '1px solid var(--line, #30363d)', paddingBottom: 3 }}>
+            <span style={{ flex: 1 }}>Test</span><span style={{ width: 92, textAlign: 'center' }}>This PC</span><span style={{ width: 92, textAlign: 'center' }}>Server</span>
+          </div>
           {(suite.names || []).map((name, i) => {
-            const r = byName.get(name);
+            const g = (suite.groups || [])[i] || '';
+            const prev = (suite.groups || [])[i - 1] || '';
+            const rl = rowOf(runs.local, name), rp = rowOf(runs.public, name);
             const o = open === i;
             return (
               <div key={i} className="ts-row">
-                <div className="row" style={{ cursor: r ? 'pointer' : 'default' }} onClick={() => r && setOpen(o ? null : i)}>
-                  <b style={{ width: 18, color: !r || r.skipped ? 'var(--muted, #8b949e)' : r.ok ? '#3fb950' : '#ff7b72' }}>{!r ? '•' : r.skipped ? '–' : r.ok ? '✓' : '✗'}</b>
-                  <span>{name}</span>
-                  {r?.mutates && <span className="muted small">creates test data{r.cleanup === 'done' ? ' · removed afterwards' : r.cleanup === 'off' ? ' · not removed (cleanup is off)' : r.cleanup?.startsWith('failed') ? ' · ⚠ cleanup failed' : ''}</span>}
-                  {r?.skipped && <span className="muted small">skipped</span>}
+                {g && g !== prev && <div className="muted small" style={{ margin: '8px 0 2px', textTransform: 'none', fontWeight: 600 }}>{g}</div>}
+                <div className="row" style={{ cursor: rl || rp ? 'pointer' : 'default' }} onClick={() => (rl || rp) && setOpen(o ? null : i)}>
+                  <span style={{ flex: 1 }}>{name.replace(/^[a-z]+:\s*/i, '')}
+                    {(rl || rp)?.mutates && <span className="muted small"> · creates test data{cleanupNote(rl, rp)}</span>}</span>
+                  <Mark r={rl} /><Mark r={rp} />
                 </div>
-                {o && r && <pre className="ts-detail muted small" style={{ whiteSpace: 'pre-wrap', margin: '4px 0 8px 26px' }}>{r.detail}</pre>}
+                {o && (rl || rp) && <div style={{ margin: '4px 0 8px 12px' }}>
+                  {rl && <pre className="ts-detail muted small" style={{ whiteSpace: 'pre-wrap', margin: '2px 0' }}><b>This PC:</b> {rl.detail}</pre>}
+                  {rp && <pre className="ts-detail muted small" style={{ whiteSpace: 'pre-wrap', margin: '2px 0' }}><b>Server:</b> {rp.detail}</pre>}
+                </div>}
               </div>
             );
           })}

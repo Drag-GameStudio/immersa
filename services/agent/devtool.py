@@ -817,11 +817,30 @@ def suite_cfg(w: Path) -> dict:
         return {}
 
 
-def suite_info(w: Path) -> dict:
+def _norm_ep(method: str, path: str) -> str:
+    segs = ["*" if (x.startswith((":", "{", "[", "<")) or "{{" in x) else x.lower() for x in str(path).split("?")[0].strip("/").split("/") if x]
+    return f"{str(method).upper()} /{'/'.join(segs)}"
+
+
+def suite_info(w: Path, endpoints: list[dict] | None = None) -> dict:
     s = suite_cfg(w)
     f = w / SUITE_FILE
-    return {"count": len(s.get("tests") or []), "names": [str(x.get("name", "")) for x in (s.get("tests") or [])][:40],
-            "at": int(f.stat().st_mtime * 1000) if f.exists() else None}
+    tests = s.get("tests") or []
+    groups: dict[str, int] = {}
+    covered: set[str] = set()
+    for x in tests:
+        g = str(x.get("group") or "other")
+        groups[g] = groups.get(g, 0) + 1
+        for c in x.get("covers") or []:
+            m, _, pth = str(c).strip().partition(" ")
+            covered.add(_norm_ep(m, pth))
+    out = {"count": len(tests), "names": [str(x.get("name", "")) for x in tests][:60], "groups": [str(x.get("group") or "other") for x in tests][:60],
+           "byGroup": groups, "at": int(f.stat().st_mtime * 1000) if f.exists() else None}
+    if endpoints:
+        want = {_norm_ep(e.get("method", "GET"), e.get("path", "/")): f"{str(e.get('method', 'GET')).upper()} {e.get('path', '/')}" for e in endpoints if e.get("path")}
+        hit = [k for k in want if k in covered]
+        out["coverage"] = {"covered": len(hit), "total": len(want), "uncovered": [want[k] for k in want if k not in covered][:12]}
+    return out
 
 
 def _sub(v, env: dict):
@@ -861,8 +880,9 @@ def test_settings(w: Path) -> dict:
     return out
 
 
-def _skip_row(name: str, why: str, mutates: bool = False) -> dict:
-    return {"name": f"scenario: {name}", "ok": True, "detail": why, "level": "skip", "mutates": mutates, "skipped": True, "cleanup": ""}
+def _skip_row(name: str, why: str, mutates: bool = False, tc: dict | None = None) -> dict:
+    return {"name": f"scenario: {name}", "ok": True, "detail": why, "level": "skip", "mutates": mutates, "skipped": True, "cleanup": "",
+            "group": str((tc or {}).get("group") or ""), "covers": list((tc or {}).get("covers") or [])[:12], "ms": 0}
 
 
 def _unresolved(v) -> bool:
@@ -893,7 +913,8 @@ async def _steps(c: httpx.AsyncClient, steps: list, env: dict, lines: list[str],
         s0 = time.time()
         try:
             r = await c.request(method, path, params=st.get("query") or None, headers=headers,
-                                json=st.get("json") if "json" in st else None, data=st.get("form") if "form" in st else None)
+                                json=st.get("json") if "json" in st else None, data=st.get("form") if "form" in st else None,
+                                content=str(st["body"]).encode() if "body" in st else None)
         except httpx.HTTPError as e:
             return False, f"{method} {path}: no response ({e.__class__.__name__})"
         ms = (time.time() - s0) * 1000
@@ -909,6 +930,25 @@ async def _steps(c: httpx.AsyncClient, steps: list, env: dict, lines: list[str],
             return False, f"{line}, expected {exp}: {r.text[:160]}"
         if st.get("contains") and str(st["contains"]) not in r.text:
             return False, f"{line}: response does not contain “{st['contains']}”"
+        nc = st.get("notContains")
+        for x in ([nc] if isinstance(nc, str) else (nc or [])):
+            if str(x).lower() in r.text.lower():
+                return False, f"{line}: the response must not contain “{x}”"
+        for hn, hv in (st.get("expectHeader") or {}).items():
+            got = r.headers.get(hn)
+            if hv == "absent":
+                if got is not None:
+                    return False, f"{line}: header {hn} must be absent, got {got!r}"
+            elif got is None or str(hv).lower() not in got.lower():
+                return False, f"{line}: header {hn} = {got!r}, expected it to contain {hv!r}"
+        for k, ty in (st.get("types") or {}).items():
+            v = _dig(body, k)
+            ok_ty = {"str": isinstance(v, str), "int": isinstance(v, int) and not isinstance(v, bool), "num": isinstance(v, (int, float)) and not isinstance(v, bool),
+                     "bool": isinstance(v, bool), "list": isinstance(v, list), "dict": isinstance(v, dict), "null": v is None, "exists": v is not None}.get(str(ty))
+            if ok_ty is None:
+                return False, f"{line}: unknown type “{ty}” for {k} (use str, int, num, bool, list, dict, null, exists)"
+            if not ok_ty:
+                return False, f"{line}: {k} is {type(v).__name__} ({str(v)[:40]!r}), expected {ty}"
         bad = next(((k, v) for k, v in (st.get("check") or {}).items()
                     if (v == "exists" and _dig(body, k) is None) or (v != "exists" and str(_dig(body, k)) != str(v))), None)
         if bad:
@@ -935,9 +975,9 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
         mutates = bool(tc.get("mutates"))
         only = str(tc.get("only") or "")
         if only in ("local", "public") and only != mode:
-            out.append(_skip_row(name, f"skipped: this test runs only {only}", mutates))
+            out.append(_skip_row(name, f"skipped: this test runs only {only}", mutates, tc))
         elif mutates and not st_["mutate"]:
-            out.append(_skip_row(name, f"skipped: tests that create data are switched off for {'this PC' if mode == 'local' else 'the public site'} (DevOps → Tests → settings)", True))
+            out.append(_skip_row(name, f"skipped: tests that create data are switched off for {'this PC' if mode == 'local' else 'the public site'} (DevOps → Tests → settings)", True, tc))
         else:
             env = {"rand": _s.token_hex(4), "ts": str(int(time.time())), "mode": mode, "base": base}
             env.update(_sub(suite.get("vars") or {}, env))
@@ -962,7 +1002,8 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
                 detail += f"\n⚠ cleanup {cl} — remove the test data by hand"
             detail += ("\n  " + "\n  ".join(steps_txt) if steps_txt else "")
             out.append({"name": f"scenario: {name}", "ok": ok, "detail": detail, "level": "ok" if ok else "fail", "mutates": mutates,
-                        "skipped": False, "cleanup": cl})
+                        "skipped": False, "cleanup": cl, "group": str(tc.get("group") or ""),
+                        "covers": list(tc.get("covers") or [])[:12], "ms": round(total)})
         if on_result:
             on_result(out[-1])
     return out
@@ -975,6 +1016,24 @@ def exec_in(t: Target):
             return 2, "bad service name"
         return await t.compose(None, "exec", "-T", service, "sh", "-c", command, timeout=90)
     return run
+
+
+def suite_record(rows: list[dict], target: str | None, base: str, mode: str) -> dict:
+    ran = [r for r in rows if not r.get("skipped")]
+    return {"ok": all(r["ok"] for r in ran), "at": int(time.time() * 1000), "target": target, "base": base, "mode": mode,
+            "rows": [{"name": r["name"][10:] if str(r["name"]).startswith("scenario: ") else r["name"], "ok": bool(r["ok"]), "detail": str(r["detail"])[:900],
+                      "mutates": bool(r.get("mutates")), "skipped": bool(r.get("skipped")), "cleanup": r.get("cleanup", "")} for r in rows]}
+
+
+def record_suite(d: dict, mode: str, rec: dict) -> None:
+    """d = the project's deploy meta (changed in place): the last run of the saved tests for each place (this PC / the public site) plus a short history."""
+    runs = dict(d.get("suiteRuns") or {})
+    ran = [r for r in rec["rows"] if not r.get("skipped")]
+    hist = list((runs.get(mode) or {}).get("history") or [])[-11:]
+    hist.append({"at": rec["at"], "ok": rec["ok"], "passed": sum(1 for r in ran if r["ok"]), "ran": len(ran)})
+    runs[mode] = {**rec, "history": hist}
+    d["suiteRuns"] = runs
+    d["lastSuite"] = runs[mode]
 
 
 def suite_base(t: Target, port: int | None) -> str:
@@ -995,8 +1054,12 @@ TESTS_HELP = """Format of .immersa_cache/deploy/tests.json:
     {"method": "GET", "path": "/api/profile/me", "auth": "Bearer {{token}}", "expect": 200, "check": {"email": "{{email}}"}}]},
   {"name": "Profile is private without sign-in", "steps": [{"method": "GET", "path": "/api/profile/me", "expect": [401, 403]}]}
  ]}
-Step fields: method, path, query{}, json{}, form{}, headers{}, auth ("Bearer {{token}}"), expect (code or list),
-contains (substring of the response), check {"a.b": value | "exists"}, save {"variable": "json.path" | "header:Name"}, maxMs.
+Test fields: name, group ("smoke", "auth", "authz", "crud", "validation", "errors", "security", "performance"), covers ["GET /api/items/{id}", ...] (the endpoints the test exercises:
+used for the coverage figure), steps, mutates, cleanup, only, vars.
+Step fields: method, path, query{}, json{}, form{}, body (a raw string, e.g. broken JSON; set headers {"Content-Type": "application/json"}), headers{}, auth ("Bearer {{token}}"),
+expect (code or list), contains (substring of the response), notContains (string or list: e.g. ["Traceback", "stack"]), check {"a.b": value | "exists"},
+types {"a.b": "str" | "int" | "num" | "bool" | "list" | "dict" | "null" | "exists"}, expectHeader {"content-type": "json", "x-powered-by": "absent"},
+save {"variable": "json.path" | "header:Name"}, maxMs.
 Variables: {{rand}} (unique per test), {{ts}}, {{mode}} ("local" = Docker on this PC before a deploy, "public" = the real site), vars and anything stored via save.
 Cookies are kept within a test automatically.
 Cleaning up test data: a test that creates data has "mutates": true and a "cleanup": [steps] list. The cleanup steps run after the test (pass or fail) when the

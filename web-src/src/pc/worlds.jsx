@@ -10,7 +10,7 @@ import { ArchPanel, ServerStats } from './Arch.jsx';
 import { DomainPanel } from './Domain.jsx';
 import { DeployPanel, HostsPanel } from './Servers.jsx';
 import { LoadPanel } from './Load.jsx';
-import { TestsPanel } from './Tests.jsx';
+import { TestsPanel, PreDeployCard } from './Tests.jsx';
 import { SecretsPanel } from './Secrets.jsx';
 
 const { state } = C;
@@ -652,7 +652,7 @@ export function DevopsView() {
         <button className="ghost-btn" onClick={() => C.setWorld('servers')} title="Connected servers: add, check, set up">Servers →</button>
       </div>
       <div className="dv-body" key={tab} role="tabpanel">
-        {tab === 'deploy' && <DeployPanel />}
+        {tab === 'deploy' && <><PreDeployCard goTests={() => go('tests')} /><DeployPanel /></>}
         {tab === 'domain' && <DomainPanel />}
         {tab === 'secrets' && <SecretsPanel goDeploy={() => go('deploy')} />}
         {tab === 'monitor' && <><ServerStats /><ArchPanel /></>}
