@@ -24,7 +24,8 @@ from . import oracle as O
 from . import release as R
 
 TOOLS_DIR = RES / "tools"
-CLAUDE_TOOLS = [*H.WRITE_TOOLS, "Bash(immersa-devops:*)", "Bash(immersa-devops *)"]
+CLAUDE_TOOLS = [*H.WRITE_TOOLS, "Bash(immersa-devops:*)", "Bash(immersa-devops *)",
+                *(f"Bash({c}:*)" for c in ("ls", "cat", "head", "tail", "grep", "wc", "python -I", "python3 -I", "py -I", "node"))]
 ERR_RE = re.compile(r"Traceback|\bFATAL\b|panic:|OOMKilled|out of memory|Killed process|ECONNREFUSED|EADDRINUSE|"
                     r"\bERROR\b|Error:|exited with code [1-9]|unhealthy|permission denied", re.I)
 NOISE_RE = re.compile(r"healthcheck|GET /health|level=warning|DeprecationWarning|\"level\":\"(warn|info|debug)\"", re.I)
@@ -383,7 +384,7 @@ async def test(t: Target, public: bool = True, endpoints: list[dict] | None = No
                 if done[0] < n:
                     say("phase", {"text": f"scenarios from tests.json: {done[0]}/{n}…"})
             mode = "public" if t.name == "oracle" else "local"
-            await run_suite(base, suite, one, mode=mode, settings=test_settings(t.w)[mode], exec_fn=exec_in(t))
+            await run_suite(base, suite, one, mode=mode, settings=test_settings(t.w)[mode], exec_fn=exec_in(t), headers=test_headers(t.w))
         else:
             add("scenarios", False, "no public address for scenario tests", "warn")
     say("phase", {"text": "reading logs…"})
@@ -598,7 +599,7 @@ async def op(p: dict, target: str, args: list[str], holder=None, on_line=None) -
         if not base:
             return 1, "the site is not running or has no public address"
         mode = "public" if t.name == "oracle" else "local"
-        res = await run_suite(base, suite, mode=mode, settings=test_settings(t.w)[mode], exec_fn=exec_in(t))
+        res = await run_suite(base, suite, mode=mode, settings=test_settings(t.w)[mode], exec_fn=exec_in(t), headers=test_headers(t.w))
         ran = [r for r in res if not r.get("skipped")]
         good = sum(1 for r in ran if r["ok"])
         return (0 if good == len(ran) else 1), f"scenarios: {good}/{len(ran)} passed, {len(res) - len(ran)} skipped (mode {mode}, base {base})\n" + "\n".join(
@@ -969,10 +970,44 @@ async def _steps(c: httpx.AsyncClient, steps: list, env: dict, lines: list[str],
     return True, ""
 
 
+TEST_HEADER = "X-Immersa-Test"
+
+
+def test_token(w: Path) -> str:
+    """One secret per project. Immersa sends it in the X-Immersa-Test header with every test request, and the project's rate limiter skips
+    requests that carry it (the app reads the same value from the IMMERSA_TEST_TOKEN env variable). It is stored in deploy/.env, so a deploy
+    uploads it to the server as well. Created once, never changes."""
+    import secrets as _sec
+    from . import secrets_store as SS
+    f = w / "test-token.txt"
+    try:
+        tok = f.read_text(encoding="utf-8").strip()
+    except OSError:
+        tok = ""
+    if not tok:
+        tok = _sec.token_urlsafe(24)
+        w.mkdir(parents=True, exist_ok=True)
+        f.write_text(tok + "\n", encoding="utf-8")
+    try:
+        SS._set_lines(w / ".env", {"IMMERSA_TEST_TOKEN": tok})
+        SS.ensure_gitignore(w.parent.parent, w) if (w.parent.parent / ".immersa_cache").is_dir() else None
+        (w / ".gitignore").touch(exist_ok=True)
+        g = (w / ".gitignore").read_text(encoding="utf-8", errors="replace")
+        if "test-token.txt" not in g:
+            (w / ".gitignore").write_text(g.rstrip("\n") + "\ntest-token.txt\n", encoding="utf-8")
+    except Exception:
+        pass
+    return tok
+
+
+def test_headers(w: Path) -> dict:
+    return {TEST_HEADER: test_token(w)}
+
+
 MAX_TESTS = 150
 
 
-async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public", settings: dict | None = None, exec_fn=None) -> list[dict]:
+async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public", settings: dict | None = None, exec_fn=None, headers: dict | None = None) -> list[dict]:
     """Each test is a chain of requests with shared variables and cookies. mode: "local" (Docker on this PC, before a deploy) or "public"
     (the real site). settings = {"mutate": may tests that create data run, "cleanup": run each test's `cleanup` steps afterwards}.
     A test's `cleanup` steps run after it, pass or fail, so a test user that was created can be deleted again."""
@@ -996,7 +1031,7 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
             shared = dict(base_env)
             lines0: list[str] = []
             t0 = time.time()
-            async with httpx.AsyncClient(base_url=base, timeout=20, follow_redirects=False, trust_env=False, verify=True) as c:
+            async with httpx.AsyncClient(base_url=base, timeout=20, follow_redirects=False, trust_env=False, verify=True, headers=headers) as c:
                 setup_ok, why = await _steps(c, setup_steps, shared, lines0)
                 jar = httpx.Cookies(c.cookies)
             ms0 = (time.time() - t0) * 1000
@@ -1023,7 +1058,7 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
             env.update(_sub(tc.get("vars") or {}, env))
             steps_txt: list[str] = []
             t0 = time.time()
-            async with httpx.AsyncClient(base_url=base, timeout=20, follow_redirects=False, trust_env=False, verify=True,
+            async with httpx.AsyncClient(base_url=base, timeout=20, follow_redirects=False, trust_env=False, verify=True, headers=headers,
                                          cookies=jar if tc.get("needsSetup") else None) as c:
                 ok, why = await _steps(c, tc.get("steps") or [], env, steps_txt)
                 cl = ""
@@ -1048,7 +1083,7 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
     if setup_ok and teardown_steps:
         if st_["cleanup"]:
             lines1: list[str] = []
-            async with httpx.AsyncClient(base_url=base, timeout=20, follow_redirects=False, trust_env=False, verify=True, cookies=jar) as c:
+            async with httpx.AsyncClient(base_url=base, timeout=20, follow_redirects=False, trust_env=False, verify=True, headers=headers, cookies=jar) as c:
                 tok, twhy = await _steps(c, teardown_steps, shared, lines1, cleanup=True, exec_fn=exec_fn)
             out.append({"name": "scenario: teardown: remove the shared test account", "ok": tok, "level": "ok" if tok else "fail", "mutates": True, "skipped": False,
                         "cleanup": "done" if tok else "failed: " + twhy, "group": "setup", "covers": [], "ms": 0,

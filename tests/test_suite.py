@@ -27,6 +27,8 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/":
             return self._send(200, {"html": "<html>"})
+        if self.path == "/hdr":
+            return self._send(200, {"token": self.headers.get("X-Immersa-Test", "")})
         if self.path == "/leak":
             return self._send(500, {"error": "Traceback (most recent call last): File /app/main.py"})
         if self.path == "/typed":
@@ -240,6 +242,18 @@ class Suite(unittest.TestCase):
         self.assertTrue(res[1]["skipped"] and res[2]["ok"])
         off = self.run_suite_mode({**bad, "setup": self.SIGNUP}, "local", {"mutate": False, "cleanup": False})
         self.assertTrue(res[1]["skipped"] and off[0]["skipped"] and off[1]["skipped"] and off[2]["ok"])
+
+    def test_test_token_is_stable_private_and_sent_with_every_request(self):
+        w = Path(tempfile.mkdtemp()) / "a" / "b"
+        tok = DT.test_token(w)
+        self.assertEqual(tok, DT.test_token(w))
+        self.assertGreaterEqual(len(tok), 24)
+        self.assertIn("IMMERSA_TEST_TOKEN=" + tok, (w / ".env").read_text(encoding="utf-8"))
+        self.assertIn("test-token.txt", (w / ".gitignore").read_text(encoding="utf-8"))
+        res = asyncio.run(DT.run_suite(self.base, {"setup": [{"path": "/hdr", "check": {"token": tok}}],
+                                                   "tests": [{"name": "t", "needsSetup": True, "steps": [{"path": "/hdr", "check": {"token": tok}}]}]},
+                                       headers=DT.test_headers(w)))
+        self.assertTrue(all(r["ok"] for r in res), res)
 
     def test_more_than_sixty_tests_are_run(self):
         res = self.run_suite({"tests": [{"name": f"t{i}", "steps": [{"path": "/"}]} for i in range(100)]})

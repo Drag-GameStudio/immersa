@@ -380,7 +380,7 @@ async def predeploy_gate(run: Run, p: dict, w: Path, say, stopped, on_line) -> N
             done[0] += 1
             live("check", {"i": done[0] - 1, "check": {"name": row["name"], "ok": row["ok"], "detail": row["detail"], "level": row["level"]}})
             live("phase", {"text": f"pre-deploy tests: {done[0]}/{n}…"})
-        res = await DT.run_suite(base, suite, one, mode="local", settings=ts["local"], exec_fn=DT.exec_in(t))
+        res = await DT.run_suite(base, suite, one, mode="local", settings=ts["local"], exec_fn=DT.exec_in(t), headers=DT.test_headers(w))
     finally:
         ran = [r for r in res if not r.get("skipped")]
         await live.end({"ok": bool(res) and all(r["ok"] for r in ran), "counts": {"ok": sum(1 for r in ran if r["ok"]), "fail": sum(1 for r in ran if not r["ok"])}})
@@ -443,6 +443,7 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
         w = t.w
         DT.ensure_docs(p, w)
         await say(f"deploy files go to the project folder: {w}")
+    DT.test_token(w)
         if not local:
             await predeploy_gate(run, p, w, say, stopped, on_line)
         if not local and DT.load(w).get("backupBeforeDeploy", True) and (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}).get("ok"):
@@ -673,7 +674,7 @@ async def suite_run(run: Run, p: dict, target: str | None) -> None:
     rep = None
     try:
         mode = "public" if target == "oracle" else "local"
-        res = await DT.run_suite(base, suite, one, mode=mode, settings=DT.test_settings(t.w)[mode], exec_fn=DT.exec_in(t))
+        res = await DT.run_suite(base, suite, one, mode=mode, settings=DT.test_settings(t.w)[mode], exec_fn=DT.exec_in(t), headers=DT.test_headers(t.w))
         ran = [r for r in res if not r.get("skipped")]
         good = sum(1 for r in ran if r["ok"])
         rep = {"ok": good == len(ran), "counts": {"ok": good, "fail": len(ran) - good, "warn": 0, "skip": len(res) - len(ran)}}
@@ -709,8 +710,9 @@ async def tests_write_run(run: Run, p: dict) -> None:
                     for e in (p.get("board") or {}).get("endpoints") or [])
     prompt = (QA_PROMPT.replace("@TITLE@", p["title"]).replace("@TARGET@", DT.TITLES[target]).replace("@DESC@", t.describe())
               .replace("@DIR@", str(t.w)).replace("@HELP@", DT.TESTS_HELP).replace("@EPS@", eps or "(none - find the routes in the code)"))
+    DT.test_token(t.w)  # the secret that lets the tests past the rate limiter (also written to the deploy .env)
     res = await run_claude(run, p, prompt, "tools", model=FAST, session=False, cwd=str(t.w), tools=DT.CLAUDE_TOOLS,
-                           env=DT.tool_env(pid, target))
+                           env=DT.tool_env(pid, target), add_dirs=[str(t.w.parent.parent)])
     display, _, _, _ = extract_blocks(res)
     info = DT.suite_info(t.w, (p.get("board") or {}).get("endpoints"))
     await set_deploy(pid, "suite", info)

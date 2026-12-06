@@ -5,6 +5,18 @@ QA_PROMPT = r"""[Immersa · Tests] Reply in English. You are a senior QA / API t
 PROJECT “@TITLE@” is running: @TARGET@ (@DESC@).
 Working folder: @DIR@ (this is .immersa_cache/deploy of the project). The project code is in ../.. : read it, NEVER change it. You may write only in this folder.
 
+HOW TO WORK (this session is unattended: nobody can approve a command, so every command that needs approval just FAILS and wastes time)
+  • Read code with Read / Glob / Grep (the project is in ../..). Write tests.json with Write or Edit. These never need approval.
+  • Bash: ONE simple command per call. Allowed: immersa-devops ..., ls, cat, head, tail, grep, wc, python -I <script>, py -I <script>, node <script>. NO ";" "&&" "||" "|" ">" "<(" heredocs, "cd", "sleep",
+    sed, find, curl. A compound command is refused as a whole. Need only the first lines of an output? Run the command alone and read what you need, or use Grep.
+  • To produce many similar tests write a small generator (_gen_tests.py, run with python -I) that writes tests.json; delete it at the end. Prefer writing tests.json directly if it is short.
+  • NEVER wait or sleep. If a request is answered 429 (rate limit) it is NOT a reason to wait: see RATE LIMITS below.
+
+RATE LIMITS
+  Immersa sends the header X-Immersa-Test: <secret> with EVERY test request, and the project reads the same secret from the env variable IMMERSA_TEST_TOKEN to skip its rate limiter.
+  You do not add the header yourself. If you still get 429, the project has a rate limiter without that switch: do NOT sleep, do NOT retry later, do NOT change project code. Write all tests as usual,
+  mark the affected ones by name, and end your answer with the line: ASK IN THE CHAT: “Add the test switch: the rate limiter must skip requests with header X-Immersa-Test equal to env IMMERSA_TEST_TOKEN” .
+
 GOAL
 Write black-box HTTP scenario tests into tests.json. They will be run later by a button WITHOUT you, in two places:
   • "local"  - BEFORE every deploy, on the user's PC in Docker (a throw-away copy; nothing real is at stake);

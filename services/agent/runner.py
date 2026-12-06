@@ -127,7 +127,7 @@ def open_claude_login() -> bool:
 
 async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, model: str | None = None, session: bool = True,
                      cwd: str | None = None, tools: list[str] | None = None, env: dict | None = None, level: str | None = None,
-                     _retried: bool = False) -> str:
+                     add_dirs: list[str] | None = None, _retried: bool = False) -> str:
     """model — псевдоним модели Claude Code (sonnet/opus/haiku; пусто — модель по умолчанию).
     session=False — отдельная короткая сессия (задачам «на чтение» не нужна вся переписка: в разы меньше токенов)."""
     pid, kind, title = run.pid, run.kind, run.title
@@ -137,7 +137,7 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
     exe = claude_exe(CLAUDE_CMD)
     args = [exe, "-p", LEAD, "--output-format", "stream-json", "--verbose",
             *(["--resume", project["sessionId"]] if session and project.get("sessionId") else []),
-            *perm_args(edits, tools), *(["--model", model] if model else []), *CLAUDE_EXTRA]
+            *perm_args(edits, tools), *(x for d_ in (add_dirs or []) for x in ("--add-dir", d_)), *(["--model", model] if model else []), *CLAUDE_EXTRA]
     log = open(LOGS / f"{stamp()}-{pid}-{kind}.log", "a", encoding="utf-8")
     if not _retried:
         await activity(pid, kind, "start", f"▶ {title}")
@@ -259,10 +259,10 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
         await call("projects", "PATCH", f"/projects/{pid}", json={"clearSession": True})
         await activity(pid, kind, "info", "previous session not found — starting a new one")
         project = {**project, "sessionId": None}
-        return await run_claude(run, project, prompt, edits, model=model, session=session, cwd=cwd, tools=tools, env=env, level=level, _retried=True)
+        return await run_claude(run, project, prompt, edits, model=model, session=session, cwd=cwd, tools=tools, env=env, level=level, add_dirs=add_dirs, _retried=True)
     if bad_model and not _retried:  # модель недоступна на этом тарифе — повторяем с моделью по умолчанию
         await activity(pid, kind, "info", f"model “{model}” is unavailable — using the default model")
-        return await run_claude(run, project, prompt, edits, model=None, session=session, cwd=cwd, tools=tools, env=env, level=level, _retried=True)
+        return await run_claude(run, project, prompt, edits, model=None, session=session, cwd=cwd, tools=tools, env=env, level=level, add_dirs=add_dirs, _retried=True)
     EC.record(pid, kind, run.usage)  # token meter
     # сколько контекста занято (индикатор в чате) и, если переписка разрослась, — сжатие в выжимку и новая сессия
     if session and run.usage.get("in"):
