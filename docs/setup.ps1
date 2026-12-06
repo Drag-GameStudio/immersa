@@ -17,10 +17,35 @@ Say "  Folder: $Dir`n" 'Gray'
 # 1. Git (needed to download and update Immersa)
 Refresh-Path
 if (-not (Has 'git')) {
-    if (-not (Has 'winget')) { Fail 'winget is missing. Install "App Installer" from the Microsoft Store, then run this again.' }
     Say '1/4  Installing Git...'
-    winget install -e --id Git.Git --accept-package-agreements --accept-source-agreements --silent --disable-interactivity | Out-Null
-    Refresh-Path
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
+    $ProgressPreference = 'SilentlyContinue'
+    if (Has 'winget') {
+        winget install -e --id Git.Git --accept-package-agreements --accept-source-agreements --silent --disable-interactivity | Out-Null
+        Refresh-Path
+    }
+    if (-not (Has 'git')) {
+        # no winget (older Windows 10, work PCs): download the official Git for Windows installer, check its signature, install silently
+        $arm = ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') -or ($env:PROCESSOR_ARCHITEW6432 -eq 'ARM64')
+        $urls = @()
+        try {
+            $rel = Invoke-RestMethod 'https://api.github.com/repos/git-for-windows/git/releases/latest' -UseBasicParsing -TimeoutSec 30 -Headers @{ 'User-Agent' = 'Immersa-setup' }
+            $pat = if ($arm) { '^Git-[\d.]+-arm64\.exe$' } else { '^Git-[\d.]+-64-bit\.exe$' }
+            $urls += @($rel.assets | Where-Object { $_.name -match $pat } | ForEach-Object { $_.browser_download_url })
+        } catch { }
+        $urls += $(if ($arm) { 'https://github.com/git-for-windows/git/releases/download/v2.47.1.windows.1/Git-2.47.1-arm64.exe' } else { 'https://github.com/git-for-windows/git/releases/download/v2.47.1.windows.1/Git-2.47.1-64-bit.exe' })
+        $f = Join-Path $env:TEMP 'immersa-git.exe'
+        foreach ($u in $urls) {
+            if (Test-Path $f) { break }
+            try { Invoke-WebRequest -Uri $u -OutFile $f -UseBasicParsing -TimeoutSec 900 } catch { Remove-Item $f -Force -ErrorAction SilentlyContinue }
+        }
+        if ((Test-Path $f) -and ((Get-AuthenticodeSignature -LiteralPath $f).Status -eq 'Valid')) {
+            # the installer needs admin rights for Program Files: one normal Windows prompt
+            Start-Process -FilePath $f -Verb RunAs -Wait -ArgumentList '/VERYSILENT', '/NORESTART', '/NOCANCEL', '/SP-'
+        }
+        Remove-Item $f -Force -ErrorAction SilentlyContinue
+        Refresh-Path
+    }
     if (-not (Has 'git')) { Fail 'Git did not install. Install it from https://git-scm.com and run this again.' }
 } else { Say '1/4  Git is ready' 'Green' }
 

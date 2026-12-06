@@ -4,6 +4,9 @@
 # It writes .immersa-install.json: only what THIS installer added to the PC. uninstall.bat removes exactly that and nothing that was already there.
 param([switch]$Auto, [switch]$Exe)
 $ErrorActionPreference = 'Continue'
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
+$ProgressPreference = 'SilentlyContinue'   # downloads are much faster without the progress bar
+$arm = ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') -or ($env:PROCESSOR_ARCHITEW6432 -eq 'ARM64')
 Set-Location -LiteralPath $PSScriptRoot
 $Host.UI.RawUI.WindowTitle = 'Immersa - installer'
 $reboot = $false
@@ -30,26 +33,97 @@ $rec = $null
 if (Test-Path $Manifest) { try { $rec = Get-Content $Manifest -Raw | ConvertFrom-Json } catch { $rec = $null } }
 if (-not $rec) {
     $rec = [pscustomobject]@{
-        version = 1; created = (Get-Date).ToString('s'); winget = @(); pathAdded = @()
+        version = 1; created = (Get-Date).ToString('s'); winget = @(); direct = @(); pathAdded = @()
         claude = $false; claudeViaNpm = $false; claudeDirExisted = (Test-Path "$env:USERPROFILE\.claude")
         openssh = $false; wsl = $false; firewall = $false
     }
 }
-function Rec-Add($list, $v) { $rec.$list = @(@($rec.$list) + $v | Where-Object { $_ } | Select-Object -Unique) }
+function Rec-Add($list, $v) { if (-not ($rec.PSObject.Properties.Name -contains $list)) { $rec | Add-Member -NotePropertyName $list -NotePropertyValue @() }; $rec.$list = @(@($rec.$list) + $v | Where-Object { $_ } | Select-Object -Unique) }
 function Rec-Save { try { $rec | ConvertTo-Json -Depth 4 | Set-Content -Path $Manifest -Encoding UTF8 } catch { } }
 
 function Winget-Install($id, $name) {
-    if (-not (Has 'winget')) { Bad "winget not found - install '$name' by hand (Microsoft Store: App Installer)"; return }
-    Say "  installing $name..." 'Gray'
+    # returns $false when winget is not there (older Windows 10, LTSC, some work PCs) - the caller then downloads the installer directly
+    if (-not (Has 'winget')) { return $false }
+    Say "  installing $name (winget)..." 'Gray'
     winget install -e --id $id --accept-package-agreements --accept-source-agreements --silent --disable-interactivity | Out-Null
     Refresh-Path
+    return $true
 }
 
-function Need($cmd, $id, $name, [scriptblock]$test = $null) {
+function Get-File($urls, $name) {
+    # tries every address (3 attempts each); returns the local path or $null
+    $out = Join-Path $env:TEMP "immersa-$name"
+    foreach ($u in @($urls)) {
+        for ($i = 1; $i -le 3; $i++) {
+            try {
+                Invoke-WebRequest -Uri $u -OutFile $out -UseBasicParsing -TimeoutSec 900 -Headers @{ 'User-Agent' = 'Immersa-installer' }
+                if ((Get-Item -LiteralPath $out).Length -gt 100KB) { return $out }
+            } catch { Start-Sleep -Seconds (2 * $i) }
+        }
+    }
+    return $null
+}
+function Is-Signed($file) { try { (Get-AuthenticodeSignature -LiteralPath $file).Status -eq 'Valid' } catch { $false } }
+
+function Latest-Asset($repo, $pattern) {
+    try {
+        $rel = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest" -UseBasicParsing -TimeoutSec 30 -Headers @{ 'User-Agent' = 'Immersa-installer' }
+        return @($rel.assets | Where-Object { $_.name -match $pattern } | ForEach-Object { $_.browser_download_url })
+    } catch { return @() }
+}
+
+# Downloads the official installer, checks that it is digitally signed by a trusted publisher, installs it silently.
+function Direct-Install($key) {
+    $a = if ($arm) { 'arm64' } else { 'x64' }
+    $urls = @(); $sw = @(); $ext = 'exe'
+    switch ($key) {
+        'git' {
+            $urls += Latest-Asset 'git-for-windows/git' $(if ($arm) { '^Git-[\d.]+-arm64\.exe$' } else { '^Git-[\d.]+-64-bit\.exe$' })
+            $urls += $(if ($arm) { 'https://github.com/git-for-windows/git/releases/download/v2.47.1.windows.1/Git-2.47.1-arm64.exe' } else { 'https://github.com/git-for-windows/git/releases/download/v2.47.1.windows.1/Git-2.47.1-64-bit.exe' })
+            $sw = @('/VERYSILENT', '/NORESTART', '/NOCANCEL', '/SP-')
+        }
+        'node' {
+            $ver = 'v22.12.0'
+            try { $ver = ((Invoke-RestMethod 'https://nodejs.org/dist/index.json' -UseBasicParsing -TimeoutSec 30) | Where-Object { $_.lts } | Select-Object -First 1).version } catch { }
+            $urls = @("https://nodejs.org/dist/$ver/node-$ver-$a.msi", "https://nodejs.org/dist/v22.12.0/node-v22.12.0-$a.msi")
+            $ext = 'msi'
+        }
+        'python' {
+            $urls = @($(if ($arm) { 'https://www.python.org/ftp/python/3.12.8/python-3.12.8-arm64.exe' } else { 'https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe' }))
+            $sw = @('/quiet', 'InstallAllUsers=1', 'PrependPath=1', 'Include_launcher=1', 'Include_test=0')
+        }
+        'docker' {
+            $urls = @("https://desktop.docker.com/win/main/$(if ($arm) { 'arm64' } else { 'amd64' })/Docker%20Desktop%20Installer.exe")
+            $sw = @('install', '--quiet', '--accept-license', '--backend=wsl-2')
+            Say '  downloading Docker Desktop (about 600 MB, this can take a while)...' 'Gray'
+        }
+        'webview2' {
+            $urls = @('https://go.microsoft.com/fwlink/p/?LinkId=2124703')
+            $sw = @('/silent', '/install')
+        }
+        default { return $false }
+    }
+    $file = Get-File $urls "$key.$ext"
+    if (-not $file) { return $false }
+    if (-not (Is-Signed $file)) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue; return $false }
+    if ($ext -eq 'msi') { Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', "`"$file`"", '/qn', '/norestart') -Wait | Out-Null }
+    else { Start-Process -FilePath $file -ArgumentList $sw -Wait | Out-Null }
+    Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+    Refresh-Path
+    return $true
+}
+
+function Need($cmd, $id, $name, [scriptblock]$test = $null, $direct = '') {
     Refresh-Path
     $have = if ($test) { & $test } else { Has $cmd }
-    if (-not $have) { Winget-Install $id $name; $have = if ($test) { & $test } else { Has $cmd }; if ($have) { Rec-Add 'winget' $id } }
-    if ($have) { Ok $name } else { Bad "$name was not installed - open a new window and run install.bat again" }
+    if (-not $have) {
+        if (Winget-Install $id $name) { $have = if ($test) { & $test } else { Has $cmd }; if ($have) { Rec-Add 'winget' $id } }
+        if (-not $have -and $direct) {
+            Say "  installing $name (direct download)..." 'Gray'
+            if (Direct-Install $direct) { $have = if ($test) { & $test } else { Has $cmd }; if ($have -and $direct -ne 'webview2') { Rec-Add 'direct' $direct } }
+        }
+    }
+    if ($have) { Ok $name } else { Bad "$name could not be installed (no internet, or blocked by antivirus or a company policy). Install it by hand, then run install.bat again." }
 }
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -63,38 +137,77 @@ Say "`n=== Immersa installer ===`n" 'White'
 
 Say '1. Programs'
 $py = { foreach ($v in '3.13', '3.12', '3.11', '3.10') { if (Has 'py') { & py "-$v" -c "import sys" 2>$null; if ($LASTEXITCODE -eq 0) { return $true } } }; return $false }
-if (-not $Exe) { Need 'py' 'Python.Python.3.12' 'Python 3.12' $py }
-Need 'git' 'Git.Git' 'Git'
+if (-not $Exe) { Need 'py' 'Python.Python.3.12' 'Python 3.12' $py 'python' }
+Need 'git' 'Git.Git' 'Git' $null 'git'
 if ($Exe) {
     # the Immersa window needs the Edge WebView2 runtime (already part of Windows 11 and updated Windows 10)
     $wv2 = { (Test-Path 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}') -or (Test-Path 'HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}') -or (Test-Path 'HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}') }
-    Need 'msedgewebview2' 'Microsoft.EdgeWebView2Runtime' 'Edge WebView2 (the Immersa window)' $wv2
+    Need 'msedgewebview2' 'Microsoft.EdgeWebView2Runtime' 'Edge WebView2 (the Immersa window)' $wv2 'webview2'
 }
-Need 'node' 'OpenJS.NodeJS.LTS' 'Node.js LTS (needed for cloud CLIs)'
+Need 'node' 'OpenJS.NodeJS.LTS' 'Node.js LTS (needed for cloud CLIs)' $null 'node'
 
 Say '2. SSH client (deploy to your server)'
 if (Has 'ssh') { Ok 'OpenSSH client' }
 elseif ($isAdmin) {
-    Get-WindowsCapability -Online -Name 'OpenSSH.Client*' | Where-Object State -ne 'Installed' | Add-WindowsCapability -Online | Out-Null
+    # 1) the Windows optional feature (needs Windows Update); 2) DISM; 3) Microsoft's own release from GitHub
+    try { Get-WindowsCapability -Online -Name 'OpenSSH.Client*' -ErrorAction Stop | Where-Object State -ne 'Installed' | Add-WindowsCapability -Online -ErrorAction Stop | Out-Null } catch { }
     Refresh-Path
-    if (Has 'ssh') { Ok 'OpenSSH client'; $rec.openssh = $true } else { Bad 'OpenSSH client: Settings > System > Optional features > OpenSSH Client' }
+    if (Has 'ssh') { $rec.openssh = $true }
+    else {
+        try { & dism.exe /online /Add-Capability /CapabilityName:OpenSSH.Client~~~~0.0.1.0 /NoRestart *> $null } catch { }
+        Refresh-Path
+        if (Has 'ssh') { $rec.openssh = $true }
+    }
+    if (-not (Has 'ssh')) {
+        Say '  installing the OpenSSH client (direct download)...' 'Gray'
+        $zipName = if ($arm) { '^OpenSSH-ARM64\.zip$' } else { '^OpenSSH-Win64\.zip$' }
+        $urls = @(Latest-Asset 'PowerShell/Win32-OpenSSH' $zipName)
+        $urls += $(if ($arm) { 'https://github.com/PowerShell/Win32-OpenSSH/releases/download/v9.5.0.0p1-Beta/OpenSSH-ARM64.zip' } else { 'https://github.com/PowerShell/Win32-OpenSSH/releases/download/v9.5.0.0p1-Beta/OpenSSH-Win64.zip' })
+        $zip = Get-File $urls 'openssh.zip'
+        if ($zip) {
+            $dest = Join-Path $DataHome 'ssh'
+            try {
+                if (Test-Path $dest) { Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction SilentlyContinue }
+                Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
+                $sshExe = Get-ChildItem -LiteralPath $dest -Recurse -Filter ssh.exe | Select-Object -First 1
+                if ($sshExe -and (Is-Signed $sshExe.FullName)) {
+                    $dir = $sshExe.DirectoryName
+                    $cur = [Environment]::GetEnvironmentVariable('Path', 'User')
+                    if ($cur -notlike "*$dir*") { [Environment]::SetEnvironmentVariable('Path', ($cur.TrimEnd(';') + ";$dir").TrimStart(';'), 'User'); Rec-Add 'pathAdded' $dir }
+                    Refresh-Path
+                    $env:Path += ";$dir"
+                } else { Remove-Item -LiteralPath $dest -Recurse -Force -ErrorAction SilentlyContinue }
+            } catch { }
+            Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+        }
+    }
+    if (Has 'ssh') { Ok 'OpenSSH client' } else { Bad 'OpenSSH client could not be installed: Settings > System > Optional features > OpenSSH Client' }
 } else { Bad 'OpenSSH client needs admin rights - run install.bat again and click Yes' }
 
 Say '3. Docker (builds and tests containers on this PC)'
+$wslOk = $true
 wsl --status *> $null
 if ($LASTEXITCODE -ne 0) {
     if ($isAdmin) {
         Say '  turning on WSL 2 (Docker needs it)...' 'Gray'
         wsl --install --no-distribution *> $null
-        $rec.wsl = $true
-        $reboot = $true
-    } else { Bad 'WSL 2 needs admin rights - run install.bat again and click Yes' }
+        if ($LASTEXITCODE -ne 0) {
+            # older Windows 10 builds have no "wsl --install": turn the Windows features on directly
+            & dism.exe /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart *> $null; $e1 = $LASTEXITCODE
+            & dism.exe /online /enable-feature /featurename:Microsoft-Windows-Subsystem-Linux /all /norestart *> $null; $e2 = $LASTEXITCODE
+            $wslOk = (($e1 -eq 0) -or ($e1 -eq 3010)) -and (($e2 -eq 0) -or ($e2 -eq 3010))
+        }
+        if ($wslOk) { $rec.wsl = $true; $reboot = $true }
+        else { Bad 'WSL 2 cannot be turned on here: virtualization is off in the BIOS (Intel VT-x / AMD-V / SVM), or this is a virtual machine or Windows Sandbox. Docker was skipped; Immersa itself still works, but building and testing containers on this PC needs Docker.' }
+    } else { $wslOk = $false; Bad 'WSL 2 needs admin rights - run install.bat again and click Yes' }
 }
 $dockerExe = "$env:ProgramFiles\Docker\Docker\Docker Desktop.exe"
 if ((Has 'docker') -or (Test-Path $dockerExe)) { Ok 'Docker Desktop' }
+elseif (-not $wslOk) { Bad 'Docker Desktop skipped (it needs WSL 2)' }
 else {
-    Winget-Install 'Docker.DockerDesktop' 'Docker Desktop'
-    if ((Has 'docker') -or (Test-Path $dockerExe)) { Ok 'Docker Desktop'; Rec-Add 'winget' 'Docker.DockerDesktop'; $reboot = $true } else { Bad 'Docker Desktop was not installed: https://www.docker.com/products/docker-desktop/' }
+    Winget-Install 'Docker.DockerDesktop' 'Docker Desktop' | Out-Null
+    if (-not ((Has 'docker') -or (Test-Path $dockerExe))) { if (Direct-Install 'docker') { Rec-Add 'direct' 'docker' } } else { Rec-Add 'winget' 'Docker.DockerDesktop' }
+    if ((Has 'docker') -or (Test-Path $dockerExe)) { Ok 'Docker Desktop'; $reboot = $true } else { Bad 'Docker Desktop was not installed: https://www.docker.com/products/docker-desktop/' }
 }
 
 Say '4. Claude Code'
@@ -102,7 +215,12 @@ Refresh-Path
 $hadClaude = Has 'claude'
 if (-not $hadClaude) {
     Say '  installing Claude Code...' 'Gray'
-    try { Invoke-RestMethod https://claude.ai/install.ps1 | Invoke-Expression } catch { }
+    # the official installer runs in a background job with a time limit, so a bad network can never freeze this window
+    try {
+        $job = Start-Job -ScriptBlock { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; Invoke-RestMethod https://claude.ai/install.ps1 -UseBasicParsing -TimeoutSec 60 | Invoke-Expression }
+        if (-not (Wait-Job $job -Timeout 300)) { Stop-Job $job }
+        Remove-Job $job -Force -ErrorAction SilentlyContinue
+    } catch { }
     Refresh-Path
     if (-not (Has 'claude') -and (Has 'npm')) { npm install -g @anthropic-ai/claude-code | Out-Null; Refresh-Path; if (Has 'claude') { $rec.claudeViaNpm = $true } }
     if (Has 'claude') { $rec.claude = $true }
