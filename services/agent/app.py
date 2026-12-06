@@ -388,6 +388,7 @@ async def predeploy_gate(run: Run, p: dict, w: Path, say, stopped, on_line) -> N
             await DT.op(p, "local", ["down"])
     rec = DT.suite_record(res, "local", base, "local")
     await set_suite_run(pid, "local", rec)
+    await set_deploy(pid, "suite", DT.suite_info(w, (p.get("board") or {}).get("endpoints")))  # groups and coverage for the Tests tab
     ran_ = [r for r in rec["rows"] if not r["skipped"]]
     await set_deploy(pid, "preDeploy", {"ok": rec["ok"], "passed": sum(1 for r in ran_ if r["ok"]), "ran": len(ran_), "skipped": len(rec["rows"]) - len(ran_)})
     bad = [r for r in rec["rows"] if not r["ok"]]
