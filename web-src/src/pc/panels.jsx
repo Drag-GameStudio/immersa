@@ -49,19 +49,8 @@ const CHATS = {
   tests: { name: 'Tests', hint: 'Ask about the tests: add one, explain a failure…', empty: 'A separate chat for the tests: test runs, failures and fixes appear here. Ask Claude to add or change a test; it has its own context.' },
 };
 
-/** The three chats of a project: architecture, DevOps, tests. A dot marks a chat with news you have not seen. */
-function ChatTabs({ ch, pick, seen, lastTs }) {
-  return (
-    <span style={{ display: 'inline-flex', gap: 4 }}>
-      {Object.entries(CHATS).map(([k, v]) => (
-        <button key={k} className={'mini' + (k === ch ? ' on' : '')} onClick={() => pick(k)}
-          style={{ padding: '2px 8px', borderRadius: 10, border: '1px solid var(--line, #30363d)', background: k === ch ? 'var(--accent, #2f81f7)' : 'transparent', color: k === ch ? '#fff' : 'inherit', fontSize: 12, cursor: 'pointer' }}>
-          {v.name}{k !== ch && (lastTs[k] || 0) > (seen[k] || 0) && <i style={{ display: 'inline-block', width: 6, height: 6, borderRadius: 3, background: '#f0883e', marginLeft: 4 }} />}
-        </button>
-      ))}
-    </span>
-  );
-}
+/** Which chat this is: just a label, the chat follows the app's tab. */
+const ChatLabel = ({ ch }) => <span title="This chat follows the tab you are on">Claude · {CHATS[ch].name}</span>;
 
 export function ChatPanel({ dock }) {
   useCoreEvents('project', 'chat', 'busy', 'rec', 'world', 'devTab');
@@ -70,16 +59,10 @@ export function ChatPanel({ dock }) {
   const [sttBusy, setSttBusy] = useState(false);
   const [files, setFiles] = useState([]), [over, setOver] = useState(false), fileRef = useRef(null);
   const bodyRef = useRef(null), inRef = useRef(null), stick = useRef(true);
-  const [ch, setCh] = useState(() => C.chatChannel());
-  const pickCh = c => { state.chatCh = c; setCh(c); };
+  const ch = C.chatChannel(); // the chat follows the app's tab; the header only says which one it is
   const chOf = m => m.ch || 'arch';
   const everything = state.project?.chat || [];
   const all = everything.filter(m => chOf(m) === ch);
-  const seen = useRef({});
-  const lastTs = {}; for (const m of everything) lastTs[chOf(m)] = Math.max(lastTs[chOf(m)] || 0, m.ts || 0);
-  seen.current[ch] = lastTs[ch] || 0;
-  const want = C.chatChannel();
-  useEffect(() => { pickCh(want); }, [want]); // eslint-disable-line react-hooks/exhaustive-deps  (switching the app's tab switches the chat; a click on a chat tab stays until the next switch)
   const [older, setOlder] = useState(false);
   let cut = -1; for (let i = all.length - 1; i >= 0; i--) if (all[i].divider) { cut = i; break; }
   const msgs = older || cut < 0 ? all : all.slice(cut + 1);
@@ -168,11 +151,11 @@ export function ChatPanel({ dock }) {
   );
   const Wrap = dock ? Sheet : Panel;
   return (
-    <Wrap id="chat" title={<ChatTabs ch={ch} pick={pickCh} seen={seen.current} lastTs={lastTs} />} icon="" footer={footer} term={ch === 'arch' ? term : undefined} fresh={fresh} drop={{ over, setOver, addFiles }} bodyRef={el => {
+    <Wrap id="chat" title={<ChatLabel ch={ch} />} icon="" footer={footer} term={ch === 'arch' ? term : undefined} fresh={fresh} drop={{ over, setOver, addFiles }} bodyRef={el => {
       bodyRef.current = el;
       if (el && !el._bound) { el._bound = true; el.addEventListener('scroll', () => { stick.current = atBottom(el); }); }
     }}>
-      {!dock && <div style={{ marginBottom: 6 }}><ChatTabs ch={ch} pick={pickCh} seen={seen.current} lastTs={lastTs} /></div>}
+      {!dock && <div className="muted small" style={{ marginBottom: 6 }}><ChatLabel ch={ch} /></div>}
       {!msgs.length && <div className="sh-empty">{CHATS[ch].empty}</div>}
       {hidden > 0 && <button className="chat-older" onClick={() => setOlder(true)}>Show {hidden} earlier message{hidden === 1 ? '' : 's'}</button>}
       {msgs.map(m => <Message key={m.id} m={m} />)}
