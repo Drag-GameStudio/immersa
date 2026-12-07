@@ -55,7 +55,7 @@ def _psql(sql: str) -> str:
 
 def delete_sql(table: str, col: str, pats: list[str], fks: dict[str, list[tuple[str, str, str]]]) -> str:
     """DELETE of the matching rows of one table, children first (single-column foreign keys, 4 levels deep)."""
-    where = f'"{col}" LIKE ANY (ARRAY[{", ".join(lit(p) for p in pats)}])'
+    where = f'"{col}" LIKE ANY (ARRAY(SELECT p FROM _p))'
     stmts: list[str] = []
 
     def walk(tbl: str, cond: str, depth: int, seen: tuple) -> None:
@@ -83,7 +83,11 @@ async def sweep(exec_fn, services: list[str], suite: dict) -> dict:
         cols_l = [c.split(".", 1) for c in cols.split() if "." in c and all(IDENT.fullmatch(x) for x in c.split(".", 1))]
         if not cols_l:
             return {"checked": True, "removed": 0, "tables": [], "note": ""}
-        probe = " UNION ALL ".join(f"SELECT '{t}.{c}', count(*) FROM \"{t}\" WHERE \"{c}\" LIKE ANY (ARRAY[{', '.join(lit(p) for p in pats)}])" for t, c in cols_l[:300])
+        # ONE short query for all columns (the command line is limited to ~32k characters on Windows): the count is computed by the database itself
+        arr = ", ".join(lit(p) for p in pats)
+        probe = ("select table_name||'.'||column_name||'|'||(xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I where %I like any (array[" + arr.replace("'", "''").replace("%", "%%") + "])', "
+                 "table_name, column_name), false, true, '')))[1]::text from information_schema.columns where table_schema='public' "
+                 "and data_type in ('text','character varying','citext','character')")
         code, out = await exec_fn(svc, _psql(probe))
         hits = [ln.split("|")[0].split(".", 1) for ln in out.splitlines() if "|" in ln and ln.rsplit("|", 1)[1].strip().isdigit() and int(ln.rsplit("|", 1)[1]) > 0]
         if code != 0:
@@ -99,7 +103,7 @@ async def sweep(exec_fn, services: list[str], suite: dict) -> dict:
             a = ln.split("|")
             if len(a) == 4 and all(IDENT.fullmatch(x) for x in a):
                 fks.setdefault(a[2], []).append((a[0], a[1], a[3]))
-        script = "BEGIN;\n" + "\n".join(delete_sql(t, c, pats, fks) for t, c in hits) + "\nCOMMIT;"
+        script = f"BEGIN;\nCREATE TEMP TABLE _p(p text);\nINSERT INTO _p VALUES {', '.join('(' + lit(p) + ')' for p in pats)};\n" + "\n".join(delete_sql(t, c, pats, fks) for t, c in hits) + "\nCOMMIT;"
         code, out = await exec_fn(svc, f"echo {base64.b64encode(script.encode()).decode()} | base64 -d | {PSQL} -f -")
         if code != 0:
             return {"checked": True, "removed": 0, "tables": sorted({t for t, _ in hits}), "note": "could not delete (rolled back): " + out.strip()[-200:]}

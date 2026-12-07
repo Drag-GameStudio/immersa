@@ -1447,6 +1447,8 @@ async def deploy_sweep(pid: str, b: SweepIn):
         code, text = await DT.op(p, b.target, ["sweep"])
     except O.OracleError as e:
         raise AppError(409, str(e))
+    except OSError as e:
+        raise AppError(500, f"Could not run the cleanup: {e}")
     await activity(pid, "docker" if b.target == "local" else "oracle", "info", "test data: " + text.splitlines()[0][:200])
     return {"ok": code == 0, "message": text[:500]}
 

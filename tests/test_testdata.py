@@ -40,9 +40,9 @@ class Sweep(unittest.IsolatedAsyncioTestCase):
             sql = base64.b64decode(m.group(1)).decode() if m else ""
             if sql.strip() == "select 1":
                 return 0, "1"
-            if "information_schema" in sql:
-                return 0, "users.email\nusers.name\n"
-            return 0, "users.email|0\nusers.name|0\n"
+            if "query_to_xml" in sql:
+                return 0, "users.email|0\nusers.name|0\n"
+            return 0, "users.email\nusers.name\n"
         r = await TD.sweep(ex, ["db"], SUITE)
         self.assertEqual((r["checked"], r["removed"]), (True, 0))
 
@@ -56,10 +56,12 @@ class Sweep(unittest.IsolatedAsyncioTestCase):
             seen.append(sql)
             if sql.strip() == "select 1":
                 return 0, "1"
+            if "query_to_xml" in sql:
+                self.assertIn("%%", sql)  # a % inside format() must be doubled
+                self.assertLess(len(sql), 4000)
+                return 0, "users.name|2\n"
             if "information_schema" in sql:
                 return 0, "users.name\n"
-            if "count(*)" in sql:
-                return 0, "users.name|2\n"
             if "pg_constraint" in sql:
                 return 0, "likes|user_id|users|id\n"
             return 0, "DELETE 5\nDELETE 2\n"
