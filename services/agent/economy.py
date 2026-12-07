@@ -104,7 +104,8 @@ def files_hint(files: list[str]) -> str:
 # ---------------- usage meter ----------------
 # $ per million tokens: (fresh input, cache read, cache write, output). An ESTIMATE for the run-time cost cap; the real cost comes from Claude Code's result.
 PRICES = {"haiku": (1.0, 0.10, 1.25, 5.0), "sonnet": (3.0, 0.30, 3.75, 15.0), "opus": (15.0, 1.50, 18.75, 75.0)}
-# Per-run cost cap in $ (a stuck or looping run is stopped instead of paying for it to the end). IMMERSA_RUN_BUDGET_SCALE=2 doubles every cap, 0 turns the caps off.
+# Optional per-run cost cap in $ (a stuck or looping run is stopped). OFF by default: on a subscription the $ figure is only an estimate at API prices and does not match
+# the plan's real limit. IMMERSA_RUN_BUDGET_SCALE=1 turns the caps on, 2 doubles every cap.
 BUDGETS = {"tests": 3.0, "moretests": 2.0, "fixtests": 2.0, "approve": 5.0, "implement": 3.0, "chat": 2.0, "tools": 2.0, "oracle": 2.0, "docker": 2.0, "deploy": 2.0,
            "logic": 2.0, "analyze_ai": 3.0}
 DEFAULT_BUDGET = 2.0
@@ -125,9 +126,9 @@ def turn_cost(model: str | None, mu: dict) -> float:
 def budget(kind: str) -> float:
     import os
     try:
-        scale = float(os.getenv("IMMERSA_RUN_BUDGET_SCALE", "1"))
+        scale = float(os.getenv("IMMERSA_RUN_BUDGET_SCALE", "0"))
     except ValueError:
-        scale = 1.0
+        scale = 0.0
     return BUDGETS.get(kind, DEFAULT_BUDGET) * scale if scale > 0 else 0.0  # 0 = no cap
 
 
