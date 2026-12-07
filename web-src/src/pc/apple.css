@@ -658,3 +658,14 @@ button.ver-upd{border:0;cursor:pointer;font-family:inherit}
 .chv-diff pre{margin:0;padding:8px 0;overflow:auto;flex:1;font:12px/1.55 ui-monospace,Consolas,monospace}
 .chv-diff pre div{padding:0 12px;white-space:pre}.chv-diff pre .a{background:rgba(63,185,80,.14);color:#aff5b4}.chv-diff pre .r{background:rgba(248,81,73,.14);color:#ffc1bc}.chv-diff pre .h{color:#8b7bff;background:rgba(139,123,255,.08)}
 .chv-open{margin-left:6px}
+
+/* DevOps → Volumes */
+.vol-found { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 14px; }
+.vol-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.vol-list { display: flex; flex-direction: column; gap: 8px; }
+.vol-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 14px; border-radius: 14px; background: var(--fill3, rgba(255,255,255,.05)); border: 1px solid transparent; }
+.vol-row.warn { border-color: rgba(255,159,10,.55); }
+.vol-main { display: flex; align-items: center; gap: 8px; min-width: 190px; }
+.vol-meta { flex: 1; min-width: 220px; word-break: break-all; }
+.vol-confirm { display: inline-flex; align-items: center; gap: 8px; }
+.vol-confirm .danger { color: #ff7b72; }

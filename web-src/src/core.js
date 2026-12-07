@@ -620,6 +620,8 @@ export function beep(freq = 880, dur = 0.12, vol = 0.08) {
 
 export const QUICK = ['Find vulnerabilities and problems', 'Simplify the architecture', 'Prepare for 10× load', 'Rebuild the architecture from the code', 'Explain how it all works'];
 export const fmtTime = ts => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+export const volumesGet = (target, pid = state.project?.id) => api(`/api/p/${pid}/volumes?target=${target}`);
+export const volumesAct = (action, body, pid = state.project?.id) => api(`/api/p/${pid}/volumes/${action}`, body);
 export const ignoreTests = (names, on = true, pid = state.project?.id) => api(`/api/p/${pid}/tests/ignore`, { names, on });
 export const fixTests = (names = [], pid = state.project?.id) => api(`/api/p/${pid}/tests/fix`, { names });
 export const runSuite = (target = 'auto', pid = state.project?.id) => api(`/api/p/${pid}/suite/${target}`, {});

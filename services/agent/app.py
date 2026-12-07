@@ -27,6 +27,7 @@ from . import hosting as H
 from . import oracle as O
 from . import release as R
 from . import arch as AR
+from . import volumes as V
 from . import loadtest as LT
 from . import secrets_store as SS
 from . import devtool as DT
@@ -43,6 +44,20 @@ from . import domains as DM
 from .runner import ClaudeError, Run, ask_readonly, kill_tree, run_claude, running, set_busy
 
 app = make_app("agent")
+
+
+@app.on_event("startup")
+async def _pin_all():
+    """Every project's pinned docker name is known before any deploy/optimize code asks for it."""
+    async def go():
+        for _ in range(30):
+            try:
+                for r in await _rows():
+                    await project(r["id"])
+                return
+            except Exception:
+                await asyncio.sleep(2)
+    _tasks.add(asyncio.create_task(go()))
 
 
 @app.on_event("startup")
@@ -222,7 +237,26 @@ def short(t: str) -> str:
 
 
 async def project(pid: str, chat: int = 0) -> dict:
-    return await call("projects", "GET", f"/projects/{pid}", params={"chat": chat})
+    p = await call("projects", "GET", f"/projects/{pid}", params={"chat": chat})
+    try:
+        await _pin(p)
+    except Exception:
+        pass
+    return p
+
+
+async def _rows() -> list[dict]:
+    """All projects as short rows (id, workDir) — enough to tell which docker data belongs to whom."""
+    lst = await call("projects", "GET", "/projects")
+    rows = lst.get("projects", lst) if isinstance(lst, dict) else lst
+    return [r for r in rows if isinstance(r, dict)]
+
+
+async def _pin(p: dict) -> None:
+    """The docker compose name is pinned in the project folder: a changed project id must never mean a new empty database (volumes.py)."""
+    cur = await asyncio.to_thread(V.read_pin, p)
+    others = await _rows() if cur and cur.get("pid") not in (None, p["id"]) else None  # only when the id differs from the pinned one
+    await asyncio.to_thread(V.pin, p, others)
 
 
 async def set_meta(pid: str, key: str, value) -> None:
@@ -448,6 +482,10 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
         DT.ensure_docs(p, w)
         await say(f"deploy files go to the project folder: {w}")
         DT.test_token(w)
+        stop_msg = await V.guard(p, target, await _rows())  # old data of this app that belongs to nobody -> never silently start on an empty database
+        if stop_msg:
+            await set_deploy(pid, "volumes", {"found": True, "target": target})
+            raise ClaudeError(stop_msg)
         if not local:
             await predeploy_gate(run, p, w, say, stopped, on_line)
         if not local and DT.load(w).get("backupBeforeDeploy", True) and (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}).get("ok"):
@@ -1160,7 +1198,7 @@ async def devops_run(pid: str, b: DevIn):
     if r and r.stopped:
         return {"code": 2, "text": "stopped by the user"}
     job = "oracle" if b.target == "oracle" else "docker"
-    READ_ONLY = {"info", "ps", "logs", "http", "test", "config", "check"}
+    READ_ONLY = {"info", "ps", "logs", "http", "test", "config", "check", "volumes"}
     if r and not r.server_ok and b.target == "oracle" and (b.args[:1] or [""])[0] not in READ_ONLY:
         return {"code": 3, "text": "Not allowed in this task: the user did not ask to deploy. Change only the code — "
                                    "the user ships it with the Deploy button in DevOps."}
@@ -1252,6 +1290,59 @@ async def hosting_down(pid: str):
         pass
     await activity(pid, "docker", "info", "hosting stopped: " + msg)
     return {"ok": True, "message": msg}
+
+
+class VolIn(BaseModel):
+    target: str = "local"
+    project: str = ""
+    name: str = ""
+
+
+@app.get("/deploy/{pid}/volumes")
+async def volumes_list(pid: str, target: str = "local"):
+    """Data volumes on this PC or the server: owner, size, who uses them, and old data that may belong to this project."""
+    p = await project(pid)
+    if target == "oracle" and not O.state().get("ip"):
+        return {"target": target, "ok": False, "error": "No server is selected", "name": H.project_name(pid), "volumes": [], "found": []}
+    if target != "oracle" and not (H.docker_exe() and await H.docker_ready()):
+        return {"target": target, "ok": False, "error": "Docker Desktop is not running on this PC", "name": H.project_name(pid), "volumes": [], "found": []}
+    return await V.listing(p, "oracle" if target == "oracle" else "local", await _rows())
+
+
+@app.post("/deploy/{pid}/volumes/adopt")
+async def volumes_adopt(pid: str, b: VolIn):
+    """"Use this data": the project continues with the old compose name, so its database and files are the old ones. Nothing is copied or deleted."""
+    if pid in running:
+        raise AppError(409, "Claude is working — press Stop first")
+    p = await project(pid)
+    prev = H.project_name(pid)
+    try:
+        await V.adopt(p, b.project)
+    except ValueError as e:
+        raise AppError(400, str(e))
+    msg = await V.stop_name(p, "oracle" if b.target == "oracle" else "local", prev) if prev != b.project else ""
+    await activity(pid, "oracle" if b.target == "oracle" else "docker", "info", f"data volumes: the project now uses {b.project}. {msg}")
+    return {"ok": True, "name": b.project, "message": "Done. Press Deploy to start the app on the old data. " + msg}
+
+
+@app.post("/deploy/{pid}/volumes/dismiss")
+async def volumes_dismiss(pid: str, b: VolIn):
+    p = await project(pid)
+    if not V.SAFE.match(b.project or ""):
+        raise AppError(400, "bad name")
+    await V.dismiss(p, b.project)
+    return {"ok": True}
+
+
+@app.post("/deploy/{pid}/volumes/delete")
+async def volumes_delete(pid: str, b: VolIn):
+    """Delete ONE volume that no container uses. A volume in use is refused by Docker itself."""
+    p = await project(pid)
+    why = await V.remove(p, "oracle" if b.target == "oracle" else "local", b.name)
+    if why:
+        raise AppError(409, why)
+    await activity(pid, "oracle" if b.target == "oracle" else "docker", "info", f"data volume {b.name} deleted")
+    return {"ok": True}
 
 
 class CleanIn(BaseModel):

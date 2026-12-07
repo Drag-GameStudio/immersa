@@ -12,6 +12,7 @@ import { DeployPanel, HostsPanel } from './Servers.jsx';
 import { LoadPanel } from './Load.jsx';
 import { TestsPanel, PreDeployCard } from './Tests.jsx';
 import { SecretsPanel } from './Secrets.jsx';
+import { VolumesPanel } from './Volumes.jsx';
 
 const { state } = C;
 const money = v => v == null || isNaN(v) ? '—' : v === 0 ? '$0' : `$${Number(v).toLocaleString('en-US', { maximumFractionDigits: v < 10 ? 2 : 0 })}`;
@@ -606,6 +607,7 @@ const DEVOPS_TABS = [
   { id: 'secrets', name: 'Secrets' },
   { id: 'domain', name: 'Domain' },
   { id: 'monitor', name: 'Containers' },
+  { id: 'volumes', name: 'Volumes' },
   { id: 'tests', name: 'Tests' },
   { id: 'load', name: 'Load test' },
   { id: 'memory', name: 'Memory' },
@@ -657,6 +659,7 @@ export function DevopsView() {
         {tab === 'domain' && <DomainPanel />}
         {tab === 'secrets' && <SecretsPanel goDeploy={() => go('deploy')} />}
         {tab === 'monitor' && <><ServerStats /><ArchPanel /></>}
+        {tab === 'volumes' && <VolumesPanel />}
         {tab === 'tests' && <TestsPanel />}
         {tab === 'load' && <LoadPanel />}
         {tab === 'memory' && <MemoryPanel />}

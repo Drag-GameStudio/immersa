@@ -48,8 +48,16 @@ def deploy_dir(p: dict) -> Path:
     return w
 
 
-def project_name(pid: str) -> str:
+PINNED: dict[str, str] = {}  # pid -> compose name pinned in the project folder (see volumes.py): survives a changed project id
+
+
+def derive_name(pid: str) -> str:
     return "vrsb-" + re.sub(r"[^a-z0-9-]", "", pid.lower())[-40:]
+
+
+def project_name(pid: str) -> str:
+    """Docker compose project name = prefix of the data volumes. Pinned per folder so a new project id never means a new empty database."""
+    return PINNED.get(pid) or derive_name(pid)
 
 
 # ---------------- Claude пишет файлы ----------------
@@ -97,6 +105,8 @@ FILES (all in the current folder)
     optional parts (multi-GB ML models, separate embedders) via env vars if the site works without them;
   • healthchecks for databases and the API, depends_on with condition: service_healthy, restart: unless-stopped;
   • data only in named volumes (volumes:), no host folders; migrations run on API start or as a one-off job;
+  • NEVER delete, rename or recreate data volumes, never set a top-level `name:` in docker-compose.yml and never run `docker volume rm`/`down -v`:
+    Immersa pins the compose project name (it is the volume prefix) so the database survives; `immersa-devops volumes` shows what exists;
   • never expose admin UIs (mailpit UI, minio console, pgadmin).
 - .env — ALL variables with working values; write secrets (passwords, JWT, keys) as __GEN__ — they are replaced with random values and
   remembered. Internal addresses use service names (postgres:5432). No secrets in Dockerfiles or compose.

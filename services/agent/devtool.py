@@ -495,6 +495,7 @@ HELP = """immersa-devops — manage this project's deployment (one command per c
   test                 full check: containers, health, endpoints, tests.json scenarios, logs, memory, HTTPS
   suite                only the scenario tests from .immersa_cache/deploy/tests.json
   graph                service map and connections
+  volumes              data volumes (database, files) of this machine: owner, size, who uses them; shows old data that may belong to this project
   down                 stop and remove containers (data volumes are kept)
   shared-db create     (server only) own database + login for this app in the server's shared Postgres; saves SHARED_DB_* secrets
   shared-db import <old-postgres-service> [db] [user]   copy the app's current Postgres data into that shared database
@@ -565,6 +566,12 @@ async def op(p: dict, target: str, args: list[str], holder=None, on_line=None) -
             return await oracle_up(p, t, rest, holder, on_line)
         code, out = await t.compose(holder, "up", "-d", "--build", "--remove-orphans", *rest, timeout=2400, on_line=on_line)
         return code, ("✓ started\n" if code == 0 else "✗ failed to start\n") + "\n".join(out.splitlines()[-80:])
+    if cmd == "volumes":
+        from . import volumes as V
+        from shared.client import call
+        lst = await call("projects", "GET", "/projects")
+        rows = lst.get("projects", lst) if isinstance(lst, dict) else lst
+        return 0, V.table(await V.listing(p, t.name, rows))
     if cmd == "ps":
         return await t.compose(holder, "ps", "-a", timeout=90)
     if cmd == "logs":
