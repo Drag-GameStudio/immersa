@@ -16,6 +16,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
+      - name: Stamp the build with its commit (the installed app compares it with main to offer an update)
+        shell: bash
+        run: echo '{"sha":"${{ github.sha }}","builtAt":"'$(date -u +%FT%TZ)'"}' > web/build-info.json
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
       - name: Build Immersa-Setup.exe

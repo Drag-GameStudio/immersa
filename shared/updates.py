@@ -35,6 +35,30 @@ def _git(*args: str, timeout: float = 25) -> tuple[int, str, str]:
     return r.returncode, (r.stdout or "").strip(), (r.stderr or "").strip()
 
 
+def build_sha() -> str:
+    """The commit the INSTALLED program was built from (CI writes web/build-info.json into every build). Empty for a source copy / a local build."""
+    import json
+    from shared.config import WEB
+    try:
+        s = str(json.loads((WEB / "build-info.json").read_text(encoding="utf-8")).get("sha") or "").strip().lower()
+    except (OSError, ValueError):
+        return ""
+    return s if len(s) >= 7 and all(c in "0123456789abcdef" for c in s) else ""
+
+
+def build_update(cmp: dict | None, repo: str) -> dict:
+    """GitHub's compare answer (build commit ... main) -> what the version badge shows. Pure: the network call is made by the caller."""
+    if not isinstance(cmp, dict) or cmp.get("status") not in ("ahead", "diverged"):
+        return {"update": False}
+    n = int(cmp.get("ahead_by") or 0)
+    if n <= 0:
+        return {"update": False}
+    rows = [(str(c.get("sha") or "")[:7], (str((c.get("commit") or {}).get("message") or "").splitlines() or [""])[0][:100]) for c in (cmp.get("commits") or [])[-12:]]
+    commits = [{"sha": s, "title": t} for s, t in reversed(rows) if t and not t.startswith("Merge ")]  # newest first, like the git-based dialog
+    return {"update": True, "latest": f"{n} new change{'s' if n != 1 else ''}", "behind": n, "commits": commits[:8],
+            "url": f"https://github.com/{repo}/releases/tag/latest", "download": f"https://github.com/{repo}/releases/download/latest/Immersa-Setup.exe"}
+
+
 def managed() -> bool:
     """Installed by the Immersa installer (not a developer's working copy)."""
     return (ROOT / ".immersa-install.json").exists()
