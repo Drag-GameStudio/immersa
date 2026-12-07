@@ -30,6 +30,7 @@ from . import release as R
 from . import arch as AR
 from . import volumes as V
 from . import quick as Q
+from . import knowledge as K
 from . import repomap as RM
 from . import rag as RAG
 from . import loadtest as LT
@@ -1299,7 +1300,7 @@ async def _hint(p: dict, text: str) -> str:
         cm = await call("projects", "GET", f"/projects/{p['id']}/codemap", timeout=60)
         rel = await asyncio.to_thread(EC.relevant_files, p, cm, text)
         files = EC.files_hint(rel)
-        return files + RM.hint(p.get("workDir"), rel) + await asyncio.to_thread(RAG.hint, p.get("workDir"), text)  # symbols with lines + the passages themselves: fewer tool turns, fewer tokens
+        return K.hint(p.get("workDir")) + files + RM.hint(p.get("workDir"), rel) + await asyncio.to_thread(RAG.hint, p.get("workDir"), text)  # symbols with lines + the passages themselves: fewer tool turns, fewer tokens
     except Exception:  # noqa: BLE001 — a hint is optional
         return ""
 

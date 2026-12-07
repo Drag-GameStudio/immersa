@@ -16,6 +16,7 @@ from pathlib import Path
 
 from shared.client import activity, call, publish
 from . import economy as EC
+from . import knowledge as K
 from shared.config import CHAN_RESET_TOKENS, CLAUDE_CMD, CLAUDE_EXTRA, FULL_ACCESS, HOME, IS_WIN, LOGS, SESSION_RESET_TOKENS
 from shared.util import stamp
 from shared.winpath import claude_exe
@@ -210,6 +211,7 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
     """model — псевдоним модели Claude Code (sonnet/opus/haiku; пусто — модель по умолчанию).
     session=False — отдельная короткая сессия (задачам «на чтение» не нужна вся переписка: в разы меньше токенов)."""
     pid, kind, title = run.pid, run.kind, run.title
+    t0 = time.time() * 1000  # when this run started: files changed after it are what the run did (see knowledge.py)
     cwd = cwd or project["workDir"]
     if not Path(cwd).exists():
         raise ClaudeError(f"Project folder not found: {cwd}. If you moved it, choose the new location in ⚙ on the PC.")
@@ -383,6 +385,8 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
     if session and not chan and session_saved and ctx_now > SESSION_RESET_TOKENS and not run.stopped:
         await compact_session(run, project, session_saved, model, cwd)
     if code == 0 and not is_err and result is not None:
+        if (edits is True or edits == "edit") and cwd == project.get("workDir"):
+            await asyncio.to_thread(K.learn, cwd, kind, t0, result)  # remembered for the next run: it will not have to explore again
         return result
     if is_err:
         raise ClaudeError(str(result or "error")[:300])
