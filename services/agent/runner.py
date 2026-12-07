@@ -62,11 +62,13 @@ class ClaudeError(Exception):
 
 READ_TOOLS = "Read,Glob,Grep,LS,WebSearch,WebFetch,TodoWrite,Task"
 WRITE_TOOLS = "Edit,Write,MultiEdit,NotebookEdit,Bash,KillShell"
+DENY_ALWAYS = ["Bash(rm -rf /*)", "Bash(rm -rf ~*)", "Bash(rm -rf C:*)", "Bash(format *)", "Bash(shutdown *)", "Bash(del /s *)", "Bash(rd /s *)", "Bash(git push --force*)"]  # refused, never asked
 
 
 def perm_args(mode, tools: list[str] | None = None) -> list[str]:
     if tools is not None:  # точный список разрешённых инструментов (DevOps): всё остальное запрещено без вопросов к пользователю
-        return ["--permission-mode", "default", "--allowedTools", ",".join(tools), "--disallowedTools", "NotebookEdit,KillShell"]
+        return ["--permission-mode", "default", "--allowedTools", ",".join(tools),
+                "--disallowedTools", ",".join(["NotebookEdit", "KillShell", *DENY_ALWAYS])]
     """mode: "edit" — может менять файлы; "read" — только чтение и веб-поиск (план, анализ, цены, импорт)."""
     if mode is True:
         mode = "edit"

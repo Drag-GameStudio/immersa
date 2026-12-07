@@ -24,8 +24,10 @@ from . import oracle as O
 from . import release as R
 
 TOOLS_DIR = RES / "tools"
-CLAUDE_TOOLS = [*H.WRITE_TOOLS, "Bash(immersa-devops:*)", "Bash(immersa-devops *)",
-                *(f"Bash({c}:*)" for c in ("ls", "cat", "head", "tail", "grep", "wc", "python -I", "python3 -I", "py -I", "node"))]
+# Plain "Bash", not prefix rules: Claude Code checks every part of `a && b`, `cd x; ls` or `python -c ...` separately, and anything outside the list stopped the chat with
+# "This command requires approval" - nobody is there to approve in a background chat. The chat runs in the deploy folder of the user's own project and may only work there.
+CLAUDE_TOOLS = [*H.WRITE_TOOLS, "Bash", "WebFetch", "WebSearch"]
+
 ERR_RE = re.compile(r"Traceback|\bFATAL\b|panic:|OOMKilled|out of memory|Killed process|ECONNREFUSED|EADDRINUSE|"
                     r"\bERROR\b|Error:|exited with code [1-9]|unhealthy|permission denied", re.I)
 NOISE_RE = re.compile(r"healthcheck|GET /health|level=warning|DeprecationWarning|\"level\":\"(warn|info|debug)\"", re.I)
