@@ -205,7 +205,8 @@ class InstalledUpdate(unittest.TestCase):
         r = updates.build_update(cmp, "o/r")
         self.assertTrue(r["update"])
         self.assertEqual(r["latest"], "3 new changes")
-        self.assertEqual(r["commits"], ["third", "first"])
+        self.assertEqual([c["title"] for c in r["commits"]], ["third", "first"])
+        self.assertTrue(all(len(c["sha"]) <= 7 for c in r["commits"]))
         self.assertTrue(r["download"].endswith("/releases/download/latest/Immersa-Setup.exe"))
 
     def test_no_update_cases(self):
@@ -219,3 +220,28 @@ class InstalledUpdate(unittest.TestCase):
         self.assertIn("web/build-info.json", wf)
         self.assertIn("github.sha", wf)
         self.assertIn("web/build-info.json", (ROOT / ".gitignore").read_text(encoding="utf-8"))
+
+
+    def test_installer_route_and_dialog(self):
+        gw = (ROOT / "services" / "gateway" / "app.py").read_text(encoding="utf-8")
+        i = gw.index("async def update_installer")
+        body = gw[i:gw.index('@app.post("/api/update/restart")', i)]
+        self.assertIn("if not FROZEN or os.name", body)
+        self.assertIn('b.get("download")', body)       # the URL comes from our own compare result, never from the request
+        self.assertIn("5_000_000", body)               # a tiny file is not an installer
+        self.assertNotIn("request.", body)
+        ui = (ROOT / "web-src" / "src" / "pc" / "PcApp.jsx").read_text(encoding="utf-8")
+        self.assertIn("InstallerDialog", ui)
+        self.assertIn("Download and run installer", ui)
+        self.assertIn("updateInstaller", (ROOT / "web-src" / "src" / "core.js").read_text(encoding="utf-8"))
+
+    def test_installer_refuses_on_a_source_copy(self):
+        try:
+            from fastapi.testclient import TestClient
+            from services.gateway.app import app
+        except Exception:
+            self.skipTest("gateway needs fastapi + Python 3.12")
+        import services.gateway.app as G
+        with mock.patch.object(G, "FROZEN", False):
+            r = TestClient(app).post("/api/update/installer")
+        self.assertIn(r.status_code, (400, 401, 403))

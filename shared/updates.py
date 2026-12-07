@@ -53,8 +53,8 @@ def build_update(cmp: dict | None, repo: str) -> dict:
     n = int(cmp.get("ahead_by") or 0)
     if n <= 0:
         return {"update": False}
-    commits = [str((c.get("commit") or {}).get("message") or "").splitlines()[0][:100] for c in (cmp.get("commits") or [])[-12:]]
-    commits = [c for c in reversed(commits) if c and not c.startswith("Merge ")]
+    rows = [(str(c.get("sha") or "")[:7], (str((c.get("commit") or {}).get("message") or "").splitlines() or [""])[0][:100]) for c in (cmp.get("commits") or [])[-12:]]
+    commits = [{"sha": s, "title": t} for s, t in reversed(rows) if t and not t.startswith("Merge ")]  # newest first, like the git-based dialog
     return {"update": True, "latest": f"{n} new change{'s' if n != 1 else ''}", "behind": n, "commits": commits[:8],
             "url": f"https://github.com/{repo}/releases/tag/latest", "download": f"https://github.com/{repo}/releases/download/latest/Immersa-Setup.exe"}
 

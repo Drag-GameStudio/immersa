@@ -15,6 +15,31 @@ export default function PcApp() {
 }
 
 // "Update Immersa": compares with GitHub at start, lists what is new, updates on request and restarts the services.
+// Installed program (no Git): the new installer is downloaded from the GitHub release and opened.
+function InstallerDialog({ info, onClose }) {
+  const [st, setSt] = useState('ask');
+  const [err, setErr] = useState('');
+  const go = () => { setSt('working'); C.updateInstaller().then(() => setSt('done')).catch(e => { setErr(e.message); setSt('error'); }); };
+  const cm = info.commits || [];
+  return (
+    <div className="confirm">
+      <h3>{st === 'done' ? 'Installer opened' : 'Update Immersa'}</h3>
+      {st === 'ask' && <>
+        <p className="muted">{info.latest} on GitHub since this version was built. Your projects, chats and keys stay untouched: they are stored outside the program.</p>
+        {cm.length > 0 && <ul className="upd-list">{cm.map(x => <li key={x.sha}><code>{x.sha}</code> {x.title}</li>)}</ul>}
+        <div className="row" style={{ justifyContent: 'flex-end' }}>
+          <button className="ghost-btn" onClick={onClose}>Later</button>
+          <a className="ghost-btn" href={info.url} target="_blank" rel="noreferrer">Release page</a>
+          <button className="primary-btn" onClick={go}>Download and run installer</button>
+        </div>
+      </>}
+      {st === 'working' && <p className="muted"><i className="lt-spin" /> Downloading the installer…</p>}
+      {st === 'done' && <><p className="muted">Follow the installer. It will ask to close Immersa, then start the new version.</p><div className="row" style={{ justifyContent: 'flex-end' }}><button className="primary-btn" onClick={onClose}>OK</button></div></>}
+      {st === 'error' && <><p style={{ color: '#ff7b72' }}>{err}</p><div className="row" style={{ justifyContent: 'flex-end' }}><a className="ghost-btn" href={info.url} target="_blank" rel="noreferrer">Open the release page</a><button className="ghost-btn" onClick={onClose}>Close</button></div></>}
+    </div>
+  );
+}
+
 function UpdateDialog({ info, onClose }) {
   const [st, setSt] = useState('ask');
   const [res, setRes] = useState(null);
@@ -76,7 +101,13 @@ function Version() {
   const mref = useRef(null);
   mref.current = modal;
   useEffect(() => {
-    C.versionInfo().then(setV).catch(() => {});
+    C.versionInfo().then(i => {
+      setV(i);
+      if (i.update && i.download && !sessionStorage.getItem('immersa-upd-asked')) {  // the installed program: offer the new installer once per launch
+        sessionStorage.setItem('immersa-upd-asked', '1');
+        setTimeout(() => { if (!mref.current) setModal(<InstallerDialog info={i} onClose={closeModal} />); }, 3500);
+      }
+    }).catch(() => {});
     C.updateInfo().then(i => {
       setU(i);
       if (i.canUpdate && !sessionStorage.getItem('immersa-upd-asked')) {
@@ -87,6 +118,7 @@ function Version() {
   }, []);
   if (!v) return null;
   if (u?.canUpdate) return <button className="ver-upd" onClick={() => setModal(<UpdateDialog info={u} onClose={closeModal} />)} title="A new version is on GitHub: see what changed and update">Update available · {u.behind} new</button>;
+  if (v.update && v.download) return <button className="ver-upd" onClick={() => setModal(<InstallerDialog info={v} onClose={closeModal} />)} title="A newer installer is on GitHub: see what changed and update">Update available · {v.latest}</button>;
   return v.update
     ? <a className="ver-upd" href={v.url} target="_blank" rel="noreferrer" title={'Immersa ' + v.latest + ' is out — open the release page'}>Update available · {v.latest}</a>
     : <span className="ver" title="Immersa version">v{v.version}</span>;
