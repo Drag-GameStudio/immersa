@@ -39,6 +39,9 @@ export const WORLDS = [
   { id: 'servers', icon: 'S', title: 'Servers', color: '#64d2ff', hint: 'All connected servers and their state', global: true, pcOnly: true },
   { id: 'optimize', icon: '⚡', title: 'Optimize', color: '#ffd60a', hint: 'One shared database and cache for all apps on a server', global: true, pcOnly: true },
 ];
+// Which chat belongs to what is on screen: Architecture / Logic / Code -> architecture chat; DevOps -> DevOps chat, its Tests tab -> Tests chat; Servers / Optimize -> DevOps chat.
+export const chatChannel = () => (state.world === 'devops' ? (state.devTab === 'tests' ? 'tests' : 'devops') : state.world === 'servers' || state.world === 'optimize' ? 'devops' : 'arch');
+export function setDevTab(t) { if (state.devTab !== t) { state.devTab = t; emit('devTab', t); } }
 export function setWorld(w) {
   if (w === state.world) return;
   const from = state.world;

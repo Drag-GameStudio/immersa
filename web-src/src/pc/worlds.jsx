@@ -633,7 +633,8 @@ export function ServersView() {
 
 export function DevopsView() {
   const [tab, setTab] = useState(loadTab);
-  const go = id => { setTab(id); try { localStorage.setItem(TAB_KEY, id); } catch { /* private mode */ } };
+  const go = id => { setTab(id); C.setDevTab(id); try { localStorage.setItem(TAB_KEY, id); } catch { /* private mode */ } };
+  useEffect(() => { C.setDevTab(tab); return () => C.setDevTab(''); }, []); // eslint-disable-line react-hooks/exhaustive-deps  (the chat follows the tab)
   const onKey = e => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
     const i = DEVOPS_TABS.findIndex(x => x.id === tab), n = DEVOPS_TABS[(i + (e.key === 'ArrowRight' ? 1 : DEVOPS_TABS.length - 1)) % DEVOPS_TABS.length];

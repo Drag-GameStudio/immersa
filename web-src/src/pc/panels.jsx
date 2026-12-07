@@ -64,13 +64,13 @@ function ChatTabs({ ch, pick, seen, lastTs }) {
 }
 
 export function ChatPanel({ dock }) {
-  useCoreEvents('project', 'chat', 'busy', 'rec');
+  useCoreEvents('project', 'chat', 'busy', 'rec', 'world', 'devTab');
   const { toast, setModal, closeModal, selectedId, chatDraft, setChatDraft } = useUi();
   const [text, setText] = useState('');
   const [sttBusy, setSttBusy] = useState(false);
   const [files, setFiles] = useState([]), [over, setOver] = useState(false), fileRef = useRef(null);
   const bodyRef = useRef(null), inRef = useRef(null), stick = useRef(true);
-  const [ch, setCh] = useState(state.chatCh || 'arch');
+  const [ch, setCh] = useState(() => C.chatChannel());
   const pickCh = c => { state.chatCh = c; setCh(c); };
   const chOf = m => m.ch || 'arch';
   const everything = state.project?.chat || [];
@@ -78,7 +78,8 @@ export function ChatPanel({ dock }) {
   const seen = useRef({});
   const lastTs = {}; for (const m of everything) lastTs[chOf(m)] = Math.max(lastTs[chOf(m)] || 0, m.ts || 0);
   seen.current[ch] = lastTs[ch] || 0;
-  useEffect(() => { if (state.busy?.ch && state.busy.ch !== ch) pickCh(state.busy.ch); }, [state.busy?.kind, state.busy?.ch]); // eslint-disable-line react-hooks/exhaustive-deps
+  const want = C.chatChannel();
+  useEffect(() => { pickCh(want); }, [want]); // eslint-disable-line react-hooks/exhaustive-deps  (switching the app's tab switches the chat; a click on a chat tab stays until the next switch)
   const [older, setOlder] = useState(false);
   let cut = -1; for (let i = all.length - 1; i >= 0; i--) if (all[i].divider) { cut = i; break; }
   const msgs = older || cut < 0 ? all : all.slice(cut + 1);
