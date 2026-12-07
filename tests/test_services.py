@@ -32,6 +32,25 @@ class Services(unittest.TestCase):
                 self.assertGreater(len(load(n).routes), 3)
 
     @unittest.skipIf(TestClient is None, "httpx not installed")
+    def test_chats_are_split_by_kind(self):
+        from services.agent import runner as R
+        self.assertEqual([R.chan_of(k) for k in ("chat", "approve", "implement", "docker", "oracle", "test", "tests", "suite", "fixtests")],
+                         ["arch", "arch", "arch", "devops", "devops", "devops", "tests", "tests", "tests"])
+        r = R.Run("p", "suite", "x")
+        self.assertEqual(r.info()["ch"], "tests")
+        r.kind, r.ch = "chat", "devops"
+        self.assertEqual(r.info()["ch"], "devops")
+
+    @unittest.skipIf(TestClient is None, "httpx not installed")
+    def test_new_chat_of_one_channel_keeps_the_others(self):
+        PA = importlib.import_module("services.projects.app")
+        import asyncio
+        p = PA.insert_project("Chats", Path(tempfile.mkdtemp()), None, None, {"sessions": {"devops": "d1", "tests": "t1"}})
+        asyncio.run(PA.new_chat(p["id"], "devops"))
+        left = PA.load(p["id"])["meta"].get("sessions")
+        self.assertEqual(left, {"tests": "t1"})
+
+    @unittest.skipIf(TestClient is None, "httpx not installed")
     def test_gateway_version(self):
         g = load("gateway")
         import services.gateway.app as GA

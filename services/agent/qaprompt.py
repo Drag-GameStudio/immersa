@@ -35,6 +35,8 @@ STEP 1 - DISCOVER (do not guess; read the code and ask the running site)
 Endpoints known from the architecture (each must be covered by at least one test):
 @EPS@
 
+@SKELETON@
+
 STEP 2 - DESIGN: a coverage matrix, then the tests. Use these groups (field "group") and aim for every endpoint to appear in "covers" of at least one test:
   smoke        home page, /health or /ready, API docs page, static assets: status, content-type, maxMs 2000.
   auth         sign up (201/200, response has no password or hash), duplicate sign-up (400/409/422, not 500), sign in OK, wrong password 401, unknown user gets the SAME answer as a wrong

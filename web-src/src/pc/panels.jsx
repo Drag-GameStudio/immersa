@@ -43,6 +43,26 @@ const Message = memo(function Message({ m }) {
   );
 });
 
+const CHATS = {
+  arch: { name: 'Architecture', hint: 'Message Claude…', empty: 'Describe your idea or ask for a change. You can also attach a photo with the paperclip, or paste one with Ctrl+V.' },
+  devops: { name: 'DevOps', hint: 'Ask about deploy, servers, secrets, logs…', empty: 'A separate chat for DevOps: deploy messages, server questions, “why is it slow”, logs. It has its own context, so it stays cheap.' },
+  tests: { name: 'Tests', hint: 'Ask about the tests: add one, explain a failure…', empty: 'A separate chat for the tests: test runs, failures and fixes appear here. Ask Claude to add or change a test; it has its own context.' },
+};
+
+/** The three chats of a project: architecture, DevOps, tests. A dot marks a chat with news you have not seen. */
+function ChatTabs({ ch, pick, seen, lastTs }) {
+  return (
+    <span style={{ display: 'inline-flex', gap: 4 }}>
+      {Object.entries(CHATS).map(([k, v]) => (
+        <button key={k} className={'mini' + (k === ch ? ' on' : '')} onClick={() => pick(k)}
+          style={{ padding: '2px 8px', borderRadius: 10, border: '1px solid var(--line, #30363d)', background: k === ch ? 'var(--accent, #2f81f7)' : 'transparent', color: k === ch ? '#fff' : 'inherit', fontSize: 12, cursor: 'pointer' }}>
+          {v.name}{k !== ch && (lastTs[k] || 0) > (seen[k] || 0) && <i style={{ display: 'inline-block', width: 6, height: 6, borderRadius: 3, background: '#f0883e', marginLeft: 4 }} />}
+        </button>
+      ))}
+    </span>
+  );
+}
+
 export function ChatPanel({ dock }) {
   useCoreEvents('project', 'chat', 'busy', 'rec');
   const { toast, setModal, closeModal, selectedId, chatDraft, setChatDraft } = useUi();
@@ -50,7 +70,15 @@ export function ChatPanel({ dock }) {
   const [sttBusy, setSttBusy] = useState(false);
   const [files, setFiles] = useState([]), [over, setOver] = useState(false), fileRef = useRef(null);
   const bodyRef = useRef(null), inRef = useRef(null), stick = useRef(true);
-  const all = state.project?.chat || [];
+  const [ch, setCh] = useState(state.chatCh || 'arch');
+  const pickCh = c => { state.chatCh = c; setCh(c); };
+  const chOf = m => m.ch || 'arch';
+  const everything = state.project?.chat || [];
+  const all = everything.filter(m => chOf(m) === ch);
+  const seen = useRef({});
+  const lastTs = {}; for (const m of everything) lastTs[chOf(m)] = Math.max(lastTs[chOf(m)] || 0, m.ts || 0);
+  seen.current[ch] = lastTs[ch] || 0;
+  useEffect(() => { if (state.busy?.ch && state.busy.ch !== ch) pickCh(state.busy.ch); }, [state.busy?.kind, state.busy?.ch]); // eslint-disable-line react-hooks/exhaustive-deps
   const [older, setOlder] = useState(false);
   let cut = -1; for (let i = all.length - 1; i >= 0; i--) if (all[i].divider) { cut = i; break; }
   const msgs = older || cut < 0 ? all : all.slice(cut + 1);
@@ -78,7 +106,7 @@ export function ChatPanel({ dock }) {
     t = (t ?? text).trim(); if (!t && !files.length) return;
     try {
       stick.current = true;
-      await C.sendChat({ text: t, cardId: selectedId || undefined, ...(files.length ? { images: files.map(f => ({ name: f.name, data: f.data, thumb: f.thumb })) } : {}) });
+      await C.sendChat({ text: t, ch, cardId: ch === 'arch' ? selectedId || undefined : undefined, ...(files.length ? { images: files.map(f => ({ name: f.name, data: f.data, thumb: f.thumb })) } : {}) });
       if (t === text.trim()) { setText(''); setFiles([]); }
     } catch (e) { toast('Error', e.message, '#ff7b72'); }
   };
@@ -105,7 +133,7 @@ export function ChatPanel({ dock }) {
       <p className="muted">Claude forgets this conversation and starts from a clean context — that is cheaper and faster. The architecture, code, secrets and servers stay as they are; the old messages stay above the line.</p>
       <div className="row" style={{ justifyContent: 'flex-end' }}>
         <button className="ghost-btn" onClick={closeModal}>Cancel</button>
-        <button className="primary-btn" onClick={() => C.newChat().then(() => { setOlder(false); closeModal(); toast('Chat', 'New chat started', '#3fb950'); }).catch(e => { closeModal(); toast('Error', e.message, '#ff7b72'); })}>New chat</button>
+        <button className="primary-btn" onClick={() => C.newChat(ch).then(() => { setOlder(false); closeModal(); toast('Chat', 'New chat started', '#3fb950'); }).catch(e => { closeModal(); toast('Error', e.message, '#ff7b72'); })}>New chat</button>
       </div>
     </div>);
   const term = () => {
@@ -132,18 +160,19 @@ export function ChatPanel({ dock }) {
       <textarea id="chatIn" ref={inRef} rows={1} value={text} onChange={e => setText(e.target.value)}
         onPaste={e => { const f = [...(e.clipboardData?.files || [])].filter(x => /^image\//.test(x.type)); if (f.length) { e.preventDefault(); addFiles(f); } }}
         onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
-        placeholder="Message Claude…" />
+        placeholder={CHATS[ch].hint} />
       <button id="micBtn" className={'roundbtn' + (C.recording() ? ' rec' : '')} title="Dictate" onClick={mic}>{sttBusy ? '…' : <Mic />}</button>
       <button className="roundbtn pri" title="Send (Enter)" onClick={() => send()}>↑</button>
     </>
   );
   const Wrap = dock ? Sheet : Panel;
   return (
-    <Wrap id="chat" title="Claude" icon="" footer={footer} term={term} fresh={fresh} drop={{ over, setOver, addFiles }} bodyRef={el => {
+    <Wrap id="chat" title={<ChatTabs ch={ch} pick={pickCh} seen={seen.current} lastTs={lastTs} />} icon="" footer={footer} term={ch === 'arch' ? term : undefined} fresh={fresh} drop={{ over, setOver, addFiles }} bodyRef={el => {
       bodyRef.current = el;
       if (el && !el._bound) { el._bound = true; el.addEventListener('scroll', () => { stick.current = atBottom(el); }); }
     }}>
-      {!msgs.length && <div className="sh-empty">Describe your idea or ask for a change. You can also attach a photo with the paperclip, or paste one with Ctrl+V.</div>}
+      {!dock && <div style={{ marginBottom: 6 }}><ChatTabs ch={ch} pick={pickCh} seen={seen.current} lastTs={lastTs} /></div>}
+      {!msgs.length && <div className="sh-empty">{CHATS[ch].empty}</div>}
       {hidden > 0 && <button className="chat-older" onClick={() => setOlder(true)}>Show {hidden} earlier message{hidden === 1 ? '' : 's'}</button>}
       {msgs.map(m => <Message key={m.id} m={m} />)}
       <div className={'typing' + (busy ? ' on' : '')}><div className="spin" /><span>{busy ? `${busy.title}…` : ''}</span></div>

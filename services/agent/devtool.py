@@ -1143,6 +1143,111 @@ def code_snippets(root: str, endpoints: list[str], limit: int = 12000) -> str:
     return "\n".join(out)
 
 
+def _sample(spec: dict, sch, name: str = "", depth: int = 0):
+    """A plausible value for a schema, for the generated test skeleton ({{rand}} keeps it unique)."""
+    s = _schema_of(spec, sch)
+    n = name.lower()
+    if s.get("enum"):
+        return s["enum"][0]
+    ty = s.get("type")
+    if "email" in n or s.get("format") == "email":
+        return "{{email}}"
+    if "password" in n:
+        return "{{password}}"
+    if ty == "integer":
+        return max(int(s.get("minimum", 1) or 1), 1)
+    if ty == "number":
+        return 1.5
+    if ty == "boolean":
+        return True
+    if ty == "array":
+        return [] if depth > 1 else ([_sample(spec, s.get("items"), name, depth + 1)] if s.get("items") and s.get("minItems") else [])
+    if ty == "object" or s.get("properties"):
+        if depth > 2:
+            return {}
+        req = set(s.get("required") or [])
+        return {k: _sample(spec, v, k, depth + 1) for k, v in (s.get("properties") or {}).items() if k in req}
+    f = s.get("format")
+    if f == "uuid":
+        return "00000000-0000-0000-0000-000000000000"
+    if f == "date-time":
+        return "2031-01-01T10:00:00Z"
+    if f == "date":
+        return "2031-01-01"
+    v = f"t-{{{{rand}}}}-{name or 'x'}"[: int(s.get("maxLength") or 60)]
+    return v + "x" * max(0, int(s.get("minLength") or 0) - len(v))
+
+
+def skeleton_suite(spec: dict) -> dict:
+    """A first tests.json that Immersa writes itself from the OpenAPI contract: the shared account (setup/teardown) and one working request per endpoint
+    (create -> read -> delete for resources). Claude only has to run it, correct what the real API does differently and add the scenarios that need thinking."""
+    paths = spec.get("paths") or {}
+
+    def op(path, m):
+        o = (paths.get(path) or {}).get(m)
+        return o if isinstance(o, dict) else None
+
+    def body_of(o):
+        return (((o.get("requestBody") or {}).get("content") or {}).get("application/json") or {}).get("schema")
+    reg = next((pt for pt in paths if re.search(r"register|sign-?up", pt, re.I) and op(pt, "post")), None) or \
+        next((pt for pt in paths if re.search(r"/users/?$", pt, re.I) and op(pt, "post") and not (op(pt, "post") or {}).get("security")), None)
+    log = next((pt for pt in paths if re.search(r"login|sign-?in|/token", pt, re.I) and op(pt, "post")), None)
+    dele = next((pt for pt in paths if re.search(r"/(me|account|profile/me|users/me)/?$", pt, re.I) and op(pt, "delete")), None)
+    vars_ = {"email": "immersa-test-{{rand}}@example.com", "password": "Immersa-{{rand}}-Pass1"}
+    out: dict = {"vars": vars_, "tests": []}
+    if reg and log:
+        rb = _sample(spec, body_of(op(reg, "post")) or {}, "")
+        lb = _sample(spec, body_of(op(log, "post")) or {}, "")
+        tokp = "access_token"
+        lsch = _schema_of(spec, ((((op(log, "post") or {}).get("responses") or {}).get("200") or {}).get("content") or {}).get("application/json", {}).get("schema"))
+        for cand in ("access_token", "token", "accessToken", "jwt"):
+            if cand in (lsch.get("properties") or {}):
+                tokp = cand
+        form = "x-www-form-urlencoded" in json.dumps(((op(log, "post") or {}).get("requestBody") or {}))
+        lstep = {"method": "POST", "path": log, **({"form": {"username": "{{email}}", "password": "{{password}}"}} if form else {"json": lb or {"email": "{{email}}", "password": "{{password}}"}}),
+                 "expect": 200, "save": {"token": tokp}}
+        out["setup"] = [{"method": "POST", "path": reg, "json": rb or {"email": "{{email}}", "password": "{{password}}"}, "expect": [200, 201]}, lstep]
+        if dele:
+            out["teardown"] = [{"method": "DELETE", "path": dele, "auth": "Bearer {{token}}", "expect": [200, 204, 404]}]
+    has_setup = bool(out.get("setup"))
+    seen_create = {}
+    for path in paths:
+        if path in (reg, log):
+            continue
+        for m in ("get", "post"):
+            o = op(path, m)
+            if not o:
+                continue
+            M = m.upper()
+            needs = bool(o.get("security"))
+            if needs and not has_setup:
+                continue
+            if "{" in path and m == "get":
+                continue
+            step = {"method": M, "path": path, **({"auth": "Bearer {{token}}"} if needs and has_setup else {}), "expect": [200, 201] if M == "POST" else 200}
+            t = {"name": f"{'crud' if M == 'POST' else 'smoke'}: {M} {path} works", "group": "crud" if M == "POST" else "smoke", "covers": [f"{M} {path}"], "steps": [step]}
+            if needs:
+                t["needsSetup"] = True
+            if M == "POST":
+                b = body_of(o)
+                if b:
+                    step["json"] = _sample(spec, b, "")
+                step["save"] = {"id": "id"}
+                t["mutates"] = True
+                item = path.rstrip("/") + "/{id}"
+                got = next((pt for pt in paths if re.sub(r"\{[^}]+\}", "{id}", pt).rstrip("/") == item and op(pt, "get")), None)
+                gone = next((pt for pt in paths if re.sub(r"\{[^}]+\}", "{id}", pt).rstrip("/") == item and op(pt, "delete")), None)
+                if got:
+                    t["steps"].append({"method": "GET", "path": re.sub(r"\{[^}]+\}", "{{id}}", got), **({"auth": "Bearer {{token}}"} if needs and has_setup else {}), "expect": 200})
+                    t["covers"].append(f"GET {got}")
+                if gone:
+                    t["cleanup"] = [{"method": "DELETE", "path": re.sub(r"\{[^}]+\}", "{{id}}", gone), **({"auth": "Bearer {{token}}"} if needs and has_setup else {}), "expect": [200, 204, 404]}]
+                    t["covers"].append(f"DELETE {gone}")
+            out["tests"].append(t)
+    out["tests"].insert(0, {"name": "smoke: home page opens", "group": "smoke", "covers": ["GET /"], "steps": [{"path": "/", "expect": 200}]})
+    return out
+
+
 def test_headers(w: Path) -> dict:
     return {TEST_HEADER: test_token(w)}
 

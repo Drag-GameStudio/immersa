@@ -21,6 +21,7 @@ from shared.util import new_id, stamp
 
 from .prompts import (TEST_SUPPORT, LOGIC_RULES, LOGIC_SCHEMA, DEVOPS_SCHEMA, blocks_help, header, analyze_prompt, build_prompt, devops_prompt, exec_prompt, extract_blocks, implement_plan_prompt,
                       implement_prompt, is_ro, logic_prompt, plan_prompt, spec_prompt)
+from .runner import CH, chan_of
 from . import deploy as D
 from . import hosting as H
 from . import oracle as O
@@ -92,7 +93,7 @@ async def _alert(pid: str, key: str, bad: bool, text: str, ok_text: str) -> None
         return
     msg = text if bad else ok_text
     try:
-        await call("projects", "POST", f"/projects/{pid}/messages", json={"role": "system", "text": ("⚠ " if bad else "✓ ") + msg})
+        await call("projects", "POST", f"/projects/{pid}/messages", json={"role": "system", "text": ("⚠ " if bad else "✓ ") + msg, **({"extra": {"ch": CH.get()}} if CH.get() != "arch" else {})})
         await publish({"type": "alert", "pid": pid, "level": "warn" if bad else "ok", "text": msg})
     except ServiceError:
         pass
@@ -183,6 +184,8 @@ _tasks: set[asyncio.Task] = set()
 
 
 async def message(pid: str, role: str, text: str, extra: dict | None = None, run: Run | None = None) -> None:
+    if CH.get() != "arch":  # the devops / tests chats keep their own messages
+        extra = {"ch": CH.get(), **(extra or {})}
     if run is not None and run.usage.get("model"):  # какая модель отвечала и сколько это стоило — видно в чате
         extra = {**(extra or {}), "usage": {k: run.usage.get(k) for k in ("model", "in", "out", "cost")}}
     await call("projects", "POST", f"/projects/{pid}/messages", json={"role": role, "text": text, "extra": extra})
@@ -200,7 +203,7 @@ def recent_chat(p: dict) -> str:
     """Если сессия Claude новая — короткая выжимка последних сообщений вместо всей истории (экономия токенов)."""
     if p.get("sessionId"):
         return ""
-    msgs = [m for m in after_divider(p.get("chat") or []) if m["role"] in ("user", "assistant")][-8:]
+    msgs = [m for m in after_divider([x for x in (p.get("chat") or []) if x.get("ch", "arch") == "arch"]) if m["role"] in ("user", "assistant")][-8:]
     if not msgs:
         return ""
     return "\n\nRecent conversation (short):\n" + "\n".join(f"{'User' if m['role'] == 'user' else 'Claude'}: {m['text'][:400]}" for m in msgs)
@@ -721,6 +724,18 @@ async def tests_write_run(run: Run, p: dict) -> None:
     spec_ = (await DT.openapi_spec(base_, DT.test_headers(t.w))) if base_ else None
     if spec_:
         (t.w / DT.AUTO_FILE).write_text(json.dumps(spec_, ensure_ascii=False), encoding="utf-8")  # Immersa generates the routine tests from it
+    sk_ = ""
+    if spec_:  # a first tests.json written by Immersa itself: Claude completes it instead of writing everything
+        try:
+            skel = DT.skeleton_suite(spec_)
+            (t.w / DT.SUITE_FILE).write_text(json.dumps(skel, ensure_ascii=False, indent=1), encoding="utf-8")
+            sk_ = (f"A FIRST tests.json ALREADY EXISTS in the working folder: Immersa generated it from the contract ({len(skel['tests'])} tests"
+                   f"{', shared account setup/teardown' if skel.get('setup') else ', NO shared account: it could not find register + login endpoints'}). Do NOT rewrite it. "
+                   "1) `immersa-devops suite` 2) fix every failure with a small Edit (the real API differs from the contract: field names, status codes, auth) 3) then ADD the meaningful tests "
+                   "(lifecycles with checks, other users' data, business rules, security specifics). If there is no shared account, add setup/teardown yourself.")
+        except Exception:  # noqa: BLE001 — the skeleton is only a shortcut
+            sk_ = ""
+    prompt = prompt.replace("@SKELETON@", sk_ or "(no skeleton: write tests.json yourself)")
     api_ = (await DT.openapi_digest(base_, spec=spec_)) if spec_ else ""
     prompt = prompt.replace("@OPENAPI@", (api_ + "\n\nIMMERSA ALREADY WRITES THESE TESTS ITSELF FROM THE CONTRACT (do not write them, they are added automatically): "
                                           "for every AUTH endpoint 'refused without a token'; for every endpoint with an id in the path 'unknown id is a clean 4xx'; for every endpoint with a JSON body "
@@ -749,6 +764,42 @@ async def tests_write_run(run: Run, p: dict) -> None:
                   f"{info['count']} tests saved (.immersa_cache/deploy/tests.json). From now on “Run tests” runs them without Claude.\n"
                   f"First run: {'passed ✓' if rep['ok'] else 'FAILED ✗'} — ✓ {n.get('ok', 0)} · ⚠ {n.get('warn', 0)} · ✗ {n.get('fail', 0)}.",
                   {"test": target}, run)
+
+
+DEVOPS_CHAT = """[Immersa · DevOps chat] You are the DevOps engineer of the project “@TITLE@”. This is the user's DevOps conversation: deploy, servers, Docker, secrets, domains, logs, performance.
+Working folder: @DIR@ (deploy files: docker-compose.yml, Dockerfile.*, .env, tests.json). The project code is in ../.. - read it when needed, change it ONLY if the user asks.
+Run operations with the one command `immersa-devops <command>` (one simple command per Bash call, no pipes, no ';', no sleep). Commands:
+@HELP@
+Deploying to a server or deleting data: do it only when the user clearly asked for it in this message. Answer briefly (max 8 lines), in the user's language."""
+
+TESTS_CHAT = """[Immersa · Tests chat] You maintain the saved HTTP tests of the project “@TITLE@”: the file @DIR@/tests.json. This is the user's conversation about tests: add, change, explain or
+investigate tests; why one fails; what is not covered. The project code is in ../.. - read it when needed, change it ONLY if the user asks.
+Rules: change single tests with Edit (never rewrite the whole file), keep repetitive tests compact with "each", the routine contract tests (auth gate, unknown id, empty body) are generated automatically
+by Immersa ("auto" tests, not in the file). Immersa sends the X-Immersa-Test header itself. Re-run with `immersa-devops suite --only <text>` (one simple command per Bash call, no pipes, no sleep).
+@HELP@
+Answer briefly (max 8 lines), in the user's language."""
+
+
+async def chan_chat_run(run: Run, p: dict, b: "RunIn") -> None:
+    """A message typed in the DevOps or Tests chat: its own Claude session (kept between messages), tools for the deploy folder, only short context."""
+    pid, ch = p["id"], CH.get()
+    run.title = "Claude is working on DevOps" if ch == "devops" else "Claude is working on the tests"
+    text = (b.text or "").strip()
+    if not text:
+        raise AppError(400, "Empty message")
+    target = deployed_target(p) or "local"
+    t = DT.target_of(p, target)
+    t.w.mkdir(parents=True, exist_ok=True)
+    DT.test_token(t.w)
+    await message(pid, "user", text)
+    first = not (((p.get("meta") or {}).get("sessions") or {}).get(ch))
+    ctx = (DEVOPS_CHAT if ch == "devops" else TESTS_CHAT).replace("@TITLE@", p["title"]).replace("@DIR@", str(t.w)).replace("@HELP@", DT.HELP if ch == "devops" else DT.TESTS_HELP)
+    res = await run_claude(run, p, (ctx + "\n\nUser: " if first else "") + text, "tools", model=FAST, session=True, chan=ch, cwd=str(t.w),
+                           tools=DT.CLAUDE_TOOLS, env=DT.tool_env(pid, target), add_dirs=[str(t.w.parent.parent)], max_turns=40)
+    display, _, _, _ = extract_blocks(res)
+    await message(pid, "assistant", display or res or "Done.", None, run)
+    if ch == "tests":
+        await set_deploy(pid, "suite", DT.suite_info(t.w, (p.get("board") or {}).get("endpoints")))
 
 
 async def fixtests_run(run: Run, p: dict, text: str) -> None:
@@ -857,10 +908,13 @@ async def save_plan(pid: str, kind: str, request: str, plan: str, card_id: str |
 # ---------------- выполнение ----------------
 async def execute(run: Run, b: "RunIn") -> None:
     pid, kind = run.pid, run.kind
+    CH.set(b.ch if kind == "chat" and b.ch in ("devops", "tests") else chan_of(kind))
     await set_busy(pid, run)
     try:
         p = await project(pid, chat=10 if kind == "chat" else 0)
-        if kind == "chat":
+        if kind == "chat" and CH.get() != "arch":
+            await chan_chat_run(run, p, b)
+        elif kind == "chat":
             if b.text:  # API keys in the message → saved as project secrets, the chat shows [🔑 NAME] instead
                 try:
                     wsec = DT.target_of(p, "oracle").w
@@ -1070,6 +1124,7 @@ class RunIn(BaseModel):
     cardId: str | None = None
     planId: str | None = None
     images: list[dict] | None = None
+    ch: str = "arch"  # which chat typed it (chat kind): arch / devops / tests
 
 
 TITLES = {"chat": "Claude is planning", "approve": "Running the plan", "spec": "Writing the spec", "implement": "Preparing an implementation plan",
@@ -1302,6 +1357,7 @@ async def start_run(b: RunIn):
     if b.kind == "approve" and pk in ("implement", "cloud"):
         title = "Writing code" if pk == "implement" else "Deploying to the cloud"
     run = Run(b.pid, b.kind, title)
+    run.ch = b.ch if b.kind == "chat" and b.ch in ("devops", "tests") else ""
     running[b.pid] = run
     t = asyncio.create_task(execute(run, b))
     run.task = t
@@ -1933,10 +1989,10 @@ async def _opt_job(sid: str, vs: list[str], allow: dict[str, list[str]]) -> None
 
 
 @app.post("/chat/{pid}/new")
-async def chat_new(pid: str):
+async def chat_new(pid: str, ch: str = "arch"):
     if pid in running:
         raise AppError(409, "Claude is working — press Stop first, then start a new chat")
-    await call("projects", "POST", f"/projects/{pid}/newchat")
+    await call("projects", "POST", f"/projects/{pid}/newchat", params={"ch": ch if ch in ("devops", "tests") else "arch"})
     return {"ok": True}
 
 

@@ -433,7 +433,7 @@ async def chat(pid: str, request: Request):
             text = (await call("agent", "POST", f"/deploy/{pid}/secrets/extract", json={"text": text}, timeout=20))["text"]
         except Exception:  # noqa: BLE001 — if the check is down, do not lose the message
             pass
-    await call("agent", "POST", "/runs", json={"pid": pid, "kind": "chat", "text": text, "cardId": b.get("cardId"), "images": images or None}, timeout=60)
+    await call("agent", "POST", "/runs", json={"pid": pid, "kind": "chat", "text": text, "cardId": b.get("cardId"), "images": images or None, "ch": b.get("ch") if b.get("ch") in ("devops", "tests") else "arch"}, timeout=60)
     return {"ok": True, "text": text}
 
 
@@ -787,8 +787,12 @@ async def delete_project(pid: str, server: int = 0):
 
 
 @app.post("/api/p/{pid}/newchat")
-async def new_chat(pid: str):
-    return await call("agent", "POST", f"/chat/{pid}/new")
+async def new_chat(pid: str, request: Request):
+    try:
+        ch = (await request.json()).get("ch")
+    except Exception:  # noqa: BLE001 — no body = the architecture chat
+        ch = None
+    return await call("agent", "POST", f"/chat/{pid}/new", params={"ch": ch} if ch in ("devops", "tests") else None)
 
 
 @app.put("/api/p/{pid}/frontend")

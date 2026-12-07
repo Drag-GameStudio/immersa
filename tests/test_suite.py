@@ -329,6 +329,29 @@ class Suite(unittest.TestCase):
         (w / "tests.json").write_text(json.dumps({"auto": False, "tests": [{"name": "mine", "steps": []}]}), encoding="utf-8")
         self.assertEqual(DT.suite_info(w)["count"], 1)
 
+    def test_skeleton_suite_is_a_working_first_draft(self):
+        spec = {"paths": {
+            "/api/auth/register": {"post": {"requestBody": {"content": {"application/json": {"schema": {"required": ["email", "password"], "properties": {"email": {"type": "string"}, "password": {"type": "string"}}}}}}}},
+            "/api/auth/login": {"post": {"requestBody": {"content": {"application/json": {"schema": {"required": ["email", "password"], "properties": {"email": {"type": "string"}, "password": {"type": "string"}}}}}},
+                                         "responses": {"200": {"content": {"application/json": {"schema": {"properties": {"token": {"type": "string"}}}}}}}}},
+            "/api/users/me": {"delete": {"security": [{"b": []}]}},
+            "/api/notes": {"get": {"security": [{"b": []}]}, "post": {"security": [{"b": []}], "requestBody": {"content": {"application/json": {"schema": {"required": ["title", "qty"], "properties": {
+                "title": {"type": "string", "maxLength": 20}, "qty": {"type": "integer", "minimum": 2}}}}}}}},
+            "/api/notes/{note_id}": {"get": {"security": [{"b": []}]}, "delete": {"security": [{"b": []}]}}}}
+        s = DT.skeleton_suite(spec)
+        self.assertEqual(s["setup"][0]["json"], {"email": "{{email}}", "password": "{{password}}"})
+        self.assertEqual(s["setup"][1]["save"], {"token": "token"})
+        self.assertEqual(s["teardown"][0]["path"], "/api/users/me")
+        names = [t["name"] for t in s["tests"]]
+        self.assertIn("crud: POST /api/notes works", names)
+        post = next(t for t in s["tests"] if t["name"] == "crud: POST /api/notes works")
+        self.assertEqual(post["steps"][0]["json"]["qty"], 2)
+        self.assertLessEqual(len(post["steps"][0]["json"]["title"]), 20)
+        self.assertEqual([x["path"] for x in post["steps"]], ["/api/notes", "/api/notes/{{id}}"])
+        self.assertEqual(post["cleanup"][0]["path"], "/api/notes/{{id}}")
+        self.assertTrue(post["needsSetup"] and post["mutates"])
+        self.assertIn("smoke: GET /api/notes works", names)
+
     def test_code_snippets_find_the_handler(self):
         root = Path(tempfile.mkdtemp())
         (root / "app").mkdir()
