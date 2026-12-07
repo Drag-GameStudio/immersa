@@ -46,8 +46,8 @@ class Thinking(unittest.TestCase):
         self.assertIsNone(EC.thinking_cap("edit", "large"))
         self.assertEqual(EC.thinking_cap("read", None), "8000")
         self.assertEqual(EC.thinking_cap("none", "medium"), "8000")
-        self.assertEqual(EC.thinking_cap("edit", "medium"), "12000")
-        self.assertEqual(EC.thinking_cap("edit", "small"), "8000")
+        self.assertEqual(EC.thinking_cap("edit", "medium"), "10000")
+        self.assertEqual(EC.thinking_cap("edit", "small"), "4000")  # a small local fix: short thinking
 
 
 class Relevant(unittest.TestCase):

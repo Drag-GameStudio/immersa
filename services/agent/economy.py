@@ -63,7 +63,7 @@ def thinking_cap(edits: str, level: str | None) -> str | None:
         return None
     if edits in ("read", "none"):
         return "8000"
-    return "12000" if level == "medium" else "8000"
+    return "10000" if level == "medium" else "4000" if level == "small" else "8000"  # a small local fix does not need a long think (output tokens are the dearest)
 
 
 # ---------------- relevant files ----------------
@@ -102,11 +102,42 @@ def files_hint(files: list[str]) -> str:
 
 
 # ---------------- usage meter ----------------
+# $ per million tokens: (fresh input, cache read, cache write, output). An ESTIMATE for the run-time cost cap; the real cost comes from Claude Code's result.
+PRICES = {"haiku": (1.0, 0.10, 1.25, 5.0), "sonnet": (3.0, 0.30, 3.75, 15.0), "opus": (15.0, 1.50, 18.75, 75.0)}
+# Per-run cost cap in $ (a stuck or looping run is stopped instead of paying for it to the end). IMMERSA_RUN_BUDGET_SCALE=2 doubles every cap, 0 turns the caps off.
+BUDGETS = {"tests": 3.0, "moretests": 2.0, "fixtests": 2.0, "approve": 5.0, "implement": 3.0, "chat": 2.0, "tools": 2.0, "oracle": 2.0, "docker": 2.0, "deploy": 2.0,
+           "logic": 2.0, "analyze_ai": 3.0}
+DEFAULT_BUDGET = 2.0
+
+
+def family(model: str | None) -> str:
+    m = (model or "").lower()
+    return "haiku" if "haiku" in m else "opus" if ("opus" in m or "fable" in m or "mythos" in m) else "sonnet"
+
+
+def turn_cost(model: str | None, mu: dict) -> float:
+    """Estimated $ of ONE assistant turn from its usage block."""
+    pi, pr, pw, po = PRICES[family(model)]
+    return (int(mu.get("input_tokens") or 0) * pi + int(mu.get("cache_read_input_tokens") or 0) * pr
+            + int(mu.get("cache_creation_input_tokens") or 0) * pw + int(mu.get("output_tokens") or 0) * po) / 1e6
+
+
+def budget(kind: str) -> float:
+    import os
+    try:
+        scale = float(os.getenv("IMMERSA_RUN_BUDGET_SCALE", "1"))
+    except ValueError:
+        scale = 1.0
+    return BUDGETS.get(kind, DEFAULT_BUDGET) * scale if scale > 0 else 0.0  # 0 = no cap
+
+
 def record(pid: str, kind: str, usage: dict) -> None:
     if not usage.get("in") and not usage.get("out"):
         return
     row = {"ts": int(time.time()), "pid": pid, "kind": kind, "model": usage.get("model", ""), "in": int(usage.get("in") or 0),
-           "out": int(usage.get("out") or 0), "cost": usage.get("cost")}
+           "out": int(usage.get("out") or 0), "cost": usage.get("cost"), "turns": int(usage.get("turns") or 0),
+           "cache_read": int(usage.get("cache_read") or 0), "cache_write": int(usage.get("cache_write") or 0),
+           "cache_1h": int(usage.get("cache_1h") or 0), "cache_5m": int(usage.get("cache_5m") or 0)}  # which lifetime the cache writes really got (proof of the TTL setting)
     try:
         with USAGE.open("a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")
@@ -134,7 +165,57 @@ def summary(pid: str | None = None, days: int = 1) -> dict:
     for r in runs:
         m = re.sub(r"^claude-", "", r.get("model") or "?").split("-")[0] or "?"
         by_model[m] = by_model.get(m, 0) + r["in"] + r["out"]
-    return {"runs": len(runs), "in": tot_in, "out": tot_out, "cost": round(cost, 3), "byModel": by_model, "last": runs[-1] if runs else None}
+    return {"runs": len(runs), "in": tot_in, "out": tot_out, "cost": round(cost, 3), "byModel": by_model, "last": runs[-1] if runs else None,
+            "estimates": {k: estimate(k) for k in ("tests", "moretests", "fixtests", "approve", "chat")}}
+
+
+def _rows(days: int = 30) -> list[dict]:
+    since = time.time() - days * 86400
+    try:
+        lines = USAGE.read_text(encoding="utf-8").splitlines()[-5000:]
+    except OSError:
+        return []
+    out = []
+    for ln in lines:
+        d = _safe(ln)
+        if d and d.get("ts", 0) >= since:
+            out.append(d)
+    return out
+
+
+def report(days: int = 30, pid: str | None = None) -> dict:
+    """Where the money goes: per kind of run - count, total and average $, average turns and the share of input served from the prompt cache."""
+    by: dict[str, dict] = {}
+    for r in _rows(days):
+        if pid and r.get("pid") != pid:
+            continue
+        b = by.setdefault(r.get("kind") or "?", {"runs": 0, "cost": 0.0, "turns": 0, "turnRuns": 0, "in": 0, "cacheRead": 0, "w1h": 0, "w5m": 0})
+        b["runs"] += 1
+        b["cost"] += float(r.get("cost") or 0)
+        b["in"] += int(r.get("in") or 0)
+        if r.get("turns"):
+            b["turns"] += int(r["turns"])
+            b["turnRuns"] += 1
+        b["cacheRead"] += int(r.get("cache_read") or 0)
+        b["w1h"] += int(r.get("cache_1h") or 0)
+        b["w5m"] += int(r.get("cache_5m") or 0)
+    rows = []
+    for k, b in sorted(by.items(), key=lambda x: -x[1]["cost"]):
+        rows.append({"kind": k, "runs": b["runs"], "cost": round(b["cost"], 2), "avg": round(b["cost"] / b["runs"], 3),
+                     "avgTurns": round(b["turns"] / b["turnRuns"], 1) if b["turnRuns"] else None,
+                     "cacheHit": round(b["cacheRead"] / b["in"], 2) if b["in"] and b["cacheRead"] else None,
+                     "write1h": round(b["w1h"] / (b["w1h"] + b["w5m"]), 2) if (b["w1h"] + b["w5m"]) else None})
+    return {"days": days, "total": round(sum(x["cost"] for x in rows), 2), "kinds": rows}
+
+
+def estimate(kind: str, last: int = 5) -> float | None:
+    """What the next run of this kind will probably cost: the median of the last few (None until there is history)."""
+    costs = sorted(float(r["cost"]) for r in _rows(60) if r.get("kind") == kind and isinstance(r.get("cost"), (int, float)))
+    recent = [float(r["cost"]) for r in _rows(60) if r.get("kind") == kind and isinstance(r.get("cost"), (int, float))][-last:]
+    if not recent or not costs:
+        return None
+    recent.sort()
+    return round(recent[len(recent) // 2], 2)
 
 
 def trim() -> None:

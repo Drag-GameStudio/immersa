@@ -12,7 +12,7 @@ HOW TO WORK (this session is unattended: nobody can approve a command, so every 
   • To produce many similar tests write a small generator (_gen_tests.py, run with python -I) that writes tests.json; delete it at the end. Prefer writing tests.json directly if it is short.
   • TOKENS COST MONEY: write repetitive tests compactly with "each" (one entry + a table of rows instead of 40 copies), read each file once, do not paste big outputs into your thinking,
     fix single tests with Edit (never rewrite the whole tests.json for a small change), and after the first full run use `immersa-devops suite --only <text>` to re-run just what you changed
-    (plain `suite` already prints only failures). Run the full suite twice at the very end, not after every edit. Keep your own messages short.
+    (plain `suite` already prints only failures). Run the full suite ONCE at the very end, not after every edit (Immersa repeats it itself and reports any difference between the two runs). Keep your own messages short.
   • NEVER wait or sleep. If a request is answered 429 (rate limit) it is NOT a reason to wait: see RATE LIMITS below.
 
 RATE LIMITS
@@ -81,8 +81,8 @@ STEP 4 - RUN AND CALIBRATE
   Run: immersa-devops suite   (one command per Bash call). For every failure decide:
     - the TEST is wrong (wrong path, wrong field, wrong expectation): fix the test;
     - the SITE has a real defect (e.g. 500 on bad input, private data readable by another user): leave the test failing, do not weaken it, and report it.
-  Repeat until every failure is a real defect. Run the suite TWICE at the end: both runs must give the same result (that proves there is no flakiness and that cleanup works: the second run
-  must not fail because of leftovers from the first).
+  Repeat until every failure is a real defect. Run the suite once at the end. Immersa runs it a second time itself: both runs must give the same result (that proves there is no flakiness and that cleanup works: the
+  second run must not fail because of leftovers from the first), so make the cleanup solid.
   Finally check coverage: every endpoint of the list above is in some "covers"; if one cannot be tested safely, say why.
   Add a "## Tests" section to DEVOPS.md: groups, what is covered, how cleanup works, known real defects.
 
