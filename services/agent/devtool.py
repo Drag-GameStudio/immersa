@@ -1316,6 +1316,11 @@ def auto_tests(spec: dict, setup: list | None) -> list[dict]:
 MAX_TESTS = 300
 
 
+def _leaves_data(tc: dict) -> bool:
+    """A test that creates data but neither cleans up (`cleanup` steps) nor deletes (a DELETE request among its own steps) would stay on the real site."""
+    return bool(tc.get("mutates")) and not tc.get("cleanup") and not any(str(x.get("method", "")).upper() == "DELETE" for x in tc.get("steps") or [] if isinstance(x, dict))
+
+
 async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public", settings: dict | None = None, exec_fn=None, headers: dict | None = None, ignored: set | None = None) -> list[dict]:
     """Each test is a chain of requests with shared variables and cookies. mode: "local" (Docker on this PC, before a deploy) or "public"
     (the real site). settings = {"mutate": may tests that create data run, "cleanup": run each test's `cleanup` steps afterwards}.
@@ -1332,8 +1337,12 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
     base_env = {"rand": _s.token_hex(4), "ts": str(int(time.time())), "mode": mode, "base": base}
     base_env.update(_sub(suite.get("vars") or {}, base_env))
     base_env.update(_sub(((suite.get("env") or {}).get(mode) or {}).get("vars") or {}, base_env))
+    dirty = False  # a cleanup failed on the real site: no more test data is created there
     if setup_steps:
-        if not st_["mutate"]:
+        if mode == "public" and st_["mutate"] and not teardown_steps:
+            setup_ok = False
+            out.append(_skip_row("setup: shared test account", "skipped: the real site would keep the test account (there is no `teardown` that deletes it). Add a teardown or run it on this PC", True, {}))
+        elif not st_["mutate"]:
             setup_ok = False
             out.append(_skip_row("setup: shared test account", f"skipped: tests that create data are switched off for {'this PC' if mode == 'local' else 'the public site'}", True, {}))
         else:
@@ -1359,6 +1368,10 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
             out.append(_skip_row(name, "skipped: the shared test account was not created (see the setup row)", mutates, tc))
         elif mutates and not st_["mutate"]:
             out.append(_skip_row(name, f"skipped: tests that create data are switched off for {'this PC' if mode == 'local' else 'the public site'} (DevOps → Tests → settings)", True, tc))
+        elif mode == "public" and not tc.get("needsSetup") and _leaves_data(tc):
+            out.append(_skip_row(name, "skipped on the real site: it creates data and has no `cleanup` steps, so the test data would stay in your database (runs on this PC only)", True, tc))
+        elif mode == "public" and mutates and dirty:
+            out.append(_skip_row(name, "skipped on the real site: an earlier test could not clean up after itself, so no more test data is created there", True, tc))
         else:
             env = dict(shared) if tc.get("needsSetup") else {"rand": _s.token_hex(4), "ts": str(int(time.time())), "mode": mode, "base": base}
             if not tc.get("needsSetup"):
@@ -1376,6 +1389,7 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
                         c_lines: list[str] = []
                         cok, cwhy = await _steps(c, tc["cleanup"], env, c_lines, cleanup=True, exec_fn=exec_fn)
                         cl = "done" if cok else "failed: " + cwhy
+                        dirty = dirty or (not cok and mode == "public")
                         steps_txt += ["cleanup:"] + c_lines
                     else:
                         cl = "off"
@@ -1465,6 +1479,8 @@ Cleaning up test data: a test that creates data has "mutates": true and a "clean
 run settings allow it (by default: on the public site yes, on this PC no), so a created test user can be deleted again. Steps whose variables were never
 filled in (the test stopped before sign-up) are skipped. Besides normal request steps a cleanup may contain {"exec": {"service": "db", "command": "psql -U app -c \\"delete from users where email='{{email}}'\\""}}
 - a command inside a docker compose service - for apps that have no "delete my account" endpoint.
+HARD RULE for the real site: a test that creates data and has neither `cleanup` steps nor its own DELETE step is SKIPPED there (it would stay in the user's database), a shared
+`setup` without `teardown` is skipped too, and after one failed cleanup no more test data is created. Always write the cleanup (or a teardown that deletes the account).
 Shared account (sign-up happens ONCE for the whole run, not in every test): top-level "setup": [steps] runs first (sign up + sign in, `save` the token and ids), tests that need that account
 have "needsSetup": true and just use {{token}} / {{email}} (cookies are shared too), top-level "teardown": [steps] runs at the very end and deletes the account (a request step or {"exec": ...}).
 Tests that must create their own users (sign-up, duplicate e-mail, wrong password, "user B must not see user A's data") do not use needsSetup. Example:
