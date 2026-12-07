@@ -2,7 +2,7 @@
 // The wizard only asks Claude to change an app after the user ticks that app. A backup is always taken first.
 import { useEffect, useRef, useState } from 'react';
 import * as C from '../core.js';
-import { useUi } from './ui.jsx';
+import { Loader, useUi } from './ui.jsx';
 
 const pct = (a, b) => (b ? Math.min(100, Math.round((a / b) * 100)) : 0);
 const gb = mb => (mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB');
@@ -39,11 +39,11 @@ export function HostLive({ h }) {
         {h.active ? <span className="chip">active · Deploy goes here</span>
           : <button className="mini" onClick={() => C.hostActivate(h.id).then(() => toast('Server', `${h.name} is now the target of Deploy`, '#3fb950')).catch(err(toast))}>Make active</button>}
         <span style={{ flex: 1 }} />
-        <button className="mini" disabled={busy} onClick={load}>{busy ? 'Reading…' : 'Refresh'}</button>
+        <button className="mini" disabled={busy} onClick={load}>{busy ? <><i className="lt-spin" />{' Reading…'}</> : 'Refresh'}</button>
         <button className="primary-btn" onClick={() => { try { localStorage.setItem('vrsb-opt-server', h.id); } catch { /* ok */ } C.setWorld('optimize'); }}>Optimize</button>
       </div>
       {e && <div className="muted small">Could not read the server: {e}</div>}
-      {!d && !e && <div className="muted small">Reading the server…</div>}
+      {!d && !e && <Loader small text="Reading the server" />}
       {t && (
         <>
           <Bar label="Memory" used={t.memUsed} total={t.memTotal} />
@@ -77,7 +77,7 @@ function Job({ sid, onDone }) {
   return (
     <div className="op-job">
       <div className="row" style={{ alignItems: 'center' }}>
-        <h3 style={{ margin: 0 }}>{j.status === 'running' ? 'Optimizing…' : j.status === 'done' ? 'Finished' : 'Stopped with an error'}</h3>
+        <h3 style={{ margin: 0 }}>{j.status === 'running' ? <><i className="lt-spin" />{' Optimizing…'}</> : j.status === 'done' ? 'Finished' : 'Stopped with an error'}</h3>
         <span style={{ flex: 1 }} />
         {j.status === 'running' && <button className="mini danger" onClick={() => C.optStop(sid).then(() => toast('Optimize', 'Stopping after the current step…', '#ff9f0a')).catch(err(toast))}>Stop</button>}
       </div>
@@ -105,7 +105,7 @@ function Wizard({ h, onRefresh }) {
 
   if (started) return <Job sid={h.id} onDone={() => onRefresh && onRefresh()} />;
   if (e) return <div className="hs-err small">Could not read the server: {e}<div><button className="mini" onClick={load}>Try again</button></div></div>;
-  if (!d) return <div className="muted">Reading the server… nothing is changed.</div>;
+  if (!d) return <Loader text="Reading the server (nothing is changed)" />;
 
   const t = d.totals, chosen = d.variants.filter(v => vs?.[v.id]);
   const touched = {};  // pid → variants allowed
@@ -160,8 +160,8 @@ function Wizard({ h, onRefresh }) {
 
       <div className="op-go">
         <div className="small">{chosen.length ? `${chosen.length} thing${chosen.length === 1 ? '' : 's'} selected · ${nTouched} app${nTouched === 1 ? '' : 's'} will be changed` : 'Nothing selected'}{saves > 0 ? ` · frees ≈ ${gb(saves)} of memory` : ''}</div>
-        <button className="primary-btn" disabled={wait || !chosen.length || !h.active} onClick={start}>{wait ? 'Starting…' : 'Start optimization'}</button>
-        <button className="ghost-btn" disabled={busy} onClick={load}>{busy ? 'Reading…' : 'Scan again'}</button>
+        <button className="primary-btn" disabled={wait || !chosen.length || !h.active} onClick={start}>{wait ? <><i className="lt-spin" />{' Starting…'}</> : 'Start optimization'}</button>
+        <button className="ghost-btn" disabled={busy} onClick={load}>{busy ? <><i className="lt-spin" />{' Reading…'}</> : 'Scan again'}</button>
       </div>
       <div className="muted small">The app keeps running during the change; if its test fails afterwards you get a message in that app's chat, the old data is still there and a backup exists. Running apps of other projects are never touched.</div>
     </div>

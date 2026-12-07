@@ -39,7 +39,7 @@ export function KeyDialog() {
         <label>What is it for? <span className="muted">(optional)</span><input value={what} onChange={e => setWhat(e.target.value)} placeholder="e.g. sending e-mails" /></label>
       </div>
       <label className="sc-check"><input type="checkbox" checked={wire} onChange={e => setWire(e.target.checked)} /> Ask Claude to connect it to the app</label>
-      <div className="row"><button className="primary-btn" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save key'}</button><button onClick={closeModal}>Cancel</button></div>
+      <div className="row"><button className="primary-btn" disabled={busy} onClick={save}>{busy ? <><i className="lt-spin" />{' Saving…'}</> : 'Save key'}</button><button onClick={closeModal}>Cancel</button></div>
     </>
   );
 }

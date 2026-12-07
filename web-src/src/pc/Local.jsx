@@ -37,7 +37,7 @@ export function LocalCard({ goTests }) {
             <i className={'gl-dot ' + (running ? 'g-ok' : 'g-warn')} />
             <b className="small">{running ? 'Running' : first ? 'Not started yet' : 'Stopped'}</b>
             <button className="primary-btn" disabled={!!block || !!working} title={block || ''} onClick={start}>{running ? 'Rebuild and restart' : first ? 'Run on this PC (AI)' : 'Run on this PC'}</button>
-            {running && <button className="ghost-btn" disabled={!!working} onClick={stop}>{working === 'stop' ? 'Stopping…' : 'Stop'}</button>}
+            {running && <button className="ghost-btn" disabled={!!working} onClick={stop}>{working === 'stop' ? <><i className="lt-spin" />{' Stopping…'}</> : 'Stop'}</button>}
             {running && url && <a className="ghost-btn" href={url} target="_blank" rel="noreferrer">Open {url.replace('http://', '')}</a>}
             {running && <button className="ghost-btn" onClick={tests}>Run tests here</button>}
             {goTests && <button className="ghost-btn" onClick={goTests}>Test results</button>}

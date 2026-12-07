@@ -185,7 +185,7 @@ export function StopBtn({ small }) {
     try { await C.stopClaude(); } catch (err) { toast('Stop', err.message, '#ff7b72'); }
     finally { setTimeout(() => setWait(false), 1500); }
   };
-  return <button className={'stop-btn' + (small ? ' small' : '')} onClick={go} disabled={wait} title="Stop Claude (Shift+Esc)">{wait ? '…' : '■ Stop'}</button>;
+  return <button className={'stop-btn' + (small ? ' small' : '')} onClick={go} disabled={wait} title="Stop Claude (Shift+Esc)">{wait ? <i className="lt-spin" /> : '■ Stop'}</button>;
 }
 
 

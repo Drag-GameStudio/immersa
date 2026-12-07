@@ -44,7 +44,7 @@ function DataSet({ s, warn, ...rest }) {
           ? <span className="chip ok">Used by this project</span>
           : <>
             {warn && <button className="ghost-btn" disabled={!!busy} onClick={() => act('dismiss', { project: s.project })} title="Keep the data, stop warning about it">Not mine</button>}
-            <button className="primary-btn" disabled={!!busy} onClick={() => act('adopt', { project: s.project })}>{busy === 'adopt' + s.project ? '…' : 'Use this data'}</button>
+            <button className="primary-btn" disabled={!!busy} onClick={() => act('adopt', { project: s.project })}>{busy === 'adopt' + s.project ? <i className="lt-spin" /> : 'Use this data'}</button>
           </>}
       </div>
       {!s.current && warn && <div className="op-note warn small">This app has no {warn} yet: if you deploy now it starts on a NEW EMPTY database. Choose the set it should use.</div>}
@@ -87,7 +87,7 @@ export function VolumesPanel() {
           <button className={'mini' + (target === 'local' ? ' on' : '')} onClick={() => setTarget('local')}>This PC</button>
           <button className={'mini' + (target === 'oracle' ? ' on' : '')} onClick={() => setTarget('oracle')}>Server</button>
         </div>
-        <button className="mini" disabled={loading} onClick={load}>{loading ? 'Loading…' : 'Refresh'}</button>
+        <button className="mini" disabled={loading} onClick={load}>{loading ? <><i className="lt-spin" />{' Loading…'}</> : 'Refresh'}</button>
         {hit && <span className="muted small">updated {clock(hit.at)}</span>}
       </div>
       {e && <div className="muted small">Error: {e}</div>}

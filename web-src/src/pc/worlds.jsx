@@ -154,7 +154,7 @@ function TidyPanel() {
       <div className="row" style={{ marginTop: 10 }}>
         <span style={{ flex: 1 }} />
         {sure.length > 0 && <button className="mini" disabled={busy} onClick={() => run(() => C.hygieneFix(sure.map(f => f.id)), 'Removed ' + sure.length)}>Remove all the AI marked ({sure.length})</button>}
-        <button className="primary-btn" disabled={busy} onClick={() => run(C.hygieneScan, 'Checked')}>{busy ? 'Checking…' : 'Check now'}</button>
+        <button className="primary-btn" disabled={busy} onClick={() => run(C.hygieneScan, 'Checked')}>{busy ? <><i className="lt-spin" />{' Checking…'}</> : 'Check now'}</button>
       </div>
     </div>
   );
@@ -176,7 +176,7 @@ function MemoryPanel() {
       <div className="sv-top"><b>Project memory</b><span className="muted small">{d.path}</span></div>
       <p className="muted small">Claude reads this file at the start of every task, so decisions are not forgotten between chats. “Facts” is updated by Immersa; add your own lines under “Decisions”, or write “запомни …” in the chat. API keys are kept in Secrets — only their names appear here.</p>
       <textarea className="mem-text" spellCheck={false} value={text} onChange={e => setText(e.target.value)} />
-      <div className="row"><span style={{ flex: 1 }} />{dirty && <button className="mini" onClick={() => setText(d.text)}>Undo</button>}<button className="primary-btn" disabled={!dirty || busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button></div>
+      <div className="row"><span style={{ flex: 1 }} />{dirty && <button className="mini" onClick={() => setText(d.text)}>Undo</button>}<button className="primary-btn" disabled={!dirty || busy} onClick={save}>{busy ? <><i className="lt-spin" />{' Saving…'}</> : 'Save'}</button></div>
     </div>
   );
 }
@@ -258,7 +258,7 @@ function DeleteProject({ p }) {
         <span>Also remove it from the server: containers, images, its data volumes and the address. <b>Its data on the server is lost.</b> (A database in the shared PostgreSQL stays.)</span></label>
       <div className="row dp-actions">
         <button className="ghost-btn" onClick={closeModal} disabled={wait}>Cancel</button>
-        <button className="danger-btn" onClick={go} disabled={wait}>{wait ? 'Deleting…' : 'Delete'}</button>
+        <button className="danger-btn" onClick={go} disabled={wait}>{wait ? <><i className="lt-spin" />{' Deleting…'}</> : 'Delete'}</button>
       </div>
     </div>
   );
@@ -281,7 +281,7 @@ function RenameProject({ p }) {
       <input ref={ref} className="rn-input" value={name} maxLength={60} spellCheck={false} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') go(); }} />
       <div className="row dp-actions">
         <button className="ghost-btn" onClick={closeModal} disabled={wait}>Cancel</button>
-        <button className="primary-btn" onClick={go} disabled={wait || !name.trim()}>{wait ? 'Saving…' : 'Rename'}</button>
+        <button className="primary-btn" onClick={go} disabled={wait || !name.trim()}>{wait ? <><i className="lt-spin" />{' Saving…'}</> : 'Rename'}</button>
       </div>
     </div>
   );
@@ -517,7 +517,7 @@ function KeyRow({ k, focus, why, toast }) {
       <div className="row" style={{ gap: 8 }}>
         <input ref={ref} type="password" autoComplete="off" spellCheck={false} placeholder={k.set ? 'Paste a new key to replace' : 'Paste the key here'} value={v}
           onChange={e => setV(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && v.trim()) save(); }} style={{ flex: 1 }} />
-        <button className="pri" disabled={busy || !v.trim()} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
+        <button className="pri" disabled={busy || !v.trim()} onClick={save}>{busy ? <><i className="lt-spin" />{' Saving…'}</> : 'Save'}</button>
         {k.set && !v && <button disabled={busy} onClick={async () => { setBusy(true); setRes(await C.checkKey(k.name).catch(e => ({ ok: false, text: e.message }))); setBusy(false); }}>Check</button>}
         {k.set && !v && <button className="ghost-btn" disabled={busy} onClick={() => { if (confirm(`Remove the ${k.title} key from this PC?`)) { setV(''); C.saveKey(k.name, '').then(() => setRes({ ok: true, text: 'Removed' })); } }}>Remove</button>}
       </div>

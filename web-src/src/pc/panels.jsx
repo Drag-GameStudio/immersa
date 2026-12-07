@@ -145,7 +145,7 @@ export function ChatPanel({ dock }) {
         onPaste={e => { const f = [...(e.clipboardData?.files || [])].filter(x => /^image\//.test(x.type)); if (f.length) { e.preventDefault(); addFiles(f); } }}
         onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
         placeholder={CHATS[ch].hint} />
-      <button id="micBtn" className={'roundbtn' + (C.recording() ? ' rec' : '')} title="Dictate" onClick={mic}>{sttBusy ? '…' : <Mic />}</button>
+      <button id="micBtn" className={'roundbtn' + (C.recording() ? ' rec' : '')} title="Dictate" onClick={mic}>{sttBusy ? <i className="lt-spin" /> : <Mic />}</button>
       <button className="roundbtn pri" title="Send (Enter)" onClick={() => send()}>↑</button>
     </>
   );
