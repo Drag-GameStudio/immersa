@@ -51,7 +51,8 @@ class Fixture(unittest.TestCase):
             self.calls.append((method, path, kw.get("json")))
             return {}
         self.patches = [mock.patch.object(N.subprocess, "Popen", side_effect=popen), mock.patch.object(N, "activity", mock.AsyncMock()),
-                        mock.patch.object(N, "call", side_effect=fake_call), mock.patch.object(R, "set_ctx", mock.AsyncMock())]
+                        mock.patch.object(N, "call", side_effect=fake_call), mock.patch.object(R, "set_ctx", mock.AsyncMock()),
+                        mock.patch.object(R, "probe_flags", return_value=set()), mock.patch.object(N.EC, "USAGE", self.tmp / "usage.jsonl")]
         for p in self.patches:
             p.start()
         N.SESSIONS.clear()
