@@ -170,7 +170,7 @@ class Suite(unittest.TestCase):
         w = Path(tempfile.mkdtemp())
         s = DT.test_settings(w)
         self.assertTrue(s["preDeploy"])
-        self.assertEqual(s["local"], {"mutate": True, "cleanup": False})
+        self.assertEqual(s["local"], {"mutate": True, "cleanup": True})
         self.assertEqual(s["public"], {"mutate": True, "cleanup": True})
 
     def test_malformed_json_must_be_rejected_not_crash(self):

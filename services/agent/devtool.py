@@ -497,6 +497,7 @@ HELP = """immersa-devops — manage this project's deployment (one command per c
   test                 full check: containers, health, endpoints, tests.json scenarios, logs, memory, HTTPS
   suite                only the scenario tests from .immersa_cache/deploy/tests.json
   graph                service map and connections
+  sweep                delete leftover test data (rows with the tests' unique markers, e.g. "Immersa B <hex>") from the stack's Postgres; runs automatically after every test run
   volumes              data volumes (database, files) of this machine: owner, size, who uses them; shows old data that may belong to this project
   down                 stop and remove containers (data volumes are kept)
   shared-db create     (server only) own database + login for this app in the server's shared Postgres; saves SHARED_DB_* secrets
@@ -574,6 +575,11 @@ async def op(p: dict, target: str, args: list[str], holder=None, on_line=None) -
         lst = await call("projects", "GET", "/projects")
         rows = lst.get("projects", lst) if isinstance(lst, dict) else lst
         return 0, V.table(await V.listing(p, t.name, rows))
+    if cmd == "sweep":  # remove leftover test data (rows that carry the tests' own {{rand}} markers) from the Postgres of this stack
+        from . import testdata as TD
+        ex = exec_in(t)
+        sw = await TD.sweep(ex, await ex.services(), suite_cfg(t.w))
+        return 0, (f"removed {sw['removed']} row(s) from: {', '.join(sw['tables'])}" if sw["removed"] else "no leftover test data found") + (f"\n{sw['note']}" if sw["note"] else "")
     if cmd == "ps":
         return await t.compose(holder, "ps", "-a", timeout=90)
     if cmd == "logs":
@@ -919,7 +925,7 @@ def _dig(obj, path: str):
     return obj
 
 
-TEST_DEFAULTS = {"preDeploy": True, "local": {"mutate": True, "cleanup": False}, "public": {"mutate": True, "cleanup": True}}
+TEST_DEFAULTS = {"preDeploy": True, "local": {"mutate": True, "cleanup": True}, "public": {"mutate": True, "cleanup": True}}
 
 
 def test_settings(w: Path) -> dict:
@@ -1328,7 +1334,7 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
     (the real site). settings = {"mutate": may tests that create data run, "cleanup": run each test's `cleanup` steps afterwards}.
     A test's `cleanup` steps run after it, pass or fail, so a test user that was created can be deleted again."""
     import secrets as _s
-    st_ = {"mutate": True, "cleanup": mode == "public", **(settings or {})}
+    st_ = {"mutate": True, "cleanup": True, **(settings or {})}
     out = []
     # Shared account: `setup` runs ONCE (e.g. sign up + sign in, `save` the token), every test that needs it gets the same variables and cookies,
     # `teardown` runs at the very end (delete the account). Tests that must not depend on it simply do not use it.
@@ -1420,6 +1426,21 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
             out.append(_skip_row("teardown: remove the shared test account", "skipped: cleanup is switched off for this place, the shared test account stays", True, {}))
         if on_result:
             on_result(out[-1])
+    if st_["cleanup"] and st_["mutate"] and exec_fn and getattr(exec_fn, "services", None) and any(r.get("mutates") and not r.get("skipped") for r in out):
+        try:  # safety net: whatever the tests' own cleanup missed (no DELETE endpoint, a test stopped half way) is removed from the database
+            from . import testdata as TD
+            sw = await TD.sweep(exec_fn, await exec_fn.services(), suite)
+            if sw["removed"] or sw["note"]:
+                bad = bool(sw["note"]) and not sw["removed"]
+                out.append({"name": "scenario: cleanup: leftover test data", "ok": not bad, "level": "fail" if bad else "warn", "mutates": True, "skipped": False,
+                            "cleanup": "done" if sw["removed"] else "", "group": "setup", "covers": [], "ms": 0,
+                            "detail": (f"removed {sw['removed']} leftover row(s) of the tests from: {', '.join(sw['tables'])} (their own cleanup missed them)" if sw["removed"] else sw["note"])
+                                      + (f"\n{sw['note']}" if sw["removed"] and sw["note"] else "")})
+                if on_result:
+                    on_result(out[-1])
+        except Exception as e:  # a safety net must never fail a run
+            out.append({"name": "scenario: cleanup: leftover test data", "ok": True, "level": "warn", "mutates": True, "skipped": False, "cleanup": "", "group": "setup",
+                        "covers": [], "ms": 0, "detail": f"could not check for leftovers: {str(e)[:120]}"})
     return out
 
 
@@ -1429,6 +1450,11 @@ def exec_in(t: Target):
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", service):
             return 2, "bad service name"
         return await t.compose(None, "exec", "-T", service, "sh", "-c", command, timeout=90)
+
+    async def services() -> list[str]:
+        code, out = await t.compose(None, "config", "--services", timeout=60)
+        return [x.strip() for x in out.splitlines() if re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", x.strip())] if code == 0 else []
+    run.services = services
     return run
 
 
