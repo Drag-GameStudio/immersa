@@ -108,6 +108,140 @@ export function PreDeployCard({ goTests }) {
   );
 }
 
+const GROUPS = {
+  setup: ['Test account', 'The account the tests use is created once and removed at the end'],
+  smoke: ['Is the site up?', 'Pages open, health check answers'],
+  auth: ['Sign-up and sign-in', 'Registration, login, wrong passwords'],
+  authz: ['Who can see what', 'Private pages need a login, one user cannot touch another one’s data'],
+  crud: ['Create, read, change, delete', 'The main things the app does with its data'],
+  validation: ['Bad input is rejected', 'Empty or broken data gets a clear error, not a crash'],
+  errors: ['Clean errors', 'Unknown pages and ids answer politely, nothing internal leaks'],
+  security: ['Security', 'Nothing secret in answers, safe headers'],
+  performance: ['Speed', 'Main pages answer fast enough'],
+};
+const gName = g => (GROUPS[g] || [g ? g[0].toUpperCase() + g.slice(1) : 'Other'])[0];
+const human = n => String(n).replace(/^auto\s+[a-z]+:\s*/i, '').replace(/^[a-z]+:\s*/i, '');
+const isAuto = n => /^auto\s/i.test(String(n));
+
+/** Plain words for a technical failure line: “POST /x → 429 (5 ms), expected 401: {…}”. */
+function explain(detail) {
+  const first = String(detail || '').split('\n')[0];
+  const m = first.match(/^([A-Z]+ \S+) → (\d{3}).*?, expected ([^:]+):/);
+  if (m) {
+    const [, req, got, exp] = m;
+    const hint = got === '429' ? 'The site is limiting requests (rate limit) — the test switch is missing in the project.'
+      : got === '500' ? 'The site crashed instead of answering properly.'
+      : got === '405' ? 'That request type is not supported there — the endpoint may not exist in the deployed version.'
+      : got === '404' ? 'The page or record was not found.' : got === '401' || got === '403' ? 'The site refused access.' : '';
+    return { title: `${req}: expected ${exp.trim()}, the site answered ${got}`, hint };
+  }
+  const m2 = first.match(/^(.*?): (.*)$/);
+  return { title: first.slice(0, 160), hint: m2 ? '' : '' };
+}
+
+const status = (rl, rp) => {
+  const rs = [rl, rp].filter(Boolean).filter(r => !r.skipped);
+  if (!rs.length) return 'none';
+  if (rs.some(r => !r.ok && !r.ignored)) return 'bad';
+  if (rs.some(r => !r.ok && r.ignored)) return 'ign';
+  return 'ok';
+};
+const SCOL = { ok: '#3fb950', bad: '#ff7b72', ign: '#d29922', none: '#8b949e' };
+const SICO = { ok: '✓', bad: '✗', ign: '~', none: '·' };
+
+/** One sentence that says how things are. */
+function Verdict({ runs, cov, count }) {
+  if (!count) return null;
+  const pl = Object.entries(runs).filter(([, r]) => r?.rows);
+  const bad = pl.reduce((n, [, r]) => n + r.rows.filter(x => !x.skipped && !x.ok && !x.ignored).length, 0);
+  const total = pl.length ? Math.max(...pl.map(([, r]) => r.rows.filter(x => !x.skipped).length)) : 0;
+  const head = !pl.length ? ['Not tested yet', 'Press “Run tests” to check the site.', SCOL.none]
+    : bad ? [`${bad} thing${bad === 1 ? '' : 's'} need${bad === 1 ? 's' : ''} attention`, 'Open the red lines below. “Fix all with Claude” can repair them.', SCOL.bad]
+      : ['Everything works', `${total} checks passed${pl.length === 2 ? ' on this PC and on the server' : pl[0][0] === 'public' ? ' on the server' : ' on this PC'}.`, SCOL.ok];
+  const pct = cov && cov.total ? Math.round((cov.covered / cov.total) * 100) : null;
+  return (
+    <div className="sv-card" style={{ padding: 14, margin: '12px 0', borderLeft: `4px solid ${head[2]}` }}>
+      <div style={{ fontSize: 18, fontWeight: 700, color: head[2] }}>{head[0]}</div>
+      <div className="muted">{head[1]}</div>
+      {pct != null && (
+        <div style={{ marginTop: 8 }} title={cov.uncovered?.length ? 'Not covered: ' + cov.uncovered.join(', ') : 'Every known page and endpoint has a test'}>
+          <div className="muted small">Your tests cover {cov.covered} of {cov.total} pages and endpoints ({pct}%)</div>
+          <div style={{ height: 6, background: 'var(--line, #30363d)', borderRadius: 3, marginTop: 3 }}><i style={{ display: 'block', height: 6, width: pct + '%', borderRadius: 3, background: pct >= 90 ? '#3fb950' : '#d29922' }} /></div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Results by topic: problems first, filters, search, a plain explanation for every failure. */
+function Board({ suite, runs, toast }) {
+  const [flt, setFlt] = useState('all'), [q, setQ] = useState(''), [shut, setShut] = useState({}), [open, setOpen] = useState(null);
+  const names = suite.names || [], groups = suite.groups || [];
+  const items = names.map((n, i) => {
+    const rl = rowOf(runs.local, n), rp = rowOf(runs.public, n);
+    return { n, g: groups[i] || 'other', rl, rp, st: status(rl, rp), i };
+  });
+  const cnt = { all: items.length, bad: items.filter(x => x.st === 'bad').length, ign: items.filter(x => x.st === 'ign').length };
+  const shown = items.filter(x => (flt === 'all' || x.st === flt) && (!q.trim() || human(x.n).toLowerCase().includes(q.trim().toLowerCase())));
+  const order = [...new Set(shown.map(x => x.g))].sort((a, b) => (shown.some(x => x.g === a && x.st === 'bad') ? 0 : 1) - (shown.some(x => x.g === b && x.st === 'bad') ? 0 : 1));
+  const chip = (k, label) => (
+    <button key={k} className={'mini' + (flt === k ? ' on' : '')} onClick={() => setFlt(k)}
+      style={{ padding: '3px 10px', borderRadius: 12, border: '1px solid var(--line, #30363d)', background: flt === k ? 'var(--accent, #2f81f7)' : 'transparent', color: flt === k ? '#fff' : 'inherit', cursor: 'pointer' }}>{label}</button>
+  );
+  const go = f => f().catch(e => toast('Tests', e.message, '#ff7b72'));
+  return (
+    <div style={{ marginTop: 6 }}>
+      <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+        {chip('all', `All ${cnt.all}`)}{chip('bad', `Problems ${cnt.bad}`)}{cnt.ign > 0 && chip('ign', `Ignored ${cnt.ign}`)}
+        <span style={{ flex: 1 }} />
+        <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search checks…" style={{ minWidth: 160 }} />
+      </div>
+      {!shown.length && <p className="muted small" style={{ marginTop: 10 }}>{flt === 'bad' ? 'No problems 🎉' : 'Nothing found.'}</p>}
+      {order.map(g => {
+        const its = shown.filter(x => x.g === g), bad = its.filter(x => x.st === 'bad').length, ok = its.filter(x => x.st === 'ok').length;
+        const closed = shut[g] ?? (bad === 0 && flt === 'all' && !q);
+        return (
+          <div key={g} className="sv-card" style={{ padding: 0, margin: '10px 0', overflow: 'hidden' }}>
+            <div className="row" style={{ padding: '8px 12px', cursor: 'pointer', alignItems: 'center' }} onClick={() => setShut(s => ({ ...s, [g]: !closed }))}>
+              <span style={{ width: 14 }}>{closed ? '▸' : '▾'}</span>
+              <b>{gName(g)}</b>
+              <span className="muted small" title={(GROUPS[g] || [])[1] || ''}>{(GROUPS[g] || [])[1] || ''}</span>
+              <span style={{ flex: 1 }} />
+              <b style={{ color: bad ? SCOL.bad : SCOL.ok }}>{bad ? `${bad} problem${bad === 1 ? '' : 's'}` : `${ok}/${its.length} ✓`}</b>
+            </div>
+            {!closed && its.map(x => {
+              const o = open === x.i, r = x.rl || x.rp;
+              const bads = [x.rl && !x.rl.ok && !x.rl.skipped && !x.rl.ignored ? ['This PC', x.rl] : null, x.rp && !x.rp.ok && !x.rp.skipped && !x.rp.ignored ? ['Server', x.rp] : null].filter(Boolean);
+              return (
+                <div key={x.i} style={{ borderTop: '1px solid var(--line, #30363d)', padding: '6px 12px' }}>
+                  <div className="row" style={{ cursor: r ? 'pointer' : 'default', alignItems: 'center', gap: 8 }} onClick={() => r && setOpen(o ? null : x.i)}>
+                    <b style={{ width: 16, color: SCOL[x.st] }}>{SICO[x.st]}</b>
+                    <span style={{ flex: 1 }}>{human(x.n)}{isAuto(x.n) && <span className="muted small"> · made by Immersa</span>}{r?.mutates && <span className="muted small"> · creates test data{cleanupNote(x.rl, x.rp)}</span>}</span>
+                    <span className="muted small" title="This PC / Server">PC <b style={{ color: SCOL[x.rl ? status(x.rl, null) : 'none'] }}>{SICO[x.rl ? status(x.rl, null) : 'none']}</b> · Server <b style={{ color: SCOL[x.rp ? status(null, x.rp) : 'none'] }}>{SICO[x.rp ? status(null, x.rp) : 'none']}</b></span>
+                  </div>
+                  {bads.map(([w, row]) => { const e = explain(row.detail); return (
+                    <div key={w} className="small" style={{ margin: '4px 0 0 24px', color: '#ff7b72' }}>{w}: {e.title}{e.hint && <div className="muted">{e.hint}</div>}</div>
+                  ); })}
+                  {o && r && <div style={{ margin: '6px 0 4px 24px' }}>
+                    {[['This PC', x.rl], ['Server', x.rp]].filter(([, row]) => row).map(([w, row]) => (
+                      <details key={w} open={!row.ok} style={{ margin: '2px 0' }}><summary className="muted small">{w}: step by step</summary>
+                        <pre className="ts-detail muted small" style={{ whiteSpace: 'pre-wrap', margin: '2px 0' }}>{row.detail}</pre></details>
+                    ))}
+                    {x.rl && !x.rl.ok && !x.rl.skipped && !x.rl.ignored && <div className="row" style={{ gap: 8, marginTop: 4 }}>
+                      <button className="primary-btn" disabled={!!state.busy} onClick={() => go(() => C.fixTests([x.rl.tname || x.n]))}>Fix with Claude</button>
+                      <button className="ghost-btn" onClick={() => go(() => C.ignoreTests([x.rl.tname || x.n], true))}>Ignore</button>
+                    </div>}
+                  </div>}
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function TestsPanel() {
   useCoreEvents('project', 'busy', 'testLive');
   const { toast } = useUi();
@@ -138,7 +272,7 @@ export function TestsPanel() {
 
   return (
     <div className="hs-panel">
-      <div className="sv-head"><h3>Tests</h3><span className="muted small">Claude writes the scenarios once; you run them with one button, without Claude and without tokens</span></div>
+      <div className="sv-head"><h3>Tests</h3><span className="muted small">Claude writes the checks once. Then one button tests your site, without Claude and without tokens.</span></div>
 
       <div className="row">
         <button className="primary-btn" disabled={busy || !count} onClick={run} title={count ? 'Runs every saved test against the running site' : 'No saved tests yet'}>▶ Run tests</button>
@@ -152,44 +286,13 @@ export function TestsPanel() {
         ? 'Press “Write tests with Claude”: he reads your code, writes 8–25 HTTP scenarios (sign-up, sign-in, private pages that need an account, bad input), checks them on the running site, adds clean-up steps that delete the test users again, and saves everything. After that “Run tests” takes seconds.'
         : 'Deploy the project first (Deploy tab) — tests are written and checked against the running site.'}</p>}
 
-      {cov && (
-        <div className="muted small">Endpoints covered by tests: <b style={{ color: cov.covered >= cov.total ? '#3fb950' : '#d29922' }}>{cov.covered} of {cov.total}</b>
-          {cov.uncovered?.length ? <> · not covered: {cov.uncovered.slice(0, 6).join(', ')}{cov.uncovered.length > 6 ? '…' : ''}</> : null}
-          {suite.byGroup && <> · {Object.entries(suite.byGroup).map(([g, n]) => `${g} ${n}`).join(' · ')}</>}</div>
-      )}
+      <Verdict runs={runs} cov={cov} count={count} />
 
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', margin: '10px 0' }}>
         {PLACES.map(([m, title, sub]) => <PlaceCard key={m} mode={m} title={title} sub={sub} toast={toast} run={runs[m]} live={live && ((m === 'local') === (live.target === 'local')) ? live : null} />)}
       </div>
 
-      {count > 0 && (
-        <div className="lt-reqs">
-          <div className="row muted small" style={{ borderBottom: '1px solid var(--line, #30363d)', paddingBottom: 3 }}>
-            <span style={{ flex: 1 }}>Test</span><span style={{ width: 92, textAlign: 'center' }}>This PC</span><span style={{ width: 92, textAlign: 'center' }}>Server</span>
-          </div>
-          {(suite.names || []).map((name, i) => {
-            const g = (suite.groups || [])[i] || '';
-            const prev = (suite.groups || [])[i - 1] || '';
-            const rl = rowOf(runs.local, name), rp = rowOf(runs.public, name);
-            const o = open === i;
-            return (
-              <div key={i} className="ts-row">
-                {g && g !== prev && <div className="muted small" style={{ margin: '8px 0 2px', textTransform: 'none', fontWeight: 600 }}>{g}</div>}
-                <div className="row" style={{ cursor: rl || rp ? 'pointer' : 'default' }} onClick={() => (rl || rp) && setOpen(o ? null : i)}>
-                  <span style={{ flex: 1 }}>{name.replace(/^[a-z]+:\s*/i, '')}
-                    {(rl || rp)?.mutates && <span className="muted small"> · creates test data{cleanupNote(rl, rp)}</span>}</span>
-                  <Mark r={rl} /><Mark r={rp} />
-                </div>
-                {o && (rl || rp) && <div style={{ margin: '4px 0 8px 12px' }}>
-                  {rl && <pre className="ts-detail muted small" style={{ whiteSpace: 'pre-wrap', margin: '2px 0' }}><b>This PC:</b> {rl.detail}</pre>}
-                  {rp && <pre className="ts-detail muted small" style={{ whiteSpace: 'pre-wrap', margin: '2px 0' }}><b>Server:</b> {rp.detail}</pre>}
-                </div>}
-              </div>
-            );
-          })}
-          {(suite.count || 0) > (suite.names || []).length && <span className="muted small">…and {suite.count - suite.names.length} more</span>}
-        </div>
-      )}
+      {count > 0 && <Board suite={suite} runs={runs} toast={toast} />}
 
       {(dep.ignored || []).length > 0 && (
         <div className="muted small" style={{ margin: '8px 0' }}>Ignored (a failure does not block a deploy): {(dep.ignored || []).map((n, i) => <span key={i} style={{ marginRight: 8 }}>{String(n).replace(/^[a-z]+:\s*/i, '')} <a href="#" onClick={e => { e.preventDefault(); C.ignoreTests([n], false).catch(fail); }}>bring back</a></span>)}</div>
