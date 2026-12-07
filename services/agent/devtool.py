@@ -599,11 +599,21 @@ async def op(p: dict, target: str, args: list[str], holder=None, on_line=None) -
         if not base:
             return 1, "the site is not running or has no public address"
         mode = "public" if t.name == "oracle" else "local"
+        full = "--all" in rest
+        only = rest[rest.index("--only") + 1].lower() if "--only" in rest and rest.index("--only") + 1 < len(rest) else ""
+        if only:  # re-run just the tests whose name contains the text (the shared setup still runs)
+            suite = {**suite, "tests": [x for x in suite["tests"] if only in str(x.get("name", "")).lower()]}
         res = await run_suite(base, suite, mode=mode, settings=test_settings(t.w)[mode], exec_fn=exec_in(t), headers=test_headers(t.w))
         ran = [r for r in res if not r.get("skipped")]
         good = sum(1 for r in ran if r["ok"])
-        return (0 if good == len(ran) else 1), f"scenarios: {good}/{len(ran)} passed, {len(res) - len(ran)} skipped (mode {mode}, base {base})\n" + "\n".join(
-            ("– " if r.get("skipped") else "✓ " if r["ok"] else "✗ ") + r["name"][10:] + ": " + r["detail"] for r in res)
+        head = f"scenarios: {good}/{len(ran)} passed, {len(res) - len(ran)} skipped (mode {mode}, base {base})"
+        if full:
+            body = "\n".join(("– " if r.get("skipped") else "✓ " if r["ok"] else "✗ ") + r["name"][10:] + ": " + r["detail"] for r in res)
+        else:  # short by default: only what needs attention (every extra line is paid for again on each following step)
+            body = "\n".join(("– " if r.get("skipped") else "✗ ") + r["name"][10:] + ": " + "\n    ".join(r["detail"].splitlines()[:3])
+                             for r in res if r.get("skipped") or not r["ok"])
+            body += "\n(passed tests are not listed; --all lists everything, --only <text> re-runs tests whose name contains the text)"
+        return (0 if good == len(ran) else 1), head + "\n" + body
     if cmd == "graph":
         g = await graph(t)
         if not g["nodes"]:
@@ -810,10 +820,29 @@ SUITE_FILE = "tests.json"
 VAR_RE = re.compile(r"\{\{\s*([\w.]+)\s*\}\}")
 
 
+def expand_each(tests: list) -> list:
+    """A test with "each": [{...row...}, ...] becomes one test per row: every {{key}} of the row is filled into the whole test (name, covers, steps).
+    One compact entry replaces dozens of copies (e.g. "401 without a token" for every private endpoint) - far fewer tokens for Claude to write."""
+    out = []
+    for tc in tests:
+        rows = tc.get("each") if isinstance(tc, dict) else None
+        if not isinstance(rows, list) or not rows:
+            out.append(tc)
+            continue
+        base = {k: v for k, v in tc.items() if k != "each"}
+        for row in rows:
+            if isinstance(row, dict):
+                out.append(_sub(base, {str(k): v for k, v in row.items()}))
+    return out
+
+
 def suite_cfg(w: Path) -> dict:
     try:
         s = json.loads((w / SUITE_FILE).read_text(encoding="utf-8"))
-        return s if isinstance(s, dict) and isinstance(s.get("tests"), list) else {}
+        if not (isinstance(s, dict) and isinstance(s.get("tests"), list)):
+            return {}
+        s["tests"] = expand_each(s["tests"])
+        return s
     except (OSError, ValueError):
         return {}
 
@@ -1158,5 +1187,7 @@ Tests that must create their own users (sign-up, duplicate e-mail, wrong passwor
  "setup": [{"method": "POST", "path": "/api/auth/register", "json": {"email": "{{email}}", "password": "{{password}}"}, "expect": [200, 201]},
            {"method": "POST", "path": "/api/auth/login", "json": {"email": "{{email}}", "password": "{{password}}"}, "expect": 200, "save": {"token": "access_token"}}],
  "teardown": [{"method": "DELETE", "path": "/api/users/me", "auth": "Bearer {{token}}", "expect": [200, 204, 404]}]
+Compact repeated tests with "each": {"name": "authz: {{m}} {{p}} without a token - 401", "each": [{"m": "GET", "p": "/api/me"}, {"m": "DELETE", "p": "/api/items/1"}],
+ "covers": ["{{m}} {{p}}"], "steps": [{"method": "{{m}}", "path": "{{p}}", "expect": [401, 403]}]} becomes one test per row (a row's {{key}} fills the whole test; "expect": "{{code}}" keeps the number).
 Per-environment: "only": "local" | "public" limits a test to one place; "env": {"local": {"vars": {...}}, "public": {"vars": {...}}} adds variables per place.
 Private endpoints: sign up a new test user in the test itself, then call the private endpoints with its token (save the token with "save")."""

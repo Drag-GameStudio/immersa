@@ -10,6 +10,9 @@ HOW TO WORK (this session is unattended: nobody can approve a command, so every 
   • Bash: ONE simple command per call. Allowed: immersa-devops ..., ls, cat, head, tail, grep, wc, python -I <script>, py -I <script>, node <script>. NO ";" "&&" "||" "|" ">" "<(" heredocs, "cd", "sleep",
     sed, find, curl. A compound command is refused as a whole. Need only the first lines of an output? Run the command alone and read what you need, or use Grep.
   • To produce many similar tests write a small generator (_gen_tests.py, run with python -I) that writes tests.json; delete it at the end. Prefer writing tests.json directly if it is short.
+  • TOKENS COST MONEY: write repetitive tests compactly with "each" (one entry + a table of rows instead of 40 copies), read each file once, do not paste big outputs into your thinking,
+    fix single tests with Edit (never rewrite the whole tests.json for a small change), and after the first full run use `immersa-devops suite --only <text>` to re-run just what you changed
+    (plain `suite` already prints only failures). Run the full suite twice at the very end, not after every edit. Keep your own messages short.
   • NEVER wait or sleep. If a request is answered 429 (rate limit) it is NOT a reason to wait: see RATE LIMITS below.
 
 RATE LIMITS

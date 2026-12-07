@@ -255,6 +255,18 @@ class Suite(unittest.TestCase):
                                        headers=DT.test_headers(w)))
         self.assertTrue(all(r["ok"] for r in res), res)
 
+    def test_each_expands_one_entry_into_many_tests(self):
+        w = Path(tempfile.mkdtemp())
+        (w / "tests.json").write_text(json.dumps({"tests": [
+            {"name": "gate {{m}} {{p}}", "each": [{"m": "GET", "p": "/me"}, {"m": "GET", "p": "/me2"}, {"m": "POST", "p": "/login"}],
+             "covers": ["{{m}} {{p}}"], "steps": [{"method": "{{m}}", "path": "{{p}}", "expect": "{{code}}"}]},
+            {"name": "plain", "steps": []}]}), encoding="utf-8")
+        s = DT.suite_cfg(w)
+        self.assertEqual([x["name"] for x in s["tests"]], ["gate GET /me", "gate GET /me2", "gate POST /login", "plain"])
+        self.assertEqual(s["tests"][2]["steps"][0]["method"], "POST")
+        self.assertEqual(s["tests"][0]["covers"], ["GET /me"])
+        self.assertEqual(DT.suite_info(w)["count"], 4)
+
     def test_more_than_sixty_tests_are_run(self):
         res = self.run_suite({"tests": [{"name": f"t{i}", "steps": [{"path": "/"}]} for i in range(100)]})
         self.assertEqual(len(res), 100)
