@@ -265,6 +265,9 @@ export function TestsPanel() {
     if (count && !window.confirm(`Claude will write the tests again and replace the ${count} saved ones. Continue?`)) return;
     C.runTask('tests').catch(fail);
   };
+  const [est, setEst] = useState({});
+  useEffect(() => { C.usage().then(u => setEst(u.week?.estimates || {})).catch(() => {}); }, []);
+  const cost = k => (est[k] ? ` Usually about $${est[k]} (the median of your last runs).` : '');
   const more = () => C.runTask('moretests').catch(fail);
   const change = patch => {
     const next = { ...st, ...patch };
@@ -279,8 +282,8 @@ export function TestsPanel() {
 
       <div className="row">
         <button className="primary-btn" disabled={busy || !count} onClick={run} title={count ? 'Runs every saved test against the running site' : 'No saved tests yet'}>▶ Run tests</button>
-        <button className="ghost-btn" disabled={busy} onClick={write} title={deployed ? '' : 'Deploy the project first: tests are written against the running site'}>{count ? '✍ Rewrite with Claude' : '✍ Write tests with Claude'}</button>
-        <button className="ghost-btn" disabled={busy || !count || !deployed} onClick={more} title="Claude finds what the saved tests do not cover yet (endpoints without a test, code changed after the tests were written) and ADDS tests for it. Existing tests stay untouched">➕ Add tests for latest changes</button>
+        <button className="ghost-btn" disabled={busy} onClick={write} title={deployed ? cost('tests').trim() : 'Deploy the project first: tests are written against the running site'}>{count ? '✍ Rewrite with Claude' : '✍ Write tests with Claude'}</button>
+        <button className="ghost-btn" disabled={busy || !count || !deployed} onClick={more} title={'Claude finds what the saved tests do not cover yet (endpoints without a test, code changed after the tests were written) and ADDS tests for it. Existing tests stay untouched. If nothing is new, it costs nothing.' + cost('moretests')}>➕ Add tests for latest changes</button>
         <button className="ghost-btn" disabled={busy || !!sweeping || !count} onClick={() => sweep('local')} title="Deletes the test users and other rows the tests left in the database on this PC (only rows with the tests' own unique names; real data is never touched)">{sweeping === 'local' ? <><i className="lt-spin" /> Cleaning…</> : '🧹 Clean test data (PC)'}</button>
         {dep.oracle?.ok && <button className="ghost-btn" disabled={busy || !!sweeping || !count} onClick={() => sweep('oracle')} title="The same on the server">{sweeping === 'oracle' ? <><i className="lt-spin" /> Cleaning…</> : '🧹 Clean test data (server)'}</button>}
         <span className="muted small">

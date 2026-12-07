@@ -21,6 +21,8 @@ from shared.util import stamp
 from shared.winpath import claude_exe
 
 LEAD = "Follow the task given on stdin exactly."
+# A tool result is paid for again on every later turn of the run. Claude Code's Bash output limit is 30000 characters by default: long logs and test output are cut to the useful part.
+ECON_ENV = {"BASH_MAX_OUTPUT_LENGTH": "10000"}
 
 import contextvars
 
@@ -48,6 +50,7 @@ class Run:
     server_ok: bool = True  # False → a chat task: only code changes, the server is not touched
     ch: str = ""  # the chat the run belongs to (typed messages: devops / tests)
     usage: dict = field(default_factory=dict)  # модель, токены и стоимость последнего запуска
+    budget_hit: bool = False  # stopped because the run reached its cost cap (economy.BUDGETS)
 
     def info(self) -> dict:
         return {"kind": self.kind, "title": self.title, "startedAt": int(self.started * 1000), "ch": self.ch or chan_of(self.kind)}
@@ -162,7 +165,7 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
     q: asyncio.Queue = asyncio.Queue()
     try:
         proc = subprocess.Popen(args, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                env={**os.environ, "PYTHONIOENCODING": "utf-8", **_think(edits, level), **(env or {})},
+                                env={**os.environ, "PYTHONIOENCODING": "utf-8", **ECON_ENV, **_think(edits, level), **(env or {})},
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except OSError as e:
         log.close()
@@ -241,6 +244,13 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
             elif t == "assistant":
                 mu = (ev.get("message") or {}).get("usage") or {}  # ONE turn: the real size of the conversation (the result's usage is the sum over all turns)
                 if mu:
+                    run.usage["turns"] = run.usage.get("turns", 0) + 1
+                    run.usage["est"] = run.usage.get("est", 0.0) + EC.turn_cost(run.usage.get("model"), mu)
+                    cap = EC.budget(kind)
+                    if cap and run.usage["est"] > cap and not run.budget_hit and not run.stopped:  # a stuck or looping run: stop it instead of paying to the end
+                        run.budget_hit = True
+                        await act("error", f"⛔ Stopped: this task reached its cost limit (~${cap:.2f}). Split it into smaller steps, or raise the limit with IMMERSA_RUN_BUDGET_SCALE.")
+                        kill_tree(proc)
                     run.usage["ctx"] = sum(int(mu.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
                 for c in (ev.get("message") or {}).get("content") or []:
                     ct = c.get("type")
@@ -264,7 +274,8 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
                 is_err = bool(ev.get("is_error")) or (ev.get("subtype") not in (None, "success"))
                 u = ev.get("usage") or {}
                 ctx = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
-                run.usage.update({"in": ctx, "out": int(u.get("output_tokens") or 0), "cost": ev.get("total_cost_usd")})
+                run.usage.update({"in": ctx, "out": int(u.get("output_tokens") or 0), "cost": ev.get("total_cost_usd"),
+                                  "cache_read": int(u.get("cache_read_input_tokens") or 0), "cache_write": int(u.get("cache_creation_input_tokens") or 0)})
                 if is_err and "no conversation found" in result.lower():
                     no_session = True
                 elif is_err and model and ("model" in result.lower() and ("not" in result.lower() or "invalid" in result.lower())):
@@ -311,6 +322,8 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
         return result
     if is_err:
         raise ClaudeError(str(result or "error")[:300])
+    if run.budget_hit:
+        raise ClaudeError(f"Stopped at the cost limit (~${EC.budget(kind):.2f}) after {run.usage.get('turns', 0)} steps. What was already changed stays; ask again for the rest in smaller steps.")
     if result is None:
         raise ClaudeError(f"Claude exited (code {code}) without a reply" + (" — stopped" if run.stopped else " — are you signed in to Claude Code?"))
     raise ClaudeError(f"Claude exited with code {code}")

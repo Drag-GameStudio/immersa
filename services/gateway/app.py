@@ -491,6 +491,12 @@ async def usage(pid: str | None = None):
     return await call("agent", "GET", "/usage" + (f"?pid={pid}" if pid else ""))
 
 
+@app.get("/api/usage/report")
+async def usage_report(days: int = 30, pid: str | None = None):
+    """Where the tokens and money go, per kind of run (count, total, average, steps per run, share served from the prompt cache)."""
+    return await call("agent", "GET", "/usage/report", params={"days": days, **({"pid": pid} if pid else {})})
+
+
 @app.post("/api/p/{pid}/reject")
 async def reject(pid: str):
     return await call("agent", "POST", f"/plans/{pid}/reject")
