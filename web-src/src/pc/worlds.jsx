@@ -13,6 +13,7 @@ import { LoadPanel } from './Load.jsx';
 import { TestsPanel, PreDeployCard } from './Tests.jsx';
 import { SecretsPanel } from './Secrets.jsx';
 import { VolumesPanel } from './Volumes.jsx';
+import { LocalCard } from './Local.jsx';
 
 const { state } = C;
 const money = v => v == null || isNaN(v) ? '—' : v === 0 ? '$0' : `$${Number(v).toLocaleString('en-US', { maximumFractionDigits: v < 10 ? 2 : 0 })}`;
@@ -660,7 +661,7 @@ export function DevopsView() {
         <button className="ghost-btn" onClick={() => C.setWorld('servers')} title="Connected servers: add, check, set up">Servers →</button>
       </div>
       <div className="dv-body" key={tab} role="tabpanel">
-        {tab === 'deploy' && <><PreDeployCard goTests={() => go('tests')} /><DeployPanel /></>}
+        {tab === 'deploy' && <><PreDeployCard goTests={() => go('tests')} /><LocalCard goTests={() => go('tests')} /><DeployPanel /></>}
         {tab === 'domain' && <DomainPanel />}
         {tab === 'secrets' && <SecretsPanel goDeploy={() => go('deploy')} />}
         {tab === 'monitor' && <><ServerStats /><ArchPanel /></>}

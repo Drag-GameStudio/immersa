@@ -299,6 +299,7 @@ export async function loadCodemap(force) {
 export const deployTools = force => api(`/api/deploy/tools${force ? '?force=true' : ''}`);
 export const toolAction = (key, action) => api(`/api/deploy/tools/${key}/${action}`, {});
 export const runDocker = () => api(`/api/p/${state.project.id}/run/docker`, {});
+export const runLocal = () => api(`/api/p/${state.project.id}/run/local`, {});
 export const runCloud = () => api(`/api/p/${state.project.id}/run/cloud`, {});
 export const runOracle = () => api(`/api/p/${state.project.id}/run/oracle`, {});
 export const servers = () => api('/api/servers');

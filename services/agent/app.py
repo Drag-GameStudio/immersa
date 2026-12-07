@@ -382,6 +382,53 @@ async def oracle_run(run: Run, p: dict) -> None:
     await deploy_run(run, p, "oracle")
 
 
+async def local_run(run: Run, p: dict) -> None:
+    """"Run on this PC": start the app in Docker here to try it. With the Docker files already in place it is a plain script (no AI, no tokens,
+    no public tunnel, nothing goes to a server); the first time Claude writes the files (the normal local deploy)."""
+    pid = p["id"]
+    t = DT.target_of(p, "local")
+    if not (t.w / "docker-compose.yml").exists():
+        return await deploy_run(run, p, "local")
+    await message(pid, "user", "Run the app on this PC")
+    loop = asyncio.get_running_loop()
+    say = lambda s: activity(pid, "docker", "info", s)
+    last = [0.0]
+
+    def on_line(line: str) -> None:
+        if time.time() - last[0] > 0.7 or re.search(r"error|fail|ошиб", line, re.I):
+            last[0] = time.time()
+            asyncio.run_coroutine_threadsafe(say(line[:200]), loop)
+    try:
+        await H.ensure_docker(say, lambda: run.stopped)
+    except RuntimeError as e:
+        raise ClaudeError(str(e))
+    DT.test_token(t.w)
+    stop_msg = await V.guard(p, "local", await _rows())  # old data of this app that belongs to nobody: ask before starting on an empty database
+    if stop_msg:
+        raise ClaudeError(stop_msg)
+    await say("building and starting the containers on this PC…")
+    h = DT.Holder()
+    run.subs.append(h)
+    code, out = await DT.op(p, "local", ["up"], h, on_line)
+    if run.stopped:
+        raise ClaudeError("Stopped")
+    if code != 0:
+        raise ClaudeError("Could not start the app on this PC:\n" + out[-900:] + "\n\nPress Deploy on this PC (AI) to let Claude fix the Docker files.")
+    await say("testing: containers, health, logs…")
+    live = LiveTest(pid, "local")
+    rep = None
+    try:
+        rep = await DT.test(t, public=False, progress=live)
+    finally:
+        await live.end(rep)
+    port = rep.get("port") or t.port
+    old = ((p.get("meta") or {}).get("deploy") or {}).get("docker") or {}
+    await set_deploy(pid, "docker", {**old, "ok": True, "built": True, "running": True, "port": port, "local": f"http://localhost:{port}", "test": rep["ok"]})
+    await set_deploy(pid, "lastTest", {**rep, "target": "local"})
+    await message(pid, "assistant", f"Running on this PC: http://localhost:{port}\n\n" + DT.report_text(rep) +
+                  "\n\nThis copy has its own data (Docker volumes on this PC) — the server's database is not touched.", {"deploy": "local"}, run)
+
+
 async def predeploy_gate(run: Run, p: dict, w: Path, say, stopped, on_line, force: bool = False) -> None:
     """Before anything goes to the server: start the project in Docker on THIS PC and run the saved tests there (data-creating tests allowed,
     their cleanup per the "local" run settings). A failure stops the deploy: nothing is sent. Skipped on the first deploy (no tests yet) and when
@@ -1068,6 +1115,8 @@ async def execute(run: Run, b: "RunIn") -> None:
             await message(pid, "assistant", "Implementation plan — approve it and I’ll start coding:\n\n" + plan, {"plan": plan_id})
         elif kind in ("docker", "deploy"):
             await docker_run(run, p)
+        elif kind == "local":
+            await local_run(run, p)
         elif kind == "oracle":
             await oracle_run(run, p)
         elif kind == "tests":
@@ -1179,7 +1228,7 @@ class RunIn(BaseModel):
 
 
 TITLES = {"chat": "Claude is planning", "approve": "Running the plan", "spec": "Writing the spec", "implement": "Preparing an implementation plan",
-          "analyze": "Scanning the imported project", "analyze_ai": "Deep analysis of the imported project", "deploy": "Deploying containers", "docker": "Deploying containers",
+          "analyze": "Scanning the imported project", "analyze_ai": "Deep analysis of the imported project", "deploy": "Deploying containers", "docker": "Deploying containers", "local": "Starting the app on this PC",
           "cloud": "Choosing clouds", "oracle": "Deploying to your server", "test": "Testing the deployment", "tests": "Claude is writing tests", "suite": "Running the saved tests", "fixtests": "Claude is fixing failed tests", "logic": "Mapping the code logic", "devops": "Pricing hosting"}
 
 
@@ -1450,7 +1499,7 @@ async def start_run(b: RunIn):
         raise AppError(400, "Empty message")
     if b.kind == "cloud":  # old multi-cloud flow used unverified providers — only your own server is launchable
         b.kind = "oracle"
-    if b.kind in ("docker", "deploy", "cloud", "oracle"):
+    if b.kind in ("docker", "deploy", "cloud", "oracle", "local"):
         reason = deploy_block(p, b.kind)
         if reason:
             raise AppError(400, reason)
