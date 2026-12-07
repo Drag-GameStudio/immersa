@@ -181,3 +181,51 @@ class ArchitectureChat(unittest.TestCase):
         from shared import config as CFG
         self.assertEqual(CFG.SESSION_RESET_TOKENS, 45000)
         self.assertGreater(CFG.SESSION_RESET_TOKENS, CFG.CHAN_RESET_TOKENS)  # the side chats still reset first
+
+
+class CacheLifetime(unittest.TestCase):
+    """1-hour cache for what is resumed after a pause, the cheap 5-minute cache for what is never read again."""
+
+    def test_resumed_chats_and_long_builds_get_an_hour(self):
+        for kind in ("chat", "approve"):
+            self.assertEqual(R.cache_ttl(kind, True), "1h")
+        for kind in ("oracle", "docker", "deploy", "local"):
+            self.assertEqual(R.cache_ttl(kind, False), "1h")
+
+    def test_one_shot_runs_get_five_minutes(self):
+        for kind in ("tests", "moretests", "fixtests", "analyze_ai", "logic", "hygiene"):
+            self.assertEqual(R.cache_ttl(kind, False), "5m")
+
+    def test_one_value_can_be_forced(self):
+        with mock.patch.dict(os.environ, {"IMMERSA_CACHE_TTL": "1h"}):
+            self.assertEqual(R.cache_ttl("tests", False), "1h")
+        with mock.patch.dict(os.environ, {"IMMERSA_CACHE_TTL": "5m"}):
+            self.assertEqual(R.cache_ttl("chat", True), "5m")
+        with mock.patch.dict(os.environ, {"IMMERSA_CACHE_TTL": "forever"}):
+            self.assertEqual(R.cache_ttl("chat", True), "1h")  # unknown value = automatic
+
+    def test_the_setting_reaches_the_claude_process(self):
+        seen = {}
+        real = R.subprocess.Popen
+
+        def spy(args, **kw):
+            seen["env"] = kw["env"]
+            return real([sys.executable, "-c", "import sys;sys.stdin.read();print('{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"ok\"}')"], **kw)
+        tmp = Path(tempfile.mkdtemp())
+        with mock.patch.object(R, "activity", mock.AsyncMock()), mock.patch.object(R, "call", mock.AsyncMock()), mock.patch.object(EC, "USAGE", tmp / "u.jsonl"), \
+                mock.patch.object(R.subprocess, "Popen", side_effect=spy):
+            run = R.Run("p1", "tests", "t")
+            asyncio.run(R.run_claude(run, {"id": "p1", "workDir": str(tmp), "meta": {}}, "go", "read", session=False))
+            self.assertEqual(seen["env"]["CLAUDE_CODE_PROMPT_CACHE_TTL"], "5m")
+            run = R.Run("p1", "chat", "t")
+            asyncio.run(R.run_claude(run, {"id": "p1", "workDir": str(tmp), "meta": {}}, "go", "read", session=True))
+            self.assertEqual(seen["env"]["CLAUDE_CODE_PROMPT_CACHE_TTL"], "1h")
+
+    def test_the_real_lifetime_of_cache_writes_is_recorded(self):
+        usage = {"in": 5, "out": 1, "cost": 0.1, "cache_1h": 7000, "cache_5m": 0}
+        f = Path(tempfile.mkdtemp()) / "u.jsonl"
+        with mock.patch.object(EC, "USAGE", f):
+            EC.record("p", "chat", usage)
+            row = json.loads(f.read_text().splitlines()[-1])
+            self.assertEqual((row["cache_1h"], row["cache_5m"]), (7000, 0))
+            self.assertEqual(EC.report(1)["kinds"][0]["write1h"], 1.0)

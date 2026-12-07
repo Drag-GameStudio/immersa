@@ -136,7 +136,8 @@ def record(pid: str, kind: str, usage: dict) -> None:
         return
     row = {"ts": int(time.time()), "pid": pid, "kind": kind, "model": usage.get("model", ""), "in": int(usage.get("in") or 0),
            "out": int(usage.get("out") or 0), "cost": usage.get("cost"), "turns": int(usage.get("turns") or 0),
-           "cache_read": int(usage.get("cache_read") or 0), "cache_write": int(usage.get("cache_write") or 0)}
+           "cache_read": int(usage.get("cache_read") or 0), "cache_write": int(usage.get("cache_write") or 0),
+           "cache_1h": int(usage.get("cache_1h") or 0), "cache_5m": int(usage.get("cache_5m") or 0)}  # which lifetime the cache writes really got (proof of the TTL setting)
     try:
         with USAGE.open("a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")
@@ -188,7 +189,7 @@ def report(days: int = 30, pid: str | None = None) -> dict:
     for r in _rows(days):
         if pid and r.get("pid") != pid:
             continue
-        b = by.setdefault(r.get("kind") or "?", {"runs": 0, "cost": 0.0, "turns": 0, "turnRuns": 0, "in": 0, "cacheRead": 0})
+        b = by.setdefault(r.get("kind") or "?", {"runs": 0, "cost": 0.0, "turns": 0, "turnRuns": 0, "in": 0, "cacheRead": 0, "w1h": 0, "w5m": 0})
         b["runs"] += 1
         b["cost"] += float(r.get("cost") or 0)
         b["in"] += int(r.get("in") or 0)
@@ -196,11 +197,14 @@ def report(days: int = 30, pid: str | None = None) -> dict:
             b["turns"] += int(r["turns"])
             b["turnRuns"] += 1
         b["cacheRead"] += int(r.get("cache_read") or 0)
+        b["w1h"] += int(r.get("cache_1h") or 0)
+        b["w5m"] += int(r.get("cache_5m") or 0)
     rows = []
     for k, b in sorted(by.items(), key=lambda x: -x[1]["cost"]):
         rows.append({"kind": k, "runs": b["runs"], "cost": round(b["cost"], 2), "avg": round(b["cost"] / b["runs"], 3),
                      "avgTurns": round(b["turns"] / b["turnRuns"], 1) if b["turnRuns"] else None,
-                     "cacheHit": round(b["cacheRead"] / b["in"], 2) if b["in"] and b["cacheRead"] else None})
+                     "cacheHit": round(b["cacheRead"] / b["in"], 2) if b["in"] and b["cacheRead"] else None,
+                     "write1h": round(b["w1h"] / (b["w1h"] + b["w5m"]), 2) if (b["w1h"] + b["w5m"]) else None})
     return {"days": days, "total": round(sum(x["cost"] for x in rows), 2), "kinds": rows}
 
 

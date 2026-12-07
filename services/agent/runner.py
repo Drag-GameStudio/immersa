@@ -23,6 +23,17 @@ from shared.winpath import claude_exe
 LEAD = "Follow the task given on stdin exactly."
 # A tool result is paid for again on every later turn of the run. Claude Code's Bash output limit is 30000 characters by default: long logs and test output are cut to the useful part.
 ECON_ENV = {"BASH_MAX_OUTPUT_LENGTH": "10000"}
+# Prompt-cache lifetime (Claude Code >= 2.1.242: CLAUDE_CODE_PROMPT_CACHE_TTL). A 1-hour cache costs MORE to write (2x the input price instead of 1.25x) and only pays off when the same
+# session is used again after more than 5 minutes: the resumed chats (architecture, DevOps, Tests) and runs that wait on long builds. A one-shot run (write tests, fix tests, analyze)
+# is never read again after it ends, so it gets the cheap 5-minute cache. IMMERSA_CACHE_TTL=1h|5m forces one value for everything.
+LONG_WAIT_KINDS = {"oracle", "docker", "deploy", "local", "cloud", "test", "suite"}
+
+
+def cache_ttl(kind: str, session: bool) -> str:
+    forced = os.getenv("IMMERSA_CACHE_TTL", "").strip().lower()
+    if forced in ("1h", "5m"):
+        return forced
+    return "1h" if (session or kind in LONG_WAIT_KINDS) else "5m"
 
 import contextvars
 
@@ -165,7 +176,7 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
     q: asyncio.Queue = asyncio.Queue()
     try:
         proc = subprocess.Popen(args, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                env={**os.environ, "PYTHONIOENCODING": "utf-8", **ECON_ENV, **_think(edits, level), **(env or {})},
+                                env={**os.environ, "PYTHONIOENCODING": "utf-8", **ECON_ENV, "CLAUDE_CODE_PROMPT_CACHE_TTL": cache_ttl(kind, bool(session)), **_think(edits, level), **(env or {})},
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except OSError as e:
         log.close()
@@ -275,7 +286,9 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
                 u = ev.get("usage") or {}
                 ctx = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
                 run.usage.update({"in": ctx, "out": int(u.get("output_tokens") or 0), "cost": ev.get("total_cost_usd"),
-                                  "cache_read": int(u.get("cache_read_input_tokens") or 0), "cache_write": int(u.get("cache_creation_input_tokens") or 0)})
+                                  "cache_read": int(u.get("cache_read_input_tokens") or 0), "cache_write": int(u.get("cache_creation_input_tokens") or 0),
+                                  "cache_1h": int((u.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0),
+                                  "cache_5m": int((u.get("cache_creation") or {}).get("ephemeral_5m_input_tokens") or 0)})
                 if is_err and "no conversation found" in result.lower():
                     no_session = True
                 elif is_err and model and ("model" in result.lower() and ("not" in result.lower() or "invalid" in result.lower())):
