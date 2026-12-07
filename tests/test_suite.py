@@ -297,6 +297,49 @@ class Suite(unittest.TestCase):
         self.assertIn("qty:integer", txt)
         self.assertIn("201,422", txt)
 
+    SPEC = {"paths": {
+        "/api/items": {"post": {"security": [{"b": []}], "requestBody": {"content": {"application/json": {"schema": {"required": ["name"]}}}}, "responses": {}}},
+        "/api/items/{item_id}": {"parameters": [{"name": "item_id", "in": "path", "schema": {"type": "integer"}}],
+                                 "get": {"security": [{"b": []}], "responses": {}}, "delete": {"responses": {}}},
+        "/api/auth/login": {"post": {"requestBody": {"content": {"application/json": {"schema": {"required": ["email"]}}}}, "responses": {}}}}}
+
+    def test_auto_tests_come_from_the_openapi_contract(self):
+        setup = [{"path": "/login", "save": {"token": "access_token"}}]
+        names = [t["name"] for t in DT.auto_tests(self.SPEC, setup)]
+        self.assertIn("auto authz: POST /api/items without a token is refused", names)
+        self.assertIn("auto authz: GET /api/items/{item_id} without a token is refused", names)
+        self.assertNotIn("auto authz: DELETE /api/items/{item_id} without a token is refused", names)   # public endpoint: no gate
+        self.assertIn("auto errors: GET /api/items/{item_id} with an unknown id is a clean 4xx", names)
+        self.assertIn("auto validation: POST /api/auth/login with an empty body is rejected", names)
+        t = next(x for x in DT.auto_tests(self.SPEC, setup) if x["name"].startswith("auto errors: GET"))
+        self.assertTrue(t["needsSetup"] and t["steps"][0]["path"] == "/api/items/999999" and t["steps"][0]["auth"] == "Bearer {{token}}")
+        # no shared account: only the tests that need no sign-in are produced for the protected endpoints
+        no_setup = [t["name"] for t in DT.auto_tests(self.SPEC, None)]
+        self.assertNotIn("auto validation: POST /api/items with an empty body is rejected", no_setup)
+        self.assertIn("auto authz: POST /api/items without a token is refused", no_setup)
+
+    def test_auto_tests_are_merged_and_run(self):
+        w = Path(tempfile.mkdtemp())
+        (w / "tests.json").write_text(json.dumps({"tests": [{"name": "mine", "steps": []}]}), encoding="utf-8")
+        self.assertEqual(DT.suite_info(w)["count"], 1)
+        (w / DT.AUTO_FILE).write_text(json.dumps(self.SPEC), encoding="utf-8")
+        info = DT.suite_info(w)
+        self.assertGreater(info["count"], 5)
+        self.assertTrue(DT.suite_cfg(w)["tests"][0]["name"] == "mine")
+        (w / "tests.json").write_text(json.dumps({"auto": False, "tests": [{"name": "mine", "steps": []}]}), encoding="utf-8")
+        self.assertEqual(DT.suite_info(w)["count"], 1)
+
+    def test_code_snippets_find_the_handler(self):
+        root = Path(tempfile.mkdtemp())
+        (root / "app").mkdir()
+        (root / "app" / "items.py").write_text("x = 1\n\n@router.get('/api/items/{item_id}')\ndef read(item_id):\n    return 1\n", encoding="utf-8")
+        (root / "node_modules").mkdir()
+        (root / "node_modules" / "skip.js").write_text("router.get('/api/items/x')", encoding="utf-8")
+        txt = DT.code_snippets(str(root), ["GET /api/items/{item_id}"])
+        self.assertIn("items.py", txt)
+        self.assertIn("def read", txt)
+        self.assertNotIn("node_modules", txt)
+
     def test_more_than_sixty_tests_are_run(self):
         res = self.run_suite({"tests": [{"name": f"t{i}", "steps": [{"path": "/"}]} for i in range(100)]})
         self.assertEqual(len(res), 100)

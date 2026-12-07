@@ -842,6 +842,13 @@ def suite_cfg(w: Path) -> dict:
         if not (isinstance(s, dict) and isinstance(s.get("tests"), list)):
             return {}
         s["tests"] = expand_each(s["tests"])
+        try:  # tests Immersa generates itself from the saved OpenAPI contract (see auto_tests); "auto": false in tests.json switches them off
+            spec = json.loads((w / AUTO_FILE).read_text(encoding="utf-8")) if s.get("auto", True) else None
+            if spec:
+                have = {str(t.get("name")) for t in s["tests"]}
+                s["tests"] = s["tests"] + [t for t in auto_tests(spec, s.get("setup")) if t["name"] not in have]
+        except (OSError, ValueError):
+            pass
         return s
     except (OSError, ValueError):
         return {}
@@ -1046,16 +1053,21 @@ def set_ignored(w: Path, names: list[str], on: bool) -> list[str]:
     return cur
 
 
-async def openapi_digest(base: str, headers: dict | None = None, limit: int = 14000) -> str:
-    """Compact text of the site's /openapi.json (method, path, auth, parameters, body fields, status codes). Claude gets it in the prompt instead of
-    spending tool turns to fetch and read the schema itself."""
+async def openapi_spec(base: str, headers: dict | None = None) -> dict | None:
     try:
         async with httpx.AsyncClient(base_url=base, timeout=15, trust_env=False, headers=headers) as c:
             r = await c.get("/openapi.json")
         spec = r.json() if r.status_code == 200 else None
     except (httpx.HTTPError, ValueError):
-        return ""
-    if not isinstance(spec, dict) or not isinstance(spec.get("paths"), dict):
+        return None
+    return spec if isinstance(spec, dict) and isinstance(spec.get("paths"), dict) else None
+
+
+async def openapi_digest(base: str, headers: dict | None = None, limit: int = 14000, spec: dict | None = None) -> str:
+    """Compact text of the site's /openapi.json (method, path, auth, parameters, body fields, status codes). Claude gets it in the prompt instead of
+    spending tool turns to fetch and read the schema itself."""
+    spec = spec or await openapi_spec(base, headers)
+    if not spec:
         return ""
     comps = (spec.get("components") or {}).get("schemas") or {}
 
@@ -1091,11 +1103,105 @@ async def openapi_digest(base: str, headers: dict | None = None, limit: int = 14
     return txt[:limit] + ("\n…(cut)" if len(txt) > limit else "")
 
 
+def code_snippets(root: str, endpoints: list[str], limit: int = 12000) -> str:
+    """The code that handles the given endpoints ("GET /api/items/{id}"): file + the lines around where the path is declared. Put into the fix prompt, so
+    Claude does not need a dozen search/read turns (each turn pays for the whole context again)."""
+    import os
+    exts = (".py", ".js", ".ts", ".go", ".rb", ".php", ".java", ".cs", ".kt")
+    skip = {"node_modules", ".git", ".immersa_cache", "__pycache__", "dist", "build", ".venv", "venv", "tests", "test"}
+    want = []
+    for e in endpoints:
+        pth = str(e).split(" ", 1)[-1].split("?")[0].rstrip("/")
+        segs = [x for x in pth.split("/") if x and not x.startswith(("{", ":", "<"))]
+        if segs:
+            want.append(("/" + "/".join(segs[-2:]) if len(segs) > 1 else "/" + segs[-1], str(e)))
+    seen, out, total = set(), [], 0
+    for dp, dn, fn_ in os.walk(root):
+        dn[:] = [x for x in dn if x not in skip]
+        for f in fn_:
+            if not f.endswith(exts):
+                continue
+            fp = os.path.join(dp, f)
+            try:
+                if os.path.getsize(fp) > 200_000:
+                    continue
+                lines = Path(fp).read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                continue
+            for needle, e in want:
+                hits = [i for i, l in enumerate(lines) if needle.strip("/").split("/")[-1] in l and ("/" in l) and any(k in l for k in ("route", "get(", "post(", "put(", "patch(", "delete(", "@", "router", "app."))]
+                if not hits or (fp, e) in seen:
+                    continue
+                seen.add((fp, e))
+                i = hits[0]
+                chunk = "\n".join(lines[max(0, i - 3):i + 45])
+                block = f"--- {os.path.relpath(fp, root)} (around {e}, line {i + 1}) ---\n{chunk}\n"
+                if total + len(block) > limit:
+                    return "\n".join(out)
+                out.append(block)
+                total += len(block)
+    return "\n".join(out)
+
+
 def test_headers(w: Path) -> dict:
     return {TEST_HEADER: test_token(w)}
 
 
-MAX_TESTS = 150
+AUTO_FILE = "openapi.cache.json"
+
+
+def _schema_of(spec: dict, s):
+    if isinstance(s, dict) and "$ref" in s:
+        return ((spec.get("components") or {}).get("schemas") or {}).get(str(s["$ref"]).rsplit("/", 1)[-1]) or {}
+    return s if isinstance(s, dict) else {}
+
+
+def auto_tests(spec: dict, setup: list | None) -> list[dict]:
+    """Tests Immersa generates itself from the OpenAPI contract - no Claude, no tokens, always up to date with the API:
+      - authz: every endpoint that needs sign-in must refuse a request without a token (401/403);
+      - errors: an unknown id is a clean 4xx (404), never a 500 (only with a signed-in shared account when the endpoint needs one);
+      - validation: an empty body and a broken JSON body are rejected with 400/422, never a 500.
+    Claude writes everything that needs thinking (happy paths, lifecycles, other users' data, business rules)."""
+    has_bearer = any("token" in (s.get("save") or {}) for s in (setup or []) if isinstance(s, dict))
+    can_auth = bool(setup)
+    out: list[dict] = []
+    for path, ops in (spec.get("paths") or {}).items():
+        shared = (ops or {}).get("parameters") or []
+        for m, o in (ops or {}).items():
+            if m.lower() not in ("get", "post", "put", "patch", "delete") or not isinstance(o, dict):
+                continue
+            M = m.upper()
+            tpl = f"{M} {path}"
+            needs_auth = bool(o.get("security"))
+            plist = [_schema_of(spec, x) for x in [*shared, *(o.get("parameters") or [])]]
+            vals = {}
+            for x in plist:
+                if x.get("in") == "path":
+                    sc = _schema_of(spec, x.get("schema"))
+                    vals[x.get("name")] = "999999" if sc.get("type") == "integer" else "00000000-0000-0000-0000-000000000000" if sc.get("format") == "uuid" else "does-not-exist"
+            real = re.sub(r"\{([^}]+)\}", lambda mo: vals.get(mo.group(1), "x"), path)
+            base = {"covers": [tpl]}
+            auth = {"auth": "Bearer {{token}}"} if (needs_auth and has_bearer) else {}
+            sess = {"needsSetup": True} if (needs_auth and can_auth) else {}
+            if needs_auth:
+                out.append({"name": f"auto authz: {tpl} without a token is refused", "group": "authz", **base,
+                            "steps": [{"method": M, "path": real, "expect": [401, 403], "notContains": ["Traceback"]}]})
+            if vals and M != "POST" and (not needs_auth or can_auth):
+                out.append({"name": f"auto errors: {tpl} with an unknown id is a clean 4xx", "group": "errors", **base, **sess,
+                            "steps": [{"method": M, "path": real, **auth, "expect": [400, 404, 422], "notContains": ["Traceback"]}]})
+            body = (((o.get("requestBody") or {}).get("content") or {}).get("application/json") or {}).get("schema")
+            if body and (not needs_auth or can_auth):
+                req = _schema_of(spec, body).get("required") or []
+                hdr = {"Content-Type": "application/json"}
+                if req:
+                    out.append({"name": f"auto validation: {tpl} with an empty body is rejected", "group": "validation", **base, **sess,
+                                "steps": [{"method": M, "path": real, **auth, "json": {}, "expect": [400, 422], "notContains": ["Traceback"]}]})
+                out.append({"name": f"auto validation: {tpl} with broken JSON is rejected", "group": "validation", **base, **sess,
+                            "steps": [{"method": M, "path": real, **auth, "body": "{bad json", "headers": hdr, "expect": [400, 422], "notContains": ["Traceback"]}]})
+    return out
+
+
+MAX_TESTS = 300
 
 
 async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public", settings: dict | None = None, exec_fn=None, headers: dict | None = None, ignored: set | None = None) -> list[dict]:
