@@ -491,6 +491,10 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
         DT.ensure_docs(p, w)
         await say(f"deploy files go to the project folder: {w}")
         DT.test_token(w)
+        if not local:
+            note = await V.reconcile(p)  # a new project id must not publish a second empty copy of an app that is already on the server
+            if note:
+                await say(note)
         stop_msg = await V.guard(p, target, await _rows())  # old data of this app that belongs to nobody -> never silently start on an empty database
         if stop_msg:
             await set_deploy(pid, "volumes", {"found": True, "target": target})
@@ -1332,6 +1336,8 @@ async def volumes_adopt(pid: str, b: VolIn):
     except ValueError as e:
         raise AppError(400, str(e))
     msg = await V.stop_name(p, "oracle" if b.target == "oracle" else "local", prev) if prev != b.project else ""
+    if b.target == "oracle":
+        msg = (await V.reconcile(p) + " " + msg).strip()
     await activity(pid, "oracle" if b.target == "oracle" else "docker", "info", f"data volumes: the project now uses {b.project}. {msg}")
     return {"ok": True, "name": b.project, "message": "Done. Press Deploy to start the app on the old data. " + msg}
 

@@ -330,3 +330,36 @@ async def stop_name(p: dict, target: str, name: str) -> str:
         names = [x for x in ids.split() if x] if code == 0 else []
         code, out = (await H.sh(None, [exe, "rm", "-f", *names], Path("."), timeout=120)) if names else (0, "")
     return "The containers of the previous name were stopped; the data stayed." if code == 0 and out.strip() else ""
+
+
+async def reconcile(p: dict) -> str:
+    """The project got a NEW id but keeps its old data (pinned name). The server address, entry port, app folder and web-site file were saved under the
+    OLD id, so a deploy would publish a second, empty copy next to the real one. Move them to the new id and remove the empty copy's containers
+    (its volumes stay). Returns a note for the chat, "" when there is nothing to do. Safe to run again."""
+    pid = p["id"]
+    name = H.project_name(pid)
+    wrong = H.derive_name(pid)
+    if name == wrong:
+        return ""
+    s = O.state()
+    ports, doms = dict(s.get("ports") or {}), dict(s.get("domains") or {})
+    origin = next((k for k in [*ports, *doms] if k != pid and H.derive_name(k) == name), None)
+    if not origin or not re.fullmatch(r"[a-z0-9-]+", origin) or not re.fullmatch(r"[a-z0-9-]+", pid):
+        return ""
+    if origin in ports:
+        ports[pid] = ports.pop(origin)
+    if origin in doms:
+        doms[pid] = doms.pop(origin)
+    O.save_state(ports=ports, domains=doms)
+    note = "Address, port and server folder of the old project id (" + origin + ") now belong to this project."
+    if not s.get("ip"):
+        return note
+    h = O.home()
+    cmd = (f"ids=$(sudo docker ps -aq --filter label=com.docker.compose.project={wrong}); [ -z \"$ids\" ] || sudo docker rm -f $ids >/dev/null 2>&1; "
+           f"cd {h}/apps 2>/dev/null && [ -d {origin} ] && rm -rf -- {pid} && mv {origin} {pid}; "
+           f"cd {h}/vrsb-edge/sites 2>/dev/null && [ -f {origin}.caddy ] && mv -f {origin}.caddy {pid}.caddy; "
+           f"sudo docker exec vrsb-edge caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; echo __OK__")
+    code, out = await O.ssh(None, cmd, timeout=180)
+    if "__OK__" not in out:
+        return note + " (the server step did not confirm: " + out.strip()[-150:] + ")"
+    return note + " The empty copy of the app (" + wrong + ") was stopped; its data volumes were kept."

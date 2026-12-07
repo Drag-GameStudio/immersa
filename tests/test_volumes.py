@@ -142,6 +142,55 @@ class Listing(unittest.TestCase):
         self.assertIn("Do not delete it", t)
 
 
+class Identity(unittest.TestCase):
+    """A project that gets a new id keeps its server address, port and folder (the incident: a second EMPTY copy was published next to the real app)."""
+    def setUp(self):
+        H.PINNED.clear()
+        self.saved, self.cmds = {}, []
+        self.state = {"ip": "1.2.3.4", "ports": {"old-app-6a35": 18082, "other": 18083, "new-app": 18085},
+                      "domains": {"old-app-6a35": {"host": "my-site.nip.io", "mode": "nip", "name": "my-site"}}}
+        self.o = (V.O.state, V.O.save_state, V.O.ssh, V.O.home)
+        V.O.state = lambda: self.state
+        V.O.save_state = lambda **kv: self.state.update(kv)
+
+        async def ssh(run, cmd, timeout=0, **k):
+            self.cmds.append(cmd)
+            return 0, "__OK__"
+        V.O.ssh, V.O.home = ssh, lambda: "/home/deploy"
+
+    def tearDown(self):
+        V.O.state, V.O.save_state, V.O.ssh, V.O.home = self.o
+
+    def test_port_domain_and_folder_follow_the_new_id(self):
+        import asyncio
+        H.PINNED["new-app"] = H.derive_name("old-app-6a35")
+        note = asyncio.run(V.reconcile({"id": "new-app"}))
+        self.assertEqual(self.state["ports"], {"new-app": 18082, "other": 18083})
+        self.assertEqual(list(self.state["domains"]), ["new-app"])
+        cmd = self.cmds[0]
+        self.assertIn("label=com.docker.compose.project=vrsb-new-app", cmd)  # the empty copy's containers go
+        self.assertIn("mv old-app-6a35 new-app", cmd)
+        self.assertIn("old-app-6a35.caddy", cmd)
+        self.assertIn("kept", note)
+        self.assertEqual(asyncio.run(V.reconcile({"id": "new-app"})), "")  # second run: nothing left to do... name differs but no old key remains
+
+    def test_nothing_to_do_when_name_matches_id(self):
+        import asyncio
+        self.assertEqual(asyncio.run(V.reconcile({"id": "plain"})), "")
+        self.assertEqual(self.cmds, [])
+
+
+class ReusedId(unittest.TestCase):
+    def test_reimported_folder_gets_its_old_id_back(self):
+        from services.projects import app as PA
+        d = Path(tempfile.mkdtemp()); (d / ".immersa_cache" / "deploy").mkdir(parents=True)
+        self.assertIsNone(PA.previous_id(d))
+        (d / ".immersa_cache" / "deploy" / V.NAME_FILE).write_text(json.dumps({"name": "vrsb-x", "pid": "old-app-6a35"}))
+        self.assertEqual(PA.previous_id(d), "old-app-6a35")
+        (d / ".immersa_cache" / "deploy" / V.NAME_FILE).write_text(json.dumps({"name": "vrsb-x", "pid": "../etc"}))
+        self.assertIsNone(PA.previous_id(d))
+
+
 class Safety(unittest.TestCase):
     def test_adopt_only_immersa_names(self):
         import asyncio
