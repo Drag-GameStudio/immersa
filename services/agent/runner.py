@@ -237,6 +237,9 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
                 run.usage["model"] = ev.get("model", "")
                 await act("info", f"Claude connected · {ev.get('model', '')}")
             elif t == "assistant":
+                mu = (ev.get("message") or {}).get("usage") or {}  # ONE turn: the real size of the conversation (the result's usage is the sum over all turns)
+                if mu:
+                    run.usage["ctx"] = sum(int(mu.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
                 for c in (ev.get("message") or {}).get("content") or []:
                     ct = c.get("type")
                     if ct == "text" and c.get("text", "").strip():
@@ -289,7 +292,8 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
         return await run_claude(run, project, prompt, edits, model=None, session=session, cwd=cwd, tools=tools, env=env, level=level, add_dirs=add_dirs, max_turns=max_turns, chan=chan, _retried=True)
     EC.record(pid, kind, run.usage)  # token meter
     # сколько контекста занято (индикатор в чате) и, если переписка разрослась, — сжатие в выжимку и новая сессия
-    if session and chan and run.usage.get("in", 0) > CHAN_RESET_TOKENS and not run.stopped:
+    ctx_now = run.usage.get("ctx") or run.usage.get("in", 0)
+    if session and chan and ctx_now > CHAN_RESET_TOKENS and not run.stopped:
         # DevOps / Tests chats never compacted: every message re-read the whole history (200k+ tokens for one short answer).
         # Cheap reset: forget the session, the next message starts fresh with the last few messages of this chat.
         ss = {k: v for k, v in (((project.get("meta") or {}).get("sessions")) or {}).items() if k != chan}
@@ -297,9 +301,9 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
             await call("projects", "PUT", f"/projects/{pid}/meta/sessions", json=ss or None)
         except Exception:
             pass
-    if session and not chan and run.usage.get("in"):
-        await set_ctx(pid, run.usage["in"])
-    if session and not chan and session_saved and run.usage.get("in", 0) > SESSION_RESET_TOKENS and not run.stopped:
+    if session and not chan and ctx_now:
+        await set_ctx(pid, ctx_now)
+    if session and not chan and session_saved and ctx_now > SESSION_RESET_TOKENS and not run.stopped:
         await compact_session(run, project, session_saved, model, cwd)
     if code == 0 and not is_err and result is not None:
         return result
@@ -331,7 +335,7 @@ async def set_ctx(pid: str, tokens: int, compacting: bool = False, step: str = "
 async def compact_session(run: Run, project: dict, sid: str, model: str | None, cwd: str) -> None:
     """Просим ту же сессию написать выжимку (она хранится в проекте и подставляется в начало новой сессии), затем сбрасываем сессию."""
     pid, kind = run.pid, run.kind
-    before = run.usage.get("in", 0)
+    before = run.usage.get("ctx") or run.usage.get("in", 0)
     await activity(pid, kind, "info", f"context is {before // 1000}k tokens — compacting the conversation…")
     run.title = "Compacting the conversation"
     await set_busy(pid, run)
