@@ -8,6 +8,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+# From source Immersa writes into the repository folder, and IMMERSA_HOME only counts in the "installed" mode: without this line the tests
+# wrote into the real data/vrsb.db (empty "Chats" projects appeared in the project list). Never remove it.
+os.environ.setdefault("IMMERSA_FROZEN_TEST", "1")
 os.environ.setdefault("IMMERSA_HOME", tempfile.mkdtemp(prefix="immersa-home-"))
 from services.agent import hosting as H   # noqa: E402
 from services.agent import volumes as V   # noqa: E402
