@@ -1029,6 +1029,68 @@ def test_token(w: Path) -> str:
     return tok
 
 
+def ignored_set(w: Path) -> set:
+    """Tests the user chose to ignore (they still run, a failure is shown but does not stop a deploy)."""
+    return {str(x) for x in (load(w).get("ignoredTests") or [])}
+
+
+def set_ignored(w: Path, names: list[str], on: bool) -> list[str]:
+    cur = [x for x in (load(w).get("ignoredTests") or []) if isinstance(x, str)]
+    for n in names:
+        n = str(n)
+        if on and n not in cur:
+            cur.append(n)
+        if not on and n in cur:
+            cur.remove(n)
+    save(w, ignoredTests=cur)
+    return cur
+
+
+async def openapi_digest(base: str, headers: dict | None = None, limit: int = 14000) -> str:
+    """Compact text of the site's /openapi.json (method, path, auth, parameters, body fields, status codes). Claude gets it in the prompt instead of
+    spending tool turns to fetch and read the schema itself."""
+    try:
+        async with httpx.AsyncClient(base_url=base, timeout=15, trust_env=False, headers=headers) as c:
+            r = await c.get("/openapi.json")
+        spec = r.json() if r.status_code == 200 else None
+    except (httpx.HTTPError, ValueError):
+        return ""
+    if not isinstance(spec, dict) or not isinstance(spec.get("paths"), dict):
+        return ""
+    comps = (spec.get("components") or {}).get("schemas") or {}
+
+    def ref(s):
+        if isinstance(s, dict) and "$ref" in s:
+            return comps.get(str(s["$ref"]).rsplit("/", 1)[-1]) or {}
+        return s if isinstance(s, dict) else {}
+
+    def fields(s):
+        s = ref(s)
+        req = set(s.get("required") or [])
+        out = []
+        for k, v in (s.get("properties") or {}).items():
+            v = ref(v) or v
+            ty = v.get("type") or ("enum" if v.get("enum") else "obj")
+            extra = "".join([f" {x}={v[x]}" for x in ("minLength", "maxLength", "minimum", "maximum", "format") if x in v] + ([f" enum={v['enum'][:6]}"] if v.get("enum") else []))
+            out.append(f"{k}{'*' if k in req else ''}:{ty}{extra}")
+        return ", ".join(out[:14])
+    lines = []
+    for path, ops in spec["paths"].items():
+        for m, o in (ops or {}).items():
+            if m.lower() not in ("get", "post", "put", "patch", "delete") or not isinstance(o, dict):
+                continue
+            ps = ", ".join(f"{x.get('name')}{'*' if x.get('required') else ''}({x.get('in')})" for x in (o.get("parameters") or []) if isinstance(x, dict))
+            body = ""
+            rb = (((o.get("requestBody") or {}).get("content") or {}).get("application/json") or {}).get("schema")
+            if rb:
+                body = fields(rb)
+            codes = ",".join(sorted(str(k) for k in (o.get("responses") or {}))[:6])
+            auth = " AUTH" if o.get("security") else ""
+            lines.append(f"{m.upper()} {path}{auth}" + (f" | params: {ps}" if ps else "") + (f" | body: {body}" if body else "") + f" | {codes}")
+    txt = "\n".join(lines)
+    return txt[:limit] + ("\n…(cut)" if len(txt) > limit else "")
+
+
 def test_headers(w: Path) -> dict:
     return {TEST_HEADER: test_token(w)}
 
@@ -1036,7 +1098,7 @@ def test_headers(w: Path) -> dict:
 MAX_TESTS = 150
 
 
-async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public", settings: dict | None = None, exec_fn=None, headers: dict | None = None) -> list[dict]:
+async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public", settings: dict | None = None, exec_fn=None, headers: dict | None = None, ignored: set | None = None) -> list[dict]:
     """Each test is a chain of requests with shared variables and cookies. mode: "local" (Docker on this PC, before a deploy) or "public"
     (the real site). settings = {"mutate": may tests that create data run, "cleanup": run each test's `cleanup` steps afterwards}.
     A test's `cleanup` steps run after it, pass or fail, so a test user that was created can be deleted again."""
@@ -1107,6 +1169,9 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
             out.append({"name": f"scenario: {name}", "ok": ok, "detail": detail, "level": "ok" if ok else "fail", "mutates": mutates,
                         "skipped": False, "cleanup": cl, "group": str(tc.get("group") or ""),
                         "covers": list(tc.get("covers") or [])[:12], "ms": round(total)})
+        out[-1]["tname"] = name
+        if ignored and name in ignored and not out[-1].get("skipped") and not out[-1]["ok"]:
+            out[-1]["ignored"] = True  # still run and shown, but it does not block a deploy
         if on_result:
             on_result(out[-1])
     if setup_ok and teardown_steps:
@@ -1135,9 +1200,10 @@ def exec_in(t: Target):
 
 def suite_record(rows: list[dict], target: str | None, base: str, mode: str) -> dict:
     ran = [r for r in rows if not r.get("skipped")]
-    return {"ok": all(r["ok"] for r in ran), "at": int(time.time() * 1000), "target": target, "base": base, "mode": mode,
+    return {"ok": all(r["ok"] or r.get("ignored") for r in ran), "at": int(time.time() * 1000), "target": target, "base": base, "mode": mode,
             "rows": [{"name": r["name"][10:] if str(r["name"]).startswith("scenario: ") else r["name"], "ok": bool(r["ok"]), "detail": str(r["detail"])[:900],
-                      "mutates": bool(r.get("mutates")), "skipped": bool(r.get("skipped")), "cleanup": r.get("cleanup", "")} for r in rows]}
+                      "mutates": bool(r.get("mutates")), "skipped": bool(r.get("skipped")), "cleanup": r.get("cleanup", ""),
+                      "ignored": bool(r.get("ignored")), "tname": r.get("tname", "")} for r in rows]}
 
 
 def record_suite(d: dict, mode: str, rec: dict) -> None:

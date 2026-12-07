@@ -19,7 +19,7 @@ from shared.client import ServiceError, activity, call, publish
 from shared.config import CLAUDE_MODEL_LIGHT as LIGHT, CLAUDE_MODEL_FAST as FAST, CLAUDE_MODEL_SMART as SMART, SPECS
 from shared.util import new_id, stamp
 
-from .prompts import (LOGIC_RULES, LOGIC_SCHEMA, DEVOPS_SCHEMA, blocks_help, header, analyze_prompt, build_prompt, devops_prompt, exec_prompt, extract_blocks, implement_plan_prompt,
+from .prompts import (TEST_SUPPORT, LOGIC_RULES, LOGIC_SCHEMA, DEVOPS_SCHEMA, blocks_help, header, analyze_prompt, build_prompt, devops_prompt, exec_prompt, extract_blocks, implement_plan_prompt,
                       implement_prompt, is_ro, logic_prompt, plan_prompt, spec_prompt)
 from . import deploy as D
 from . import hosting as H
@@ -336,14 +336,14 @@ async def oracle_run(run: Run, p: dict) -> None:
     await deploy_run(run, p, "oracle")
 
 
-async def predeploy_gate(run: Run, p: dict, w: Path, say, stopped, on_line) -> None:
+async def predeploy_gate(run: Run, p: dict, w: Path, say, stopped, on_line, force: bool = False) -> None:
     """Before anything goes to the server: start the project in Docker on THIS PC and run the saved tests there (data-creating tests allowed,
     their cleanup per the "local" run settings). A failure stops the deploy: nothing is sent. Skipped on the first deploy (no tests yet) and when
     the check is switched off in DevOps → Tests."""
     pid = p["id"]
     ts = DT.test_settings(w)
     suite = DT.suite_cfg(w)
-    if not ts["preDeploy"] or not suite or not (w / "docker-compose.yml").exists():
+    if (not ts["preDeploy"] and not force) or not suite or not (w / "docker-compose.yml").exists():
         return
     n = len((suite.get("tests") or [])[:DT.MAX_TESTS])
     await say(f"pre-deploy check: starting the project in Docker on this PC and running {n} saved tests before anything goes to the server…")
@@ -380,7 +380,7 @@ async def predeploy_gate(run: Run, p: dict, w: Path, say, stopped, on_line) -> N
             done[0] += 1
             live("check", {"i": done[0] - 1, "check": {"name": row["name"], "ok": row["ok"], "detail": row["detail"], "level": row["level"]}})
             live("phase", {"text": f"pre-deploy tests: {done[0]}/{n}…"})
-        res = await DT.run_suite(base, suite, one, mode="local", settings=ts["local"], exec_fn=DT.exec_in(t), headers=DT.test_headers(w))
+        res = await DT.run_suite(base, suite, one, mode="local", settings=ts["local"], exec_fn=DT.exec_in(t), headers=DT.test_headers(w), ignored=DT.ignored_set(w))
     finally:
         ran = [r for r in res if not r.get("skipped")]
         await live.end({"ok": bool(res) and all(r["ok"] for r in ran), "counts": {"ok": sum(1 for r in ran if r["ok"]), "fail": sum(1 for r in ran if not r["ok"])}})
@@ -390,12 +390,13 @@ async def predeploy_gate(run: Run, p: dict, w: Path, say, stopped, on_line) -> N
     await set_suite_run(pid, "local", rec)
     await set_deploy(pid, "suite", DT.suite_info(w, (p.get("board") or {}).get("endpoints")))  # groups and coverage for the Tests tab
     ran_ = [r for r in rec["rows"] if not r["skipped"]]
-    await set_deploy(pid, "preDeploy", {"ok": rec["ok"], "passed": sum(1 for r in ran_ if r["ok"]), "ran": len(ran_), "skipped": len(rec["rows"]) - len(ran_)})
-    bad = [r for r in rec["rows"] if not r["ok"]]
+    bad = [r for r in rec["rows"] if not r["ok"] and not r.get("ignored")]
+    await set_deploy(pid, "preDeploy", {"ok": rec["ok"], "passed": sum(1 for r in ran_ if r["ok"] or r.get("ignored")), "ran": len(ran_), "skipped": len(rec["rows"]) - len(ran_),
+                                       "ignored": sum(1 for r in ran_ if r.get("ignored")), "failed": [r.get("tname") or r["name"] for r in bad][:40], "at": int(time.time() * 1000)})
     if bad:
         raise ClaudeError(f"Pre-deploy tests failed on this PC ({len(bad)} of {len(res)}), so nothing was sent to the server:\n" +
                           "\n".join(f"✗ {r['name']}: {r['detail'].splitlines()[0]}" for r in bad[:6]) +
-                          "\n\nFix the problem, then deploy again (or switch the check off in DevOps → Tests).")
+                          "\n\nPress “Fix all with Claude” or “Ignore” in DevOps → Deploy, then deploy again.")
     nsk = len(rec["rows"]) - len(ran_)
     await say(f"pre-deploy tests passed on this PC ({len(ran_)} ran) — deploying to the server")
     await message(pid, "assistant", f"✓ Tests before deploy passed on this PC (Docker): {len(ran_)}/{len(ran_)}" + (f", {nsk} skipped by your run settings" if nsk else "") +
@@ -443,7 +444,7 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
         w = t.w
         DT.ensure_docs(p, w)
         await say(f"deploy files go to the project folder: {w}")
-    DT.test_token(w)
+        DT.test_token(w)
         if not local:
             await predeploy_gate(run, p, w, say, stopped, on_line)
         if not local and DT.load(w).get("backupBeforeDeploy", True) and (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}).get("ok"):
@@ -674,7 +675,7 @@ async def suite_run(run: Run, p: dict, target: str | None) -> None:
     rep = None
     try:
         mode = "public" if target == "oracle" else "local"
-        res = await DT.run_suite(base, suite, one, mode=mode, settings=DT.test_settings(t.w)[mode], exec_fn=DT.exec_in(t), headers=DT.test_headers(t.w))
+        res = await DT.run_suite(base, suite, one, mode=mode, settings=DT.test_settings(t.w)[mode], exec_fn=DT.exec_in(t), headers=DT.test_headers(t.w), ignored=DT.ignored_set(t.w))
         ran = [r for r in res if not r.get("skipped")]
         good = sum(1 for r in ran if r["ok"])
         rep = {"ok": good == len(ran), "counts": {"ok": good, "fail": len(ran) - good, "warn": 0, "skip": len(res) - len(ran)}}
@@ -683,7 +684,7 @@ async def suite_run(run: Run, p: dict, target: str | None) -> None:
     last = DT.suite_record(res, target, base, mode)
     await set_suite_run(pid, mode, last)
     await set_deploy(pid, "suite", DT.suite_info(t.w, (p.get("board") or {}).get("endpoints")))
-    bad = [r for r in last["rows"] if not r["ok"]]
+    bad = [r for r in last["rows"] if not r["ok"] and not r.get("ignored")]
     nskip = sum(1 for r in last["rows"] if r.get("skipped"))
     await message(pid, "assistant", f"Saved tests on {where} ({'public site' if mode == 'public' else 'this PC'}): {'all passed ✓' if rep['ok'] else 'FAILED ✗'} — "
                   f"{len(ran) - len(bad)}/{len(ran)} passed" + (f", {nskip} skipped" if nskip else "") + "."
@@ -710,9 +711,18 @@ async def tests_write_run(run: Run, p: dict) -> None:
                     for e in (p.get("board") or {}).get("endpoints") or [])
     prompt = (QA_PROMPT.replace("@TITLE@", p["title"]).replace("@TARGET@", DT.TITLES[target]).replace("@DESC@", t.describe())
               .replace("@DIR@", str(t.w)).replace("@HELP@", DT.TESTS_HELP).replace("@EPS@", eps or "(none - find the routes in the code)"))
+    base_ = ""
+    try:
+        rows_ = DT.parse_json_lines((await t.compose(None, "ps", "-a", "--format", "json", timeout=90))[1])
+        pp = DT.published_ports(rows_)
+        base_ = DT.suite_base(t, t.port if t.port in pp else (pp[0] if pp else None))
+    except Exception:  # noqa: BLE001 — the digest is only a shortcut for Claude
+        pass
+    api_ = (await DT.openapi_digest(base_, DT.test_headers(t.w))) if base_ else ""
+    prompt = prompt.replace("@OPENAPI@", api_ or "(the site has no /openapi.json: read the routes in the code)")
     DT.test_token(t.w)  # the secret that lets the tests past the rate limiter (also written to the deploy .env)
     res = await run_claude(run, p, prompt, "tools", model=FAST, session=False, cwd=str(t.w), tools=DT.CLAUDE_TOOLS,
-                           env=DT.tool_env(pid, target), add_dirs=[str(t.w.parent.parent)])
+                           env=DT.tool_env(pid, target), add_dirs=[str(t.w.parent.parent)], max_turns=120)
     display, _, _, _ = extract_blocks(res)
     info = DT.suite_info(t.w, (p.get("board") or {}).get("endpoints"))
     await set_deploy(pid, "suite", info)
@@ -732,6 +742,40 @@ async def tests_write_run(run: Run, p: dict) -> None:
                   f"{info['count']} tests saved (.immersa_cache/deploy/tests.json). From now on “Run tests” runs them without Claude.\n"
                   f"First run: {'passed ✓' if rep['ok'] else 'FAILED ✗'} — ✓ {n.get('ok', 0)} · ⚠ {n.get('warn', 0)} · ✗ {n.get('fail', 0)}.",
                   {"test": target}, run)
+
+
+async def fixtests_run(run: Run, p: dict, text: str) -> None:
+    """The pre-deploy tests failed on this PC: Claude fixes the project (or a wrong test), then the tests are run again on this PC."""
+    pid = p["id"]
+    w = DT.target_of(p, "local").w
+    d = ((p.get("meta") or {}).get("deploy") or {})
+    last = ((d.get("suiteRuns") or {}).get("local") or {})
+    only = {x for x in (text or "").split("\n") if x.strip()}
+    bad = [r for r in last.get("rows") or [] if not r.get("ok") and not r.get("ignored") and not r.get("skipped")
+           and (not only or (r.get("tname") or r["name"]) in only)]
+    if not bad:
+        raise ClaudeError("There are no failed tests to fix. Run the tests on this PC first.")
+    await message(pid, "user", f"Fix {len(bad)} failed test(s)")
+    cov = {str(t_.get("name")): t_.get("covers") or [] for t_ in DT.suite_cfg(w).get("tests") or []}
+    items = "\n".join(f"- {r.get('tname') or r['name']} [covers: {', '.join(cov.get(r.get('tname') or r['name']) or []) or '-'}]\n    " +
+                      "\n    ".join(str(r["detail"]).splitlines()[:6])[:900] for r in bad[:25])
+    prompt = (f"{header(p)}\n\nThe saved HTTP tests failed against the project running in Docker on this PC. Make them pass the RIGHT way.\n"
+              f"Tests: {w / DT.SUITE_FILE}\nFailed ({len(bad)}):\n{items}\n\n"
+              "For each failure decide first (read only the code of that endpoint, use Grep):\n"
+              "  - a REAL DEFECT in the project (wrong status, 500 on bad input, data of another user readable, missing check): fix the project code;\n"
+              "  - a WRONG TEST (wrong path/field/status that the API really never promised): fix only that test in tests.json with Edit.\n"
+              "Never weaken a test just to turn it green, never delete a test, never touch other tests. A 429 means the rate limiter has no test switch: "
+              f"{TEST_SUPPORT}\n"
+              "No need to run or deploy anything: Immersa rebuilds the project and re-runs the tests right after you. Final answer: one line per failure (what was wrong, what you changed), max 8 lines.")
+    res = await run_claude(run, p, prompt, "edit", model=FAST, session=False, env=_chat_env(p), max_turns=60)
+    display, _, _, _ = extract_blocks(res)
+    await message(pid, "assistant", (display or "Done.") + "\n\nNow rebuilding the project on this PC and re-running the tests…", {"test": "local"}, run)
+    try:
+        await predeploy_gate(run, p, w, lambda t_: activity(pid, "fixtests", "info", t_), lambda: run.stopped, lambda l_: None, force=True)
+    except ClaudeError as e:
+        await message(pid, "assistant", f"Still failing after the fix:\n{e}\n\nPress “Fix all with Claude” again or “Ignore”.", {"test": "local"}, run)
+        return
+    await message(pid, "assistant", "✓ Everything passes on this PC now. You can deploy.", {"test": "local"}, run)
 
 
 async def cloud_run(run: Run, p: dict, pl: dict) -> None:
@@ -916,6 +960,8 @@ async def execute(run: Run, b: "RunIn") -> None:
             await test_run(run, p, b.text if b.text in ("local", "oracle") else "oracle")
         elif kind == "suite":
             await suite_run(run, p, b.text)
+        elif kind == "fixtests":
+            await fixtests_run(run, p, b.text)
         elif kind == "cloud":
             m = p.get("meta") or {}
             docker = (m.get("deploy") or {}).get("docker") or {}
@@ -1017,7 +1063,7 @@ class RunIn(BaseModel):
 
 TITLES = {"chat": "Claude is planning", "approve": "Running the plan", "spec": "Writing the spec", "implement": "Preparing an implementation plan",
           "analyze": "Scanning the imported project", "analyze_ai": "Deep analysis of the imported project", "deploy": "Deploying containers", "docker": "Deploying containers",
-          "cloud": "Choosing clouds", "oracle": "Deploying to your server", "test": "Testing the deployment", "tests": "Claude is writing tests", "suite": "Running the saved tests", "logic": "Mapping the code logic", "devops": "Pricing hosting"}
+          "cloud": "Choosing clouds", "oracle": "Deploying to your server", "test": "Testing the deployment", "tests": "Claude is writing tests", "suite": "Running the saved tests", "fixtests": "Claude is fixing failed tests", "logic": "Mapping the code logic", "devops": "Pricing hosting"}
 
 
 def deploy_block(p: dict, kind: str = "docker") -> str | None:
@@ -1399,6 +1445,37 @@ class TestSettingsIn(BaseModel):
     preDeploy: bool | None = None
     local: dict | None = None
     public: dict | None = None
+
+
+class IgnoreIn(BaseModel):
+    names: list[str]
+    on: bool = True
+
+
+@app.post("/deploy/{pid}/tests-ignore")
+async def tests_ignore(pid: str, b: IgnoreIn):
+    p = await project(pid)
+    w = DT.target_of(p, "local").w
+    w.mkdir(parents=True, exist_ok=True)
+    cur = DT.set_ignored(w, b.names, b.on)
+    await set_deploy(pid, "ignored", cur)
+    # the last results are re-marked so the pre-deploy card and the table update at once
+    d = ((p.get("meta") or {}).get("deploy") or {})
+    runs = dict(d.get("suiteRuns") or {})
+    if runs.get("local"):
+        loc = dict(runs["local"])
+        rows = [{**r, "ignored": (r.get("tname") or r["name"]) in cur and not r.get("ok") and not r.get("skipped")} for r in loc.get("rows") or []]
+        ran = [r for r in rows if not r.get("skipped")]
+        loc.update(rows=rows, ok=all(r["ok"] or r.get("ignored") for r in ran))
+        runs["local"] = loc
+        await set_deploy(pid, "suiteRuns", runs)
+        pre = dict(d.get("preDeploy") or {})
+        if pre:
+            bad = [r for r in rows if not r.get("ok") and not r.get("ignored") and not r.get("skipped")]
+            pre.update(ok=not bad, failed=[r.get("tname") or r["name"] for r in bad][:40], ignored=sum(1 for r in ran if r.get("ignored")),
+                       passed=sum(1 for r in ran if r["ok"] or r.get("ignored")))
+            await set_deploy(pid, "preDeploy", pre)
+    return {"ignored": cur}
 
 
 @app.get("/deploy/{pid}/test-settings")

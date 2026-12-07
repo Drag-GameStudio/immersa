@@ -27,7 +27,8 @@ Write black-box HTTP scenario tests into tests.json. They will be run later by a
 A failing test must mean a real defect. A passing suite must mean the product really works. Flaky, order-dependent, status-code-only tests are worthless.
 
 STEP 1 - DISCOVER (do not guess; read the code and ask the running site)
-  1. immersa-devops http /openapi.json  (also /docs, /api/docs, /swagger.json): if an OpenAPI schema exists, it is the contract: use its paths, required fields, enums and response schemas.
+  1. The OpenAPI contract of the running site is already below (fields marked * are required, AUTH = needs sign-in). Do NOT fetch /openapi.json again.
+@OPENAPI@
   2. Read the routers/controllers, request models/validators, auth (JWT / session cookie / API key), roles and permissions, ownership rules (who may read/change which record), error handlers.
   3. Read docker-compose.yml and the settings for the database service, DB user and table names (you need them only for "exec" cleanup when the app has no delete endpoint).
   4. immersa-devops http <path> for a few real responses, to see the real shape (field names, types, status codes, error format).

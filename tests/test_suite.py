@@ -27,6 +27,10 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/":
             return self._send(200, {"html": "<html>"})
+        if self.path == "/openapi.json":
+            return self._send(200, {"paths": {"/items": {"post": {"security": [{"b": []}], "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Item"}}}},
+                                                          "responses": {"201": {}, "422": {}}}}},
+                                    "components": {"schemas": {"Item": {"required": ["name"], "properties": {"name": {"type": "string", "maxLength": 50}, "qty": {"type": "integer"}}}}}})
         if self.path == "/hdr":
             return self._send(200, {"token": self.headers.get("X-Immersa-Test", "")})
         if self.path == "/leak":
@@ -266,6 +270,32 @@ class Suite(unittest.TestCase):
         self.assertEqual(s["tests"][2]["steps"][0]["method"], "POST")
         self.assertEqual(s["tests"][0]["covers"], ["GET /me"])
         self.assertEqual(DT.suite_info(w)["count"], 4)
+
+    def test_ignored_tests_still_run_but_do_not_fail_the_suite(self):
+        suite = {"tests": [{"name": "good", "steps": [{"path": "/"}]}, {"name": "bad one", "steps": [{"path": "/nope", "expect": 200}]}]}
+        res = asyncio.run(DT.run_suite(self.base, suite, ignored={"bad one"}))
+        self.assertEqual([(r["ok"], bool(r.get("ignored"))) for r in res], [(True, False), (False, True)])
+        rec = DT.suite_record(res, "local", self.base, "local")
+        self.assertTrue(rec["ok"])
+        self.assertEqual(rec["rows"][1]["tname"], "bad one")
+        self.assertTrue(rec["rows"][1]["ignored"])
+        res2 = asyncio.run(DT.run_suite(self.base, suite))
+        self.assertFalse(DT.suite_record(res2, "local", self.base, "local")["ok"])
+
+    def test_ignore_list_roundtrip(self):
+        w = Path(tempfile.mkdtemp())
+        DT.set_ignored(w, ["a", "b"], True)
+        DT.set_ignored(w, ["a"], True)
+        self.assertEqual(DT.ignored_set(w), {"a", "b"})
+        DT.set_ignored(w, ["a"], False)
+        self.assertEqual(DT.ignored_set(w), {"b"})
+
+    def test_openapi_digest_is_compact_and_has_the_contract(self):
+        txt = asyncio.run(DT.openapi_digest(self.base))
+        self.assertIn("POST /items AUTH", txt)
+        self.assertIn("name*:string maxLength=50", txt)
+        self.assertIn("qty:integer", txt)
+        self.assertIn("201,422", txt)
 
     def test_more_than_sixty_tests_are_run(self):
         res = self.run_suite({"tests": [{"name": f"t{i}", "steps": [{"path": "/"}]} for i in range(100)]})

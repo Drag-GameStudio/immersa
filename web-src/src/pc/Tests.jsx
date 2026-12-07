@@ -24,16 +24,31 @@ function Opt({ on, set, title, hint }) {
 
 const PLACES = [['local', 'This PC (Docker)', 'runs before every deploy'], ['public', 'Server (public site)', 'runs with the button, and after a deploy']];
 const rowOf = (run, name) => (run?.rows || []).find(r => r.name === name) || null;
-const col = r => (!r || r.skipped ? '#8b949e' : r.ok ? '#3fb950' : '#ff7b72');
-const Mark = ({ r }) => <b style={{ width: 92, textAlign: 'center', color: col(r) }} title={r?.skipped ? 'skipped' : r ? (r.ok ? 'passed' : 'failed') : 'not run yet'}>{!r ? '·' : r.skipped ? '–' : r.ok ? '✓' : '✗'}</b>;
+const col = r => (!r || r.skipped ? '#8b949e' : r.ok ? '#3fb950' : r.ignored ? '#d29922' : '#ff7b72');
+const Mark = ({ r }) => <b style={{ width: 92, textAlign: 'center', color: col(r) }} title={r?.skipped ? 'skipped' : r ? (r.ok ? 'passed' : r.ignored ? 'failed, but ignored by you' : 'failed') : 'not run yet'}>{!r ? '·' : r.skipped ? '–' : r.ok ? '✓' : r.ignored ? '~' : '✗'}</b>;
 const cleanupNote = (a, b) => {
   const c = [a, b].filter(Boolean).map(r => r.cleanup);
   return c.some(x => x?.startsWith('failed')) ? ' · ⚠ cleanup failed' : c.includes('done') ? ' · removed afterwards' : c.includes('off') ? ' · not removed (cleanup off)' : '';
 };
 
-function PlaceCard({ mode, title, sub, run, live }) {
-  const rows = run?.rows || [], ran = rows.filter(r => !r.skipped), okN = ran.filter(r => r.ok).length;
-  const bad = ran.filter(r => !r.ok);
+// Shown when tests failed on this PC: let Claude fix them, or stop them from blocking the deploy.
+function FixBar({ names, toast }) {
+  const [wait, setWait] = useState(false);
+  if (!names?.length) return null;
+  const go = f => { setWait(true); f().catch(e => toast('Tests', e.message, '#ff7b72')).finally(() => setWait(false)); };
+  return (
+    <div className="row" style={{ marginTop: 8, gap: 8, flexWrap: 'wrap' }}>
+      <button className="primary-btn" disabled={wait || !!state.busy} onClick={() => go(() => C.fixTests(names))}
+        title="Claude reads the failures, fixes the project (or a wrong test), then the project is rebuilt here and the tests run again">Fix all with Claude ({names.length})</button>
+      <button className="ghost-btn" disabled={wait} onClick={() => go(() => C.ignoreTests(names, true))}
+        title="These tests still run and stay visible, but a failure no longer stops a deploy. You can bring them back below.">Ignore ({names.length})</button>
+    </div>
+  );
+}
+
+function PlaceCard({ mode, title, sub, run, live, toast }) {
+  const rows = run?.rows || [], ran = rows.filter(r => !r.skipped), okN = ran.filter(r => r.ok || r.ignored).length;
+  const bad = ran.filter(r => !r.ok && !r.ignored), nIgn = ran.filter(r => r.ignored).length;
   return (
     <div className="sv-card" style={{ flex: '1 1 300px', padding: 10 }}>
       <div className="row"><b>{title}</b><span className="muted small">{sub}</span></div>
@@ -46,12 +61,13 @@ function PlaceCard({ mode, title, sub, run, live }) {
         <>
           <div className="row" style={{ marginTop: 4 }}>
             <span className={'lt-state ' + (run.ok ? 'done' : 'error')}>{run.ok ? 'all passed' : `${bad.length} failed`}</span>
-            <span className="muted small">{okN}/{ran.length} ran{rows.length > ran.length ? ` · ${rows.length - ran.length} skipped` : ''} · {ago(run.at)}</span>
+            <span className="muted small">{okN}/{ran.length} ran{nIgn ? ` · ${nIgn} ignored` : ''}{rows.length > ran.length ? ` · ${rows.length - ran.length} skipped` : ''} · {ago(run.at)}</span>
           </div>
           {run.history?.length > 1 && <div style={{ display: 'flex', gap: 2, marginTop: 6 }} title="Last runs, oldest first">
             {run.history.map((h, i) => <i key={i} style={{ width: 10, height: 10, borderRadius: 2, background: h.ok ? '#3fb950' : '#ff7b72', opacity: 0.35 + 0.65 * ((i + 1) / run.history.length) }} title={`${h.passed}/${h.ran} · ${ago(h.at)}`} />)}
           </div>}
           {bad.slice(0, 3).map((r, i) => <div key={i} className="small" style={{ color: '#ff7b72', marginTop: 3 }}>✗ {r.name.replace(/^[a-z]+:\s*/i, '')}: {String(r.detail).split('\n')[0].slice(0, 110)}</div>)}
+          {mode === 'local' && <FixBar names={bad.map(r => r.tname || r.name)} toast={toast} />}
         </>
       )}
     </div>
@@ -61,6 +77,7 @@ function PlaceCard({ mode, title, sub, run, live }) {
 // A small card for the Deploy tab: the check that runs on this PC before a deploy to a server, live and the last result.
 export function PreDeployCard({ goTests }) {
   useCoreEvents('project', 'testLive');
+  const { toast } = useUi();
   const dep = ((state.project || {}).meta || {}).deploy || {};
   const live = state.testLive && !state.testLive.ended && state.testLive.target === 'local' ? state.testLive : null;
   const pre = dep.preDeploy;
@@ -79,7 +96,12 @@ export function PreDeployCard({ goTests }) {
       </> : (
         <div className="small" style={{ marginTop: 4 }}>
           <b style={{ color: pre.ok ? '#3fb950' : '#ff7b72' }}>{pre.ok ? '✓ passed' : '✗ failed'}</b>
-          <span className="muted"> · {pre.passed}/{pre.ran} tests{pre.skipped ? ` (${pre.skipped} skipped)` : ''} · {ago(pre.at)}{pre.ok ? '' : ' · nothing was sent to the server'}</span>
+          <span className="muted"> · {pre.passed}/{pre.ran} tests{pre.skipped ? ` (${pre.skipped} skipped)` : ''} · {ago(pre.at)}{pre.ignored ? ` · ${pre.ignored} ignored` : ''}{pre.ok ? '' : ' · nothing was sent to the server'}</span>
+          {!pre.ok && pre.failed?.length > 0 && <>
+            {pre.failed.slice(0, 3).map((n, i) => <div key={i} className="small" style={{ color: '#ff7b72', marginTop: 2 }}>✗ {String(n).replace(/^[a-z]+:\s*/i, '')}</div>)}
+            {pre.failed.length > 3 && <div className="muted small">…and {pre.failed.length - 3} more</div>}
+            <FixBar names={pre.failed} toast={toast} />
+          </>}
         </div>
       )}
     </div>
@@ -137,7 +159,7 @@ export function TestsPanel() {
       )}
 
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', margin: '10px 0' }}>
-        {PLACES.map(([m, title, sub]) => <PlaceCard key={m} mode={m} title={title} sub={sub} run={runs[m]} live={live && ((m === 'local') === (live.target === 'local')) ? live : null} />)}
+        {PLACES.map(([m, title, sub]) => <PlaceCard key={m} mode={m} title={title} sub={sub} toast={toast} run={runs[m]} live={live && ((m === 'local') === (live.target === 'local')) ? live : null} />)}
       </div>
 
       {count > 0 && (
@@ -167,6 +189,10 @@ export function TestsPanel() {
           })}
           {(suite.count || 0) > (suite.names || []).length && <span className="muted small">…and {suite.count - suite.names.length} more</span>}
         </div>
+      )}
+
+      {(dep.ignored || []).length > 0 && (
+        <div className="muted small" style={{ margin: '8px 0' }}>Ignored (a failure does not block a deploy): {(dep.ignored || []).map((n, i) => <span key={i} style={{ marginRight: 8 }}>{String(n).replace(/^[a-z]+:\s*/i, '')} <a href="#" onClick={e => { e.preventDefault(); C.ignoreTests([n], false).catch(fail); }}>bring back</a></span>)}</div>
       )}
 
       <h4 style={{ margin: '16px 0 4px' }}>When the tests run</h4>

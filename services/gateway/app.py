@@ -249,6 +249,17 @@ async def run_saved_suite(pid: str, target: str):
     return await call("agent", "POST", "/runs", json={"pid": pid, "kind": "suite", "text": target})
 
 
+@app.post("/api/p/{pid}/tests/ignore")
+async def ignore_tests(pid: str, b: dict):
+    return await call("agent", "POST", f"/deploy/{pid}/tests-ignore", json={"names": [str(x) for x in b.get("names") or []][:200], "on": bool(b.get("on", True))}, timeout=15)
+
+
+@app.post("/api/p/{pid}/tests/fix")
+async def fix_tests(pid: str, b: dict):
+    """Claude fixes the failed tests on this PC (all of them, or only the named ones), then the tests run again."""
+    return await call("agent", "POST", "/runs", json={"pid": pid, "kind": "fixtests", "text": "\n".join(str(x) for x in (b.get("names") or [])[:60])})
+
+
 @app.get("/api/catalog")
 async def catalog():
     return await call("agent", "GET", "/catalog", timeout=10)
