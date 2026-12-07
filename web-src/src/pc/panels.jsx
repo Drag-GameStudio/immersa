@@ -50,7 +50,7 @@ const CHATS = {
 };
 
 /** Which chat this is: just a label, the chat follows the app's tab. */
-const ChatLabel = ({ ch }) => <span title="This chat follows the tab you are on">Claude · {CHATS[ch].name}</span>;
+const ChatLabel = ({ ch }) => <span title="This chat follows the tab you are on" style={{ color: '#2f81f7', fontWeight: 600 }}>{CHATS[ch].name}</span>;
 
 export function ChatPanel({ dock }) {
   useCoreEvents('project', 'chat', 'busy', 'rec', 'world', 'devTab');
