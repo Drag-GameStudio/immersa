@@ -66,22 +66,41 @@ class Finding(unittest.TestCase):
 
 class Booting(unittest.TestCase):
     def test_already_running(self):
-        with mock.patch.object(DB, "engine_ready", return_value=True), mock.patch.object(DB.subprocess, "Popen") as p:
+        with mock.patch.object(DB, "probe", return_value=(True, "engine 27.0")), mock.patch.object(DB.subprocess, "Popen") as p:
             self.assertEqual(DB.boot(), "ready")
             p.assert_not_called()
 
     def test_stopped_engine_starts_desktop_even_if_the_cli_is_not_on_path(self):
         app = Path(tempfile.mkdtemp()) / "Docker Desktop.exe"
-        with mock.patch.object(DB, "engine_ready", return_value=False), mock.patch.object(DB, "desktop_exe", return_value=app), \
+        with mock.patch.object(DB, "probe", return_value=(False, "error during connect")), mock.patch.object(DB, "desktop_exe", return_value=app), \
                 mock.patch.object(DB, "docker_exe", return_value=None), mock.patch.object(DB.subprocess, "Popen") as p:
             self.assertEqual(DB.boot(), "starting")
             self.assertEqual(p.call_args[0][0], [str(app)])
 
     def test_not_installed(self):
-        with mock.patch.object(DB, "engine_ready", return_value=False), mock.patch.object(DB, "desktop_exe", return_value=None), \
+        with mock.patch.object(DB, "probe", return_value=(False, "x")), mock.patch.object(DB, "desktop_exe", return_value=None), \
                 mock.patch.object(DB, "IS_WIN", True), mock.patch.object(DB.subprocess, "Popen") as p:
             self.assertEqual(DB.boot(), "missing")
             p.assert_not_called()
+
+    def run_probe(self, rc, out=b"", err=b""):
+        r = mock.Mock(returncode=rc, stdout=out, stderr=err)
+        with mock.patch.object(DB, "docker_exe", return_value="docker"), mock.patch.object(DB.subprocess, "run", return_value=r):
+            return DB.probe(1)
+
+    def test_exit_code_zero_without_a_version_is_NOT_a_running_engine(self):
+        # `docker info --format ...` printed nothing and exited 0 while Docker Desktop was off - Immersa believed the engine was up and never started it
+        self.assertFalse(self.run_probe(0, b"")[0])
+        self.assertFalse(self.run_probe(0, b"<no value>\n")[0])
+        self.assertFalse(self.run_probe(1, b"", b"error during connect: the system cannot find the file\n")[0])
+        ok, seen = self.run_probe(0, b"27.3.1\n")
+        self.assertTrue(ok)
+        self.assertIn("27.3.1", seen)
+
+    def test_probe_reports_why(self):
+        self.assertIn("cannot find", self.run_probe(1, b"", b"line1\nerror during connect: cannot find the file\n")[1])
+        with mock.patch.object(DB, "docker_exe", return_value=None):
+            self.assertEqual(DB.probe(1), (False, "docker.exe not found"))
 
     def test_engine_timeout_counts_as_not_ready(self):
         with mock.patch.object(DB, "docker_exe", return_value="docker"), \

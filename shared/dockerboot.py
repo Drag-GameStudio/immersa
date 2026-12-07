@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 IS_WIN = sys.platform == "win32"
+LAST_PROBE = [""]  # what the last check saw (shown in the start log: "why does Immersa think Docker is (not) running")
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -51,14 +52,26 @@ def desktop_exe() -> Path | None:
     return next((r / "Docker" / "Docker" / "Docker Desktop.exe" for r in _roots() if (r / "Docker" / "Docker" / "Docker Desktop.exe").exists()), None)
 
 
-def engine_ready(timeout: float = 20) -> bool:
+def probe(timeout: float = 20) -> tuple[bool, str]:
+    """Does the ENGINE answer (not just the CLI)? `docker info --format ...` can exit with 0 and print nothing when the engine is down, so the exit code alone
+    is not trusted: the engine must also return its version. -> (ready, what was seen)."""
     exe = docker_exe()
     if not exe:
-        return False
+        return False, "docker.exe not found"
     try:
-        return subprocess.run([exe, "info", "--format", "{{.ServerVersion}}"], capture_output=True, timeout=timeout, creationflags=NOWIN).returncode == 0
-    except (OSError, subprocess.SubprocessError):  # includes a timeout: a half-started engine does not answer
-        return False
+        r = subprocess.run([exe, "version", "--format", "{{.Server.Version}}"], capture_output=True, timeout=timeout, creationflags=NOWIN)
+    except subprocess.TimeoutExpired:
+        return False, "no answer from the engine (timeout)"
+    except OSError as e:
+        return False, f"cannot run docker: {e}"
+    ver = (r.stdout or b"").decode("utf-8", "replace").strip()
+    if r.returncode == 0 and ver and ver != "<no value>":
+        return True, "engine " + ver
+    return False, ((r.stderr or b"").decode("utf-8", "replace").strip().splitlines() or ["the engine is not running"])[-1][:160]
+
+
+def engine_ready(timeout: float = 20) -> bool:
+    return probe(timeout)[0]
 
 
 def state() -> str:
@@ -70,7 +83,9 @@ def state() -> str:
 
 def boot() -> str:
     """Start Docker Desktop without waiting when the engine does not answer. -> ready | starting | missing | failed (installed but could not be started)."""
-    if engine_ready(12):
+    ok, seen = probe(12)
+    LAST_PROBE[0] = seen
+    if ok:
         return "ready"
     app = desktop_exe()
     if not app:

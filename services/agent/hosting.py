@@ -213,8 +213,7 @@ async def docker_ready() -> bool:
     exe = docker_exe()
     if not exe:
         return False
-    code, _ = await sh(None, [exe, "info", "--format", "{{.ServerVersion}}"], DATA, timeout=30)
-    return code == 0
+    return await asyncio.to_thread(DB.engine_ready, 30)  # the engine must return its version: the exit code of `docker info` alone can lie
 
 
 async def ensure_docker(say, stopped) -> None:
