@@ -1,0 +1,232 @@
+"""The main chat as a real Claude Code conversation: one live `claude` process per project.
+
+The old chat started a new `claude -p` process for every message and rebuilt the conversation around it (plan mode, approval cards, a prompt assembled from the
+database). Here the conversation is native: the process stays alive between messages, so the history, the prompt cache, the slash commands (/compact, /cost,
+/context …) and the tools behave exactly as in a normal Claude Code chat. Immersa only stands around it:
+  • before a message goes in, it intercepts it and adds what lives in the database: the rules + the project header + recent chat (only when the session is new),
+    the architecture / logic / pricing (only when they changed since the previous message);
+  • after the answer, it saves it to the chat of the project and applies stack-json / logic-json / devops-json blocks to the board;
+  • the session id is saved in the project, so the same conversation continues after a restart (`--resume`); "New chat" ends it."""
+from __future__ import annotations
+
+import asyncio
+import atexit
+import json
+import os
+import subprocess
+import threading
+import time
+from dataclasses import dataclass, field
+
+from shared.client import activity, call
+from shared.config import CLAUDE_CMD, CLAUDE_EXTRA, LOGS, SESSION_RESET_TOKENS
+from shared.util import stamp
+from shared.winpath import claude_exe
+
+from . import economy as EC
+from . import runner as R
+
+IDLE_SECONDS = int(os.getenv("NATIVE_IDLE_SECONDS", "3600"))  # a quiet process is closed after this (the conversation stays in Claude's session file)
+NATIVE_ON = os.getenv("IMMERSA_NATIVE_CHAT", "1").strip().lower() not in ("0", "false", "no")
+
+
+@dataclass
+class Live:
+    pid: str
+    proc: subprocess.Popen
+    q: asyncio.Queue
+    mode: str
+    sid: str = ""
+    last: float = field(default_factory=time.time)
+    log: object = None
+
+    def alive(self) -> bool:
+        return self.proc.poll() is None
+
+
+SESSIONS: dict[str, Live] = {}
+
+
+def close(pid: str) -> None:
+    """Ends the live process of a project (New chat, a stopped run, idle). The conversation itself stays in Claude's session file."""
+    lv = SESSIONS.pop(pid, None)
+    if not lv:
+        return
+    try:
+        lv.proc.stdin.close()
+    except OSError:
+        pass
+    R.kill_tree(lv.proc)
+    try:
+        lv.log and lv.log.close()
+    except OSError:
+        pass
+
+
+def close_all() -> None:
+    for pid in list(SESSIONS):
+        close(pid)
+
+
+atexit.register(close_all)  # Immersa quits: no orphan Claude processes
+
+
+def reap(now: float | None = None) -> list[str]:
+    now = now or time.time()
+    gone = [pid for pid, lv in SESSIONS.items() if not lv.alive() or now - lv.last > IDLE_SECONDS]
+    for pid in gone:
+        close(pid)
+    return gone
+
+
+def user_line(text: str) -> bytes:
+    return (json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text}]}}, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def outgoing(text: str, *, fresh: bool, rules: str, world: str, recent: str) -> str:
+    """What is really sent. A slash command goes through untouched (it is Claude Code's own); anything else gets the database context in front."""
+    if text.lstrip().startswith("/"):
+        return text.strip()
+    head = []
+    if fresh and rules:
+        head.append(rules)
+    if world:
+        head.append(world)
+    if recent:
+        head.append(recent.strip())
+    return ("\n\n".join(head) + "\n\nUser message:\n" if head else "") + text
+
+
+def spawn(p: dict, mode: str, model: str | None, loop: asyncio.AbstractEventLoop) -> Live:
+    exe = claude_exe(CLAUDE_CMD)
+    sid = p.get("sessionId")
+    args = [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+            *(["--resume", sid] if sid else []), *R.perm_args(mode), *R.lean_args(mode, None, exe), *(["--model", model] if model else []), *CLAUDE_EXTRA]
+    proc = subprocess.Popen(args, cwd=p["workDir"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            env={**os.environ, "PYTHONIOENCODING": "utf-8"}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    q: asyncio.Queue = asyncio.Queue()
+
+    def pump(stream, tag):
+        try:
+            for raw in iter(stream.readline, b""):
+                loop.call_soon_threadsafe(q.put_nowait, (tag, raw.decode("utf-8", "replace").rstrip("\r\n")))
+            loop.call_soon_threadsafe(q.put_nowait, (tag, None))
+        except RuntimeError:  # Immersa is shutting down: the loop is closed, nobody is listening any more
+            pass
+    for s, tag in ((proc.stdout, "out"), (proc.stderr, "err")):
+        threading.Thread(target=pump, args=(s, tag), daemon=True).start()
+    return Live(p["id"], proc, q, mode, sid or "", log=open(LOGS / f"{stamp()}-{p['id']}-native.log", "a", encoding="utf-8"))
+
+
+async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent: str, model: str | None = None) -> str:
+    """Sends one message into the live conversation of the project and returns the final answer."""
+    pid = run.pid
+    mode = "read" if (p.get("meta") or {}).get("readonly") else "edit"
+    reap()
+    lv = SESSIONS.get(pid)
+    if lv and (not lv.alive() or lv.mode != mode or (lv.sid and p.get("sessionId") != lv.sid)):
+        close(pid)  # the process died, the access changed, or the chat was reset ("New chat" / compacted): a new conversation
+        lv = None
+    fresh = lv is None and not p.get("sessionId")
+    if lv is None:
+        try:
+            lv = spawn(p, mode, model, asyncio.get_running_loop())
+        except OSError as e:
+            await activity(pid, run.kind, "error", f"Could not start Claude Code: {e}. Is it installed? Run `claude --version` in a terminal.")
+            raise R.ClaudeError("Claude Code did not start: " + str(e))
+        SESSIONS[pid] = lv
+        await activity(pid, run.kind, "info", "native chat: " + ("continuing the saved conversation" if p.get("sessionId") else "a new conversation"))
+    run.proc = lv.proc
+    while not lv.q.empty():  # nothing from an earlier answer may leak into this one
+        lv.q.get_nowait()
+    try:
+        lv.proc.stdin.write(user_line(outgoing(text, fresh=fresh, rules=rules, world=world, recent=recent)))
+        lv.proc.stdin.flush()
+    except OSError:
+        close(pid)
+        raise R.ClaudeError("Claude Code is not running — send the message again")
+    lv.last = time.time()
+
+    async def act(k: str, t: str):
+        t = t if len(t) <= 3000 else t[:3000] + " …"
+        lv.log.write(f"[{time.strftime('%H:%M:%S')}] {k}: {t}\n")
+        lv.log.flush()
+        await activity(pid, run.kind, k, t)
+    await act("start", "▶ " + run.title)
+    tool = {"name": "", "t": 0.0}
+    result, is_err = None, False
+    while result is None:
+        try:
+            tag, line = await asyncio.wait_for(lv.q.get(), 20)
+        except asyncio.TimeoutError:
+            waited = time.time() - tool["t"]
+            if tool["name"] and waited >= 40:
+                await act("info", f"⏳ {tool['name']} is still running ({int(waited)} s)")
+            continue
+        if line is None:  # the stream ended: the process died or was stopped
+            if tag == "out":
+                close(pid)
+                raise R.ClaudeError("Stopped" if run.stopped else "Claude Code stopped unexpectedly — send the message again (the conversation is kept)")
+            continue
+        if not line.strip():
+            continue
+        if tag == "err":
+            if "no conversation found" in line.lower():
+                await call("projects", "PATCH", f"/projects/{pid}", json={"clearSession": True})
+                close(pid)
+                raise R.ClaudeError("The saved conversation was not found — a new one starts with your next message")
+            await act("error", line[:400])
+            continue
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            await act("info", line[:400])
+            continue
+        sid = ev.get("session_id")
+        if sid and sid != lv.sid:
+            lv.sid = sid
+            await call("projects", "PATCH", f"/projects/{pid}", json={"sessionId": sid})
+        t = ev.get("type")
+        if t == "system" and ev.get("subtype") == "init":
+            run.usage["model"] = ev.get("model", "")
+        elif t == "assistant":
+            for c in (ev.get("message") or {}).get("content") or []:
+                ct = c.get("type")
+                if ct == "text" and c.get("text", "").strip():
+                    txt = c["text"].strip()
+                    for tag_ in ("```stack-json", "```logic-json", "```devops-json"):
+                        if tag_ in txt:
+                            txt = txt.split(tag_)[0].strip() + "\n[board update]"
+                    await act("text", txt)
+                elif ct == "tool_use":
+                    tool.update(name=c.get("name") or "tool", t=time.time())
+                    await act("tool", R.describe_tool(c, p["workDir"])[:300])
+                elif ct == "thinking":
+                    await act("think", "thinking…")
+        elif t == "user":
+            tool["name"] = ""
+            for c in (ev.get("message") or {}).get("content") or []:
+                if isinstance(c, dict) and c.get("type") == "tool_result" and c.get("is_error"):
+                    await act("error", "tool: " + R._text(c.get("content"))[:300])
+        elif t == "result":
+            result = ev.get("result") if isinstance(ev.get("result"), str) else ""
+            is_err = bool(ev.get("is_error")) or (ev.get("subtype") not in (None, "success"))
+            u = ev.get("usage") or {}
+            ctx = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+            run.usage.update({"in": ctx, "out": int(u.get("output_tokens") or 0), "cost": ev.get("total_cost_usd")})
+            if is_err:
+                await act("error", f"❌ {ev.get('subtype') or 'error'}: {result[:300]}")
+                if R.is_auth_error(result) and await asyncio.to_thread(R.open_claude_login):
+                    await act("info", "🔑 Claude is signed out — the sign-in window is open. Finish it in the browser, then ask again.")
+            else:
+                await act("done", f"✓ {run.title} — {round((ev.get('duration_ms') or 0) / 1000)} s")
+    lv.last = time.time()
+    EC.record(pid, run.kind, run.usage)  # the token meter sees native chat too
+    if run.usage.get("in"):
+        await R.set_ctx(pid, run.usage["in"])
+    if is_err:
+        raise R.ClaudeError(result[:300] or "error")
+    if run.usage.get("in", 0) > SESSION_RESET_TOKENS and not run.stopped:
+        close(pid)  # the existing compaction writes a summary and starts a fresh session; the live process must not hold the old one
+        await R.compact_session(run, p, lv.sid, model, p["workDir"])
+    return result

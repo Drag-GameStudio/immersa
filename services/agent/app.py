@@ -20,7 +20,7 @@ from shared.client import ServiceError, activity, call, publish
 from shared.config import CHEAP_FIRST, CLAUDE_MODEL_LIGHT as LIGHT, CLAUDE_MODEL_FAST as FAST, CLAUDE_MODEL_SMART as SMART, SPECS
 from shared.util import new_id, stamp
 
-from .prompts import (TEST_SUPPORT, LOGIC_RULES, LOGIC_SCHEMA, DEVOPS_SCHEMA, blocks_help, header, analyze_prompt, build_prompt, devops_prompt, exec_prompt, extract_blocks, implement_plan_prompt,
+from .prompts import (TEST_SUPPORT, LOGIC_RULES, LOGIC_SCHEMA, DEVOPS_SCHEMA, blocks_help, header, native_rules, world_ctx, analyze_prompt, build_prompt, devops_prompt, exec_prompt, extract_blocks, implement_plan_prompt,
                       implement_prompt, is_ro, logic_prompt, plan_prompt, spec_prompt)
 from .runner import CH, chan_of
 from . import deploy as D
@@ -47,6 +47,7 @@ from . import optimize as OP
 from . import scripted as SC
 from . import domains as DM
 from .runner import ClaudeError, Run, ask_readonly, kill_tree, run_claude, running, set_busy
+from . import native as NT
 
 app = make_app("agent")
 
@@ -1141,6 +1142,20 @@ async def execute(run: Run, b: "RunIn") -> None:
             if paths:
                 ask += ("\n\n[The user attached " + str(len(paths)) + " photo(s). Open each with the Read tool and look at it before answering:\n"
                         + "\n".join("- " + x for x in paths) + "]")
+            if NT.NATIVE_ON:  # the chat is a real Claude Code conversation (see native.py): no plan cards, Claude acts directly
+                sel = next((c for c in p["board"]["cards"] if c["id"] == b.cardId), None)
+                if sel:
+                    ask = f"[The user selected the card {sel['id']} (“{sel['name']}”)]\n" + ask
+                res = await NT.ask(run, p, ask, rules=native_rules(p), world=world_ctx(p), recent=recent_chat(p), model=FAST)
+                display, blocks, errs, _plan = extract_blocks(res)
+                done = await apply_blocks(pid, blocks) if blocks else []
+                if errs:
+                    display += "\n\n⚠ Could not parse JSON: " + "; ".join(errs)
+                extra = {"boardChanged": True} if "stack" in blocks else None
+                await message(pid, "assistant", (display or "(empty reply)") + (f"\n\nUpdated: {', '.join(done)}" if done else ""), extra, run)
+                if done:
+                    await commit(pid, f"{'Architecture' if 'stack' in blocks else 'Claude'}: {short(b.text)}")
+                return
             res = await run_claude(run, p, plan_prompt(p, ask, b.cardId) + await _hint(p, ask) + recent_chat(p), "read", model=FAST, max_turns=30)  # a question needs a few reads, not a hunt
             display, blocks, errs, plan = extract_blocks(res)
             if plan or blocks:
@@ -2296,6 +2311,8 @@ async def _opt_job(sid: str, vs: list[str], allow: dict[str, list[str]]) -> None
 async def chat_new(pid: str, ch: str = "arch"):
     if pid in running:
         raise AppError(409, "Claude is working — press Stop first, then start a new chat")
+    if ch not in ("devops", "tests"):
+        NT.close(pid)  # the live Claude conversation ends together with the main chat
     await call("projects", "POST", f"/projects/{pid}/newchat", params={"ch": ch if ch in ("devops", "tests") else "arch"})
     return {"ok": True}
 

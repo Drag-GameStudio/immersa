@@ -1,0 +1,191 @@
+"""Native chat: one live Claude Code process per project, the database stands around it (context in, answers out)."""
+import asyncio
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+os.environ.setdefault("IMMERSA_FROZEN_TEST", "1")
+os.environ.setdefault("IMMERSA_HOME", tempfile.mkdtemp(prefix="immersa-home-"))
+
+from services.agent import native as N  # noqa: E402
+from services.agent import runner as R  # noqa: E402
+
+FAKE = r'''
+import sys, json
+n = 0
+for line in sys.stdin:
+    text = json.loads(line)["message"]["content"][0]["text"]
+    n += 1
+    if text.strip().endswith("boom"):
+        print(json.dumps({"type": "result", "subtype": "error_during_execution", "is_error": True, "result": "it broke"}), flush=True)
+        continue
+    if n == 1:
+        print(json.dumps({"type": "system", "subtype": "init", "session_id": "S1", "model": "m"}), flush=True)
+    print(json.dumps({"type": "assistant", "session_id": "S1", "message": {"content": [{"type": "text", "text": "thinking about it"}]}}), flush=True)
+    print(json.dumps({"type": "result", "subtype": "success", "session_id": "S1", "result": "answer %d|%s" % (n, text),
+                      "usage": {"input_tokens": 10}, "duration_ms": 5}), flush=True)
+'''
+
+
+class Fixture(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.fake = self.tmp / "fake_claude.py"
+        self.fake.write_text(FAKE, encoding="utf-8")
+        self.spawned = []
+        real = N.subprocess.Popen
+
+        def popen(args, **kw):
+            self.spawned.append(list(args))
+            return real([sys.executable, str(self.fake)], **kw)
+        self.calls = []
+
+        async def fake_call(svc, method, path, **kw):
+            self.calls.append((method, path, kw.get("json")))
+            return {}
+        self.patches = [mock.patch.object(N.subprocess, "Popen", side_effect=popen), mock.patch.object(N, "activity", mock.AsyncMock()),
+                        mock.patch.object(N, "call", side_effect=fake_call), mock.patch.object(R, "set_ctx", mock.AsyncMock())]
+        for p in self.patches:
+            p.start()
+        N.SESSIONS.clear()
+
+    def tearDown(self):
+        N.close_all()
+        for p in self.patches:
+            p.stop()
+
+    def project(self, **kw):
+        return {"id": "p1", "workDir": str(self.tmp), "meta": {}, **kw}
+
+    def ask(self, p, text, **kw):
+        run = R.Run("p1", "chat", "Claude")
+        return asyncio.run(self._ask(run, p, text, **kw))
+
+    async def _ask(self, run, p, text, **kw):
+        return await N.ask(run, p, text, rules=kw.get("rules", "RULES"), world=kw.get("world", "WORLD"), recent=kw.get("recent", ""))
+
+
+class Outgoing(unittest.TestCase):
+    def test_slash_commands_go_through_untouched(self):
+        self.assertEqual(N.outgoing("/compact", fresh=True, rules="R", world="W", recent="x"), "/compact")
+        self.assertEqual(N.outgoing("  /cost ", fresh=False, rules="R", world="W", recent=""), "/cost")
+
+    def test_new_conversation_gets_rules_world_and_recent_chat(self):
+        t = N.outgoing("hello", fresh=True, rules="RULES", world="WORLD", recent="\n\nRecent conversation (short):\nUser: hi")
+        self.assertTrue(t.index("RULES") < t.index("WORLD") < t.index("Recent conversation"))
+        self.assertTrue(t.endswith("User message:\nhello"))
+
+    def test_running_conversation_gets_only_what_changed(self):
+        t = N.outgoing("hello", fresh=False, rules="RULES", world="(unchanged)", recent="")
+        self.assertNotIn("RULES", t)
+        self.assertIn("(unchanged)", t)
+        self.assertEqual(N.outgoing("hello", fresh=False, rules="R", world="", recent=""), "hello")  # nothing to add: the message as it is
+
+
+class Live(Fixture):
+    def test_one_process_serves_the_whole_conversation(self):
+        async def go():
+            run = R.Run("p1", "chat", "Claude")
+            a = await N.ask(run, self.project(), "first", rules="RULES", world="WORLD", recent="")
+            b = await N.ask(run, self.project(sessionId="S1"), "second", rules="RULES", world="(unchanged)", recent="")
+            return a, b
+        a, b = asyncio.run(go())
+        self.assertEqual(len(self.spawned), 1)  # the process stayed alive between messages
+        self.assertIn("RULES", a)
+        self.assertIn("answer 1|", a)
+        self.assertNotIn("RULES", b)  # said once; the conversation keeps it
+        self.assertIn("answer 2|", b)
+        self.assertIn("second", b)
+
+    def test_session_id_is_saved_in_the_project(self):
+        self.ask(self.project(), "hi")
+        self.assertIn(("PATCH", "/projects/p1", {"sessionId": "S1"}), self.calls)
+
+    def test_args_are_a_native_streaming_conversation(self):
+        self.ask(self.project(), "hi")
+        a = self.spawned[0]
+        self.assertEqual(a[a.index("--input-format") + 1], "stream-json")
+        self.assertEqual(a[a.index("--output-format") + 1], "stream-json")
+        self.assertIn("-p", a)
+        self.assertNotIn("--resume", a)
+        self.assertIn("acceptEdits", a)  # works directly in the project, like Claude Code
+
+    def test_saved_conversation_is_resumed_after_a_restart(self):
+        out = self.ask(self.project(sessionId="OLD"), "hi")
+        a = self.spawned[0]
+        self.assertEqual(a[a.index("--resume") + 1], "OLD")
+        self.assertNotIn("RULES", out)  # the old conversation already has them
+
+    def test_new_chat_starts_a_new_conversation(self):
+        async def go():
+            run = R.Run("p1", "chat", "Claude")
+            await N.ask(run, self.project(), "one", rules="RULES", world="W", recent="")
+            return await N.ask(run, self.project(), "two", rules="RULES", world="W", recent="")  # the project lost its sessionId: "New chat"
+        out = asyncio.run(go())
+        self.assertEqual(len(self.spawned), 2)
+        self.assertIn("RULES", out)
+
+    def test_a_dead_process_is_replaced_and_the_conversation_resumes(self):
+        async def go():
+            run = R.Run("p1", "chat", "Claude")
+            await N.ask(run, self.project(), "one", rules="R", world="W", recent="")
+            N.SESSIONS["p1"].proc.kill()
+            N.SESSIONS["p1"].proc.wait()
+            return await N.ask(run, self.project(sessionId="S1"), "two", rules="R", world="W", recent="")
+        out = asyncio.run(go())
+        self.assertEqual(len(self.spawned), 2)
+        self.assertEqual(self.spawned[1][self.spawned[1].index("--resume") + 1], "S1")
+        self.assertIn("answer 1|", out)  # the fake restarts its counter: a new process answered
+
+    def test_idle_processes_are_closed(self):
+        self.ask(self.project(), "hi")
+        self.assertIn("p1", N.SESSIONS)
+        N.SESSIONS["p1"].last = time.time() - N.IDLE_SECONDS - 5
+        self.assertEqual(N.reap(), ["p1"])
+        self.assertNotIn("p1", N.SESSIONS)
+
+    def test_readonly_project_cannot_edit(self):
+        self.ask(self.project(meta={"readonly": True}), "hi")
+        a = self.spawned[0]
+        self.assertNotIn("acceptEdits", a)
+        self.assertIn("--disallowedTools", a)
+
+    def test_errors_are_raised_and_the_process_stays(self):
+        async def go():
+            run = R.Run("p1", "chat", "Claude")
+            try:
+                await N.ask(run, self.project(), "boom", rules="R", world="W", recent="")
+            except R.ClaudeError as e:
+                return str(e), "p1" in N.SESSIONS
+        msg, alive = asyncio.run(go())
+        self.assertIn("it broke", msg)
+        self.assertTrue(alive)
+
+
+class Wiring(unittest.TestCase):
+    def test_the_chat_uses_it_and_new_chat_ends_it(self):
+        src = (ROOT / "services/agent/app.py").read_text(encoding="utf-8")
+        self.assertIn("NT.ask(run, p, ask, rules=native_rules(p), world=world_ctx(p), recent=recent_chat(p)", src)
+        self.assertIn("NT.close(pid)", src)
+        self.assertIn("if NT.NATIVE_ON:", src)
+
+    def test_rules_tell_claude_to_act_directly_and_keep_the_board_blocks(self):
+        try:
+            from services.agent import prompts as P
+        except SyntaxError:
+            self.skipTest("needs Python 3.12")
+        r = P.NATIVE_RULES
+        self.assertIn("no separate plan", r)
+        self.assertNotIn("PLAN MODE", r)
+        self.assertIn("stack-json", P.blocks_help())
+
+
+if __name__ == "__main__":
+    unittest.main()

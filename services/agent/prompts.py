@@ -167,6 +167,16 @@ If the code logic changes — a ```logic-json``` block with the FULL logic JSON 
 If the architecture is new or changed a lot — give BOTH blocks (stack-json and logic-json). If none of this changes — add no blocks."""
 
 
+NATIVE_RULES = """You are Claude Code working in the user's project, and Immersa is the app around you (an architecture board, the code logic and pricing worlds).
+Work exactly as in a normal Claude Code chat: read, search, edit files and run commands directly — there is no separate plan to approve. Keep answers short.
+Slash commands are Claude Code's own. When something changes on the board, end the reply with the matching block (the board is updated from it at once)."""
+
+
+def native_rules(p: dict) -> str:
+    """Said once, in the first message of a new conversation (the conversation itself keeps it afterwards)."""
+    return f"{header(p)}\n\n{NATIVE_RULES}\n\n{blocks_help()}"
+
+
 def plan_prompt(p: dict, text: str, card_id: str | None) -> str:
     card = next((c for c in p["board"]["cards"] if c["id"] == card_id), None)
     sel = f"\nThe user selected the card: {card['id']} (“{card['name']}”)" if card else ""
