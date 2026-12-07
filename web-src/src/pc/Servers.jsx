@@ -140,7 +140,7 @@ function Host({ h, reload }) {
             {busy === 'check' ? 'Checking…' : rep ? 'Check again' : 'Check (read-only)'}</button>
         </div>
       )}
-      {h.status === 'checking' && <div className="muted small">Reading the server… nothing is changed.</div>}
+      {h.status === 'checking' && <Loader small text="Reading the server (nothing is changed)" />}
 
       {rep && <Report rep={rep} />}
 

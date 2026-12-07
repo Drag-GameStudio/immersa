@@ -18,7 +18,7 @@ EXT = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte", "
 SKIP_DIRS = {"node_modules", ".git", "dist", "build", "__pycache__", ".venv", "venv", "env", ".next", ".nuxt", "target", "vendor", "coverage", ".cache", ".idea",
              ".vscode", "out", "bin", "obj", ".pytest_cache", ".mypy_cache", "site-packages", "migrations_backup"}
 SKIP_FILES = re.compile(r"(^\.env|secret|credential|id_rsa|\.pem$|\.key$|\.p12$|package-lock\.json$|yarn\.lock$|pnpm-lock\.yaml$|poetry\.lock$|\.min\.(js|css)$|\.map$)", re.I)
-MASK = re.compile(r"(?i)((?:api[_-]?key|secret|passw(?:or)?d|token|private[_-]?key|authorization)[\"']?\s*[:=]\s*[\"']?)([^\s\"',;]{8,})")
+MASK = re.compile(r"(?i)((?:api[_-]?key|secret|passw(?:or)?d|token|private[_-]?key|authorization)[\"']?\s*[:=]\s*[\"']?(?:bearer\s+|basic\s+)?)([^\s\"',;]{8,})")
 PIECES = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+|[А-Яа-яЁёІіЇїЄєҐґ]+")
 STOP = {"the", "and", "for", "with", "that", "this", "from", "into", "are", "not", "you", "can", "how", "what", "why", "does", "please", "make", "need", "want",
         "return", "import", "const", "class", "def", "function", "true", "false", "none", "null", "self", "var", "let", "new", "div", "span", "style",
