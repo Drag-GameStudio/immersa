@@ -159,7 +159,7 @@ async def raw(target: str) -> tuple[int, str, str, str]:
     """(code, inspect, ps, df) of this PC or of the selected server."""
     if target == "oracle":
         cmd = ("ids=$(sudo docker volume ls -q); if [ -z \"$ids\" ]; then echo '[]'; else sudo docker volume inspect $ids; fi; echo __PS__; "
-               "sudo docker ps -a --format '{{.Names}}|{{.Mounts}}|{{.State}}'; echo __DF__; "
+               "sudo docker ps -a --no-trunc --format '{{.Names}}|{{.Mounts}}|{{.State}}'; echo __DF__; "
                "sudo docker system df -v --format '{{json .Volumes}}' 2>/dev/null || true")
         code, out = await O.ssh(None, cmd, timeout=90, keep=200000)
         a, _, rest = out.partition("__PS__")
@@ -174,7 +174,7 @@ async def raw(target: str) -> tuple[int, str, str, str]:
     ins = "[]"
     if names:
         code, ins = await H.sh(None, [exe, "volume", "inspect", *names], cwd, timeout=60, keep=200000)
-    _, ps = await H.sh(None, [exe, "ps", "-a", "--format", "{{.Names}}|{{.Mounts}}|{{.State}}"], cwd, timeout=40, keep=100000)
+    _, ps = await H.sh(None, [exe, "ps", "-a", "--no-trunc", "--format", "{{.Names}}|{{.Mounts}}|{{.State}}"], cwd, timeout=40, keep=100000)
     _, df = await H.sh(None, [exe, "system", "df", "-v", "--format", "{{json .Volumes}}"], cwd, timeout=60, keep=200000)
     return code, ins, ps, df
 
@@ -274,14 +274,33 @@ def _now() -> int:
     return int(time.time() * 1000)
 
 
+async def _docker(target: str, *args: str, timeout: float = 60) -> tuple[int, str]:
+    if target == "oracle":
+        return await O.ssh(None, "sudo docker " + " ".join(shlex.quote(a) for a in args) + " 2>&1", timeout=timeout)
+    return await H.sh(None, [H.docker_exe() or "docker", *args], Path("."), timeout=timeout)
+
+
 async def remove(p: dict, target: str, name: str) -> str:
-    """Delete ONE volume that no container uses. Returns "" or the reason it could not be removed."""
+    """Delete ONE volume. Docker refuses while ANY container (even a stopped one) still refers to it: stopped containers are removed first
+    (containers only - never other volumes); a RUNNING container stops the deletion. Returns "" or the reason."""
     if not SAFE.match(name):
         return "bad volume name"
-    if target == "oracle":
-        code, out = await O.ssh(None, "sudo docker volume rm " + shlex.quote(name) + " 2>&1", timeout=60)
-    else:
-        code, out = await H.sh(None, [H.docker_exe() or "docker", "volume", "rm", name], Path("."), timeout=60)
+    code, out = await _docker(target, "volume", "rm", name)
+    if code == 0:
+        return ""
+    if "in use" not in out:
+        return out.strip()[-300:]
+    code, ids = await _docker(target, "ps", "-a", "--filter", "volume=" + name, "--format", "{{.ID}}|{{.Names}}|{{.State}}")
+    rows = [x.split("|") for x in ids.splitlines() if x.count("|") == 2]
+    live = [r[1] for r in rows if r[2] == "running"]
+    if live:
+        return "Running now: " + ", ".join(live) + ". Stop the app first (DevOps -> Deploy -> Stop), then delete the data."
+    if not rows:
+        return out.strip()[-300:]
+    code, out = await _docker(target, "rm", *[r[0] for r in rows])
+    if code != 0:
+        return out.strip()[-300:]
+    code, out = await _docker(target, "volume", "rm", name)
     return "" if code == 0 else out.strip()[-300:]
 
 

@@ -157,6 +157,31 @@ class Safety(unittest.TestCase):
         self.assertEqual(V.read_pin(p)["name"], "vrsb-old")
         self.assertIn("vrsb-other", V.read_pin(p)["ignored"])
 
+    def test_remove_clears_stopped_containers_but_never_running_ones(self):
+        import asyncio
+        calls = []
+
+        async def fake(target, *args, timeout=60):
+            calls.append(args)
+            if args[:2] == ("volume", "rm"):
+                return (0, "") if any(c[0] == "rm" for c in calls) else (1, "Error: volume is in use - [abc]")
+            if args[0] == "ps":
+                return 0, self.ps
+            return 0, ""
+        old = V._docker
+        V._docker = fake
+        try:
+            self.ps = "abc|old-db-1|exited\n"
+            self.assertEqual(asyncio.run(V.remove({}, "local", "vrsb-x_pg")), "")
+            self.assertIn(("rm", "abc"), calls)
+            calls.clear()
+            self.ps = "abc|old-db-1|running\n"
+            msg = asyncio.run(V.remove({}, "local", "vrsb-x_pg"))
+            self.assertIn("old-db-1", msg)
+            self.assertNotIn(("rm", "abc"), calls)
+        finally:
+            V._docker = old
+
     def test_remove_rejects_bad_names(self):
         import asyncio
         self.assertEqual(asyncio.run(V.remove({}, "local", "a;b")), "bad volume name")
