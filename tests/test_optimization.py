@@ -172,3 +172,12 @@ class Wiring(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ArchitectureChat(unittest.TestCase):
+    def test_the_architecture_chat_has_a_turn_cap_and_compacts_earlier(self):
+        src = (ROOT / "services/agent/app.py").read_text(encoding="utf-8")
+        self.assertIn('"read", model=FAST, max_turns=30)', src)
+        from shared import config as CFG
+        self.assertEqual(CFG.SESSION_RESET_TOKENS, 45000)
+        self.assertGreater(CFG.SESSION_RESET_TOKENS, CFG.CHAN_RESET_TOKENS)  # the side chats still reset first

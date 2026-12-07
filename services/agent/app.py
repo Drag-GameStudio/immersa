@@ -29,6 +29,7 @@ from . import oracle as O
 from . import release as R
 from . import arch as AR
 from . import volumes as V
+from . import quick as Q
 from . import rag as RAG
 from . import loadtest as LT
 from . import secrets_store as SS
@@ -950,6 +951,21 @@ async def chan_chat_run(run: Run, p: dict, b: "RunIn") -> None:
     t.w.mkdir(parents=True, exist_ok=True)
     DT.test_token(t.w)
     await message(pid, "user", text)
+    q = Q.match(ch, text)
+    if q:  # a plain command ("logs api", "run tests", "coverage"): answered by Immersa itself - no Claude, no tokens
+        run.title = "Answering without AI"
+        kindq, args = q
+        if kindq == "coverage":
+            await message(pid, "assistant", Q.coverage_text(DT.suite_info(t.w, (p.get("board") or {}).get("endpoints"))) + "\n\n(answered without AI — 0 tokens)", None, run)
+            return
+        if kindq == "suite":
+            await message(pid, "assistant", "Running the saved tests (no AI, no tokens)…", None, run)
+            return await suite_run(run, p, target if target in ("local", "oracle") else None)
+        h = DT.Holder()
+        run.subs.append(h)
+        code, out = await DT.op(p, target, args, h, lambda l_: None)
+        await message(pid, "assistant", f"`immersa-devops {' '.join(args)}` — {'ok' if code == 0 else 'failed (code ' + str(code) + ')'}\n\n```\n{RAG.mask(Q.tail(out))}\n```\n(answered without AI — 0 tokens)", None, run)
+        return
     first = not (((p.get("meta") or {}).get("sessions") or {}).get(ch))
     ctx = (DEVOPS_CHAT if ch == "devops" else TESTS_CHAT).replace("@TITLE@", p["title"]).replace("@DIR@", str(t.w)).replace("@HELP@", DT.HELP if ch == "devops" else DT.TESTS_HELP).replace("@TIPS@", TOOL_TIPS)
     back = ""
@@ -1113,7 +1129,7 @@ async def execute(run: Run, b: "RunIn") -> None:
             if paths:
                 ask += ("\n\n[The user attached " + str(len(paths)) + " photo(s). Open each with the Read tool and look at it before answering:\n"
                         + "\n".join("- " + x for x in paths) + "]")
-            res = await run_claude(run, p, plan_prompt(p, ask, b.cardId) + await _hint(p, ask) + recent_chat(p), "read", model=FAST)
+            res = await run_claude(run, p, plan_prompt(p, ask, b.cardId) + await _hint(p, ask) + recent_chat(p), "read", model=FAST, max_turns=30)  # a question needs a few reads, not a hunt
             display, blocks, errs, plan = extract_blocks(res)
             if plan or blocks:
                 if not plan:  # Claude сразу прислал изменения — превращаем их в план, применим после подтверждения
