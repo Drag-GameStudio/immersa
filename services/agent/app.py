@@ -29,6 +29,7 @@ from . import oracle as O
 from . import release as R
 from . import arch as AR
 from . import volumes as V
+from . import rag as RAG
 from . import loadtest as LT
 from . import secrets_store as SS
 from . import devtool as DT
@@ -868,7 +869,8 @@ DEVOPS_CHAT = """[Immersa · DevOps chat] You are the DevOps engineer of the pro
 Working folder: @DIR@ (deploy files: docker-compose.yml, Dockerfile.*, .env, tests.json). The project code is in ../.. - read it when needed, change it ONLY if the user asks.
 Run operations with the one command `immersa-devops <command>` (one simple command per Bash call, no pipes, no ';', no sleep). Commands:
 @HELP@
-Deploying to a server or deleting data: do it only when the user clearly asked for it in this message. Answer briefly (max 8 lines), in the user's language."""
+Deploying to a server or deleting data: do it only when the user clearly asked for it in this message. Prefer `immersa-devops search <words>` to find code before opening files; relevant passages are often already attached to the message.
+Answer briefly (max 8 lines), in the user's language."""
 
 TESTS_CHAT = """[Immersa · Tests chat] You maintain the saved HTTP tests of the project “@TITLE@”: the file @DIR@/tests.json. This is the user's conversation about tests: add, change, explain or
 investigate tests; why one fails; what is not covered. The project code is in ../.. - read it when needed, change it ONLY if the user asks.
@@ -897,7 +899,9 @@ async def chan_chat_run(run: Run, p: dict, b: "RunIn") -> None:
         old = [m for m in after_divider([x for x in (p.get("chat") or []) if x.get("ch", "arch") == ch]) if m["role"] in ("user", "assistant")][-6:]
         if old:
             back = "\n\nRecent messages of this chat (short):\n" + "\n".join(f"{'User' if m['role'] == 'user' else 'Claude'}: {m['text'][:350]}" for m in old)
-    env = {**DT.tool_env(pid, target), "MAX_THINKING_TOKENS": "4000"}  # operations, not deep design: small thinking budget
+    env = {**DT.tool_env(pid, target), "MAX_THINKING_TOKENS": "4000"}
+    if p.get("codeFiles") and len(text) > 25 and not re.match(r"^\s*(да|нет|ок|ok|yes|no|go|давай)\b", text, re.I):
+        text += await asyncio.to_thread(RAG.hint, p.get("workDir"), text, 4, 3000)  # relevant project passages, so Claude does not have to open files one by one  # operations, not deep design: small thinking budget
     res = await run_claude(run, p, (ctx + back + "\n\nUser: " if first else "") + text, "tools", model=FAST, session=True, chan=ch, cwd=str(t.w),
                            tools=DT.CLAUDE_TOOLS, env=env, add_dirs=[str(t.w.parent.parent)], max_turns=30)
     display, _, _, _ = extract_blocks(res)
@@ -1197,7 +1201,8 @@ async def _hint(p: dict, text: str) -> str:
         return ""
     try:
         cm = await call("projects", "GET", f"/projects/{p['id']}/codemap", timeout=60)
-        return EC.files_hint(await asyncio.to_thread(EC.relevant_files, p, cm, text))
+        files = EC.files_hint(await asyncio.to_thread(EC.relevant_files, p, cm, text))
+        return files + await asyncio.to_thread(RAG.hint, p.get("workDir"), text)  # the passages themselves: fewer tool turns, fewer tokens
     except Exception:  # noqa: BLE001 — a hint is optional
         return ""
 

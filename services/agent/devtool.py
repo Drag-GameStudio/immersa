@@ -497,6 +497,7 @@ HELP = """immersa-devops — manage this project's deployment (one command per c
   test                 full check: containers, health, endpoints, tests.json scenarios, logs, memory, HTTPS
   suite                only the scenario tests from .immersa_cache/deploy/tests.json
   graph                service map and connections
+  search <words…>      find the passages of the project's code/docs that matter (BM25 index, offline) — use it BEFORE reading files one by one
   sweep                delete leftover test data (rows with the tests' unique markers, e.g. "Immersa B <hex>") from the stack's Postgres; runs automatically after every test run
   volumes              data volumes (database, files) of this machine: owner, size, who uses them; shows old data that may belong to this project
   down                 stop and remove containers (data volumes are kept)
@@ -575,6 +576,10 @@ async def op(p: dict, target: str, args: list[str], holder=None, on_line=None) -
         lst = await call("projects", "GET", "/projects")
         rows = lst.get("projects", lst) if isinstance(lst, dict) else lst
         return 0, V.table(await V.listing(p, t.name, rows))
+    if cmd == "search" and rest:  # retrieval over the project's code and docs: better than opening files one by one
+        from . import rag as RAG
+        res = await asyncio.to_thread(RAG.snippets, p.get("workDir"), " ".join(rest), 6, 7000)
+        return 0, res or "nothing relevant found — try other words (names of functions, files, routes, fields)"
     if cmd == "sweep":  # remove leftover test data (rows that carry the tests' own {{rand}} markers) from the Postgres of this stack
         from . import testdata as TD
         ex = exec_in(t)
