@@ -156,6 +156,7 @@ def docker_boot() -> None:
     STATUS["docker"], LAST["docker"] = "starting", "checking…"
     try:
         s = DB.boot()
+        out("docker", f"check: {DB.LAST_PROBE[0] or '—'} (docker: {DB.docker_exe() or 'not found'}, Desktop: {DB.desktop_exe() or 'not found'})")
         if s == "ready":
             STATUS["docker"], LAST["docker"] = "ready", ""
             out("docker", "engine is running")
