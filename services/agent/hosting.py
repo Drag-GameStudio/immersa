@@ -239,6 +239,21 @@ async def ensure_docker(say, stopped) -> None:
     raise RuntimeError("Docker Desktop did not start within 4 minutes. Open it manually and press Deploy again.")
 
 
+def boot_docker() -> bool:
+    """Start Docker Desktop without waiting when it is installed but its engine is not answering. True = a start was requested."""
+    exe = docker_exe()
+    app = next((x for x in DOCKER_DESKTOP if x.exists()), None)
+    if not (IS_WIN and exe and app):
+        return False
+    try:
+        if subprocess.run([exe, "info", "--format", "{{.ServerVersion}}"], capture_output=True, timeout=25, creationflags=NOWIN).returncode == 0:
+            return False
+        subprocess.Popen([str(app)], creationflags=NOWIN)
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def compose_args(w: Path, pid: str, *rest: str) -> list[str]:
     return [docker_exe() or "docker", "compose", "-p", project_name(pid), "--env-file", str(w / ".env"), *rest]
 

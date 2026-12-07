@@ -402,6 +402,7 @@ function BackupPanel() {
   const [file, setFile] = useState(null); // { name, doc, info }
   const [what, setWhat] = useState({ general: true, projects: true, servers: true, keys: true, ui: true });
   const [res, setRes] = useState(null);
+  const fileRef = useRef(null);
   const fail = e => toast('Backup', e.message, '#ff7b72');
 
   const doExport = async () => {
@@ -442,11 +443,15 @@ function BackupPanel() {
         <input type="checkbox" checked={secrets} onChange={e => setSecrets(e.target.checked)} />
       </label>
       {secrets && <p className="small" style={{ color: '#d29922', margin: '4px 0' }}>⚠ With keys the file gives access to your servers. Keep it private: do not put it in Git, e-mail or a chat.</p>}
-      <div className="row"><button className="pri" disabled={busy} onClick={doExport}>Export settings</button>
+      <div className="row"><button className="primary-btn" disabled={busy} onClick={doExport}>Export settings</button>
         {saved && <span className="muted small">Saved: <code>{saved}</code></span>}</div>
 
       <h4 style={{ margin: '16px 0 4px' }}>Import</h4>
-      <div className="row"><input type="file" accept=".json,application/json" onChange={pickFile} disabled={busy} /></div>
+      <div className="file-pick">
+        <input ref={fileRef} type="file" accept=".json,application/json" onChange={pickFile} disabled={busy} />
+        <button className="primary-btn" disabled={busy} onClick={() => fileRef.current?.click()}>Choose settings file…</button>
+        <span className="file-name">{file ? file.name : 'No file chosen (a .json file made by Export)'}</span>
+      </div>
       {file && (
         <div style={{ marginTop: 8 }}>
           <div className="muted small">{file.name} · made {file.info.exportedAt || '?'} · Immersa {file.info.appVersion || '?'}{file.info.includesSecrets ? ' · contains keys' : ''}</div>
@@ -456,7 +461,7 @@ function BackupPanel() {
           {file.info.includesSecrets && tick('keys', 'API keys', file.info.keys)}
           {tick('ui', 'Interface preferences', file.info.ui)}
           <p className="muted small">Existing servers are never overwritten. Nothing is deleted.</p>
-          <div className="row"><button className="pri" disabled={busy} onClick={doImport}>Import</button></div>
+          <div className="row"><button className="primary-btn" disabled={busy} onClick={doImport}>Import selected</button></div>
         </div>
       )}
       {res && (

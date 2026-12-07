@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import shlex
 import traceback
@@ -44,6 +45,14 @@ from . import domains as DM
 from .runner import ClaudeError, Run, ask_readonly, kill_tree, run_claude, running, set_busy
 
 app = make_app("agent")
+
+
+@app.on_event("startup")
+async def _docker_boot():
+    """Opening Immersa also wakes Docker Desktop up (in the background): the Volumes tab, tests and deploy need it, and it takes a minute to start."""
+    if os.environ.get("IMMERSA_NO_DOCKER_BOOT") == "1":
+        return
+    await asyncio.to_thread(H.boot_docker)
 
 
 @app.on_event("startup")
@@ -1316,6 +1325,8 @@ async def volumes_adopt(pid: str, b: VolIn):
         raise AppError(409, "Claude is working — press Stop first")
     p = await project(pid)
     prev = H.project_name(pid)
+    if b.project in V.owned_names([r for r in await _rows() if r["id"] != pid]):
+        raise AppError(409, "This data belongs to another project of yours — one project must not use another one's database")
     try:
         await V.adopt(p, b.project)
     except ValueError as e:

@@ -124,6 +124,17 @@ class Listing(unittest.TestCase):
         rows = V.classify(V.parse(ins, "", ""), "vrsb-new", {"vrsb-new"}, ["postgres_data"])
         self.assertEqual(V.orphans(rows, []), [])
 
+    def test_sets_current_first_and_every_unclaimed_set_can_be_chosen(self):
+        rows = V.classify(self.rows(), "vrsb-new", {"vrsb-new", "vrsb-live"}, ["postgres_data", "minio_data"])
+        st = V.sets(rows, "vrsb-new")
+        self.assertEqual([x["project"] for x in st], ["vrsb-new", "vrsb-old"])
+        self.assertTrue(st[0]["current"] and not st[1]["current"])
+        self.assertEqual({v["key"] for v in st[1]["volumes"]}, {"postgres_data", "minio_data"})
+        self.assertNotIn("vrsb-live", [x["project"] for x in st])  # another project's data is never offered
+
+    def test_current_set_is_listed_even_without_volumes(self):
+        self.assertEqual(V.sets([], "vrsb-x"), [{"project": "vrsb-x", "current": True, "volumes": [], "created": ""}])
+
     def test_table_for_claude(self):
         rows = V.classify(self.rows(), "vrsb-new", {"vrsb-new"}, ["postgres_data", "minio_data"])
         t = V.table({"ok": True, "name": "vrsb-new", "keys": ["postgres_data", "minio_data"], "volumes": rows, "found": V.group(V.orphans(rows, []))})

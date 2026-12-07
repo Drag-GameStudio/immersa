@@ -209,6 +209,22 @@ def group(cands: list[dict]) -> list[dict]:
     return sorted(g.values(), key=lambda x: x["created"], reverse=True)
 
 
+def sets(rows: list[dict], mine: str) -> list[dict]:
+    """The data sets one can switch between: the one this project uses now + every unclaimed one (a set = all volumes of one compose name)."""
+    g: dict[str, dict] = {}
+    for r in rows:
+        if r["owner"] in ("this", "orphan"):
+            x = g.setdefault(r["project"], {"project": r["project"], "current": r["owner"] == "this", "volumes": [], "created": ""})
+            x["volumes"].append(r)
+            x["created"] = max(x["created"], r["created"])
+    g.setdefault(mine, {"project": mine, "current": True, "volumes": [], "created": ""})
+    return sorted(g.values(), key=lambda x: (not x["current"], _neg(x["created"])))
+
+
+def _neg(s: str) -> list[int]:
+    return [-ord(c) for c in s]
+
+
 async def listing(p: dict, target: str, projects: list[dict]) -> dict:
     """What the Volumes view shows: every data volume on the machine, who owns it, and the old data that could belong to this project."""
     mine = H.project_name(p["id"])
@@ -218,7 +234,8 @@ async def listing(p: dict, target: str, projects: list[dict]) -> dict:
     keys = declared(_dir(p))
     rows = classify(parse(a, b, c), mine, owned_names(projects), keys)
     skip = list(read_pin(p).get("ignored") or [])
-    return {"target": target, "ok": True, "name": mine, "keys": keys, "volumes": rows, "found": group(orphans(rows, skip)), "ignored": skip}
+    return {"target": target, "ok": True, "name": mine, "keys": keys, "volumes": rows, "found": group(orphans(rows, skip)), "ignored": skip,
+            "sets": sets(rows, mine)}
 
 
 async def guard(p: dict, target: str, projects: list[dict]) -> str:
