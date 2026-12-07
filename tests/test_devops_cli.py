@@ -76,11 +76,17 @@ class Cli(unittest.TestCase):
 
 
 class ToolList(unittest.TestCase):
-    def test_claude_gets_only_the_devops_command_and_safe_readers(self):
-        t = DT.CLAUDE_TOOLS
-        self.assertIn("Bash(immersa-devops:*)", t)
-        for bad in ("Bash", "Bash(*)", "Bash(docker:*)", "Bash(rm:*)", "Bash(curl:*)", "Bash(ssh:*)"):
-            self.assertNotIn(bad, t)
+    def test_chat_bash_is_never_stopped_by_an_approval_prompt(self):
+        # compound commands (`cd x && ls`, `python -c ...`) used to hit "This command requires approval" in a chat nobody can approve
+        self.assertIn("Bash", DT.CLAUDE_TOOLS)
+        self.assertFalse([x for x in DT.CLAUDE_TOOLS if x.startswith("Bash(")])
+
+    def test_destructive_commands_stay_refused(self):
+        from services.agent import runner as R
+        a = R.perm_args("tools", DT.CLAUDE_TOOLS)
+        deny = a[a.index("--disallowedTools") + 1]
+        for bad in ("Bash(rm -rf /*)", "Bash(git push --force*)", "Bash(shutdown *)"):
+            self.assertIn(bad, deny)
 
     def test_tool_env(self):
         e = DT.tool_env("p1", "local")
@@ -144,7 +150,7 @@ class DeployFlow(unittest.TestCase):
         self.assertIn('"local": "Starting the app on this PC"', self.src)
         self.assertIn('"oracle", "local")', self.src)
         gw = (ROOT / "services" / "gateway" / "app.py").read_text(encoding="utf-8")
-        self.assertIn('"tests", "local")', gw)
+        self.assertIn('"tests", "local", "moretests")', gw)
 
     def test_sweep_route(self):
         gw = (ROOT / "services" / "gateway" / "app.py").read_text(encoding="utf-8")

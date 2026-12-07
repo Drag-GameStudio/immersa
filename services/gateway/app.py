@@ -498,7 +498,7 @@ async def reject(pid: str):
 
 @app.post("/api/p/{pid}/run/{kind}")
 async def run_kind(pid: str, kind: str):
-    if kind not in ("analyze", "analyze_ai", "logic", "devops", "deploy", "docker", "cloud", "oracle", "tests", "local"):
+    if kind not in ("analyze", "analyze_ai", "logic", "devops", "deploy", "docker", "cloud", "oracle", "tests", "local", "moretests"):
         raise AppError(400, "Unknown task")
     return await call("agent", "POST", "/runs", json={"pid": pid, "kind": kind})
 
