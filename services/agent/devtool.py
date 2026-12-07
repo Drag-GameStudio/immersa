@@ -314,11 +314,12 @@ async def endpoint_checks(t: Target, port: int, endpoints: list[dict]) -> list[d
                     "detail": f"average {sum(times) / len(times):.0f} ms, slowest {slow} ms ({len(times)} requests)"})
     return out
 
-async def test(t: Target, public: bool = True, endpoints: list[dict] | None = None, progress=None) -> dict:
+async def test(t: Target, public: bool = True, endpoints: list[dict] | None = None, progress=None, scenarios: bool | None = None) -> dict:
     """Полная проверка: контейнеры, порт, HTTP-проверки, ошибки в логах, память, публичный адрес.
     progress(kind, data) — живой прогресс: ("phase", {"text", "total"?}) и ("check", {"i", "check"})."""
     checks: list[dict] = []
     say = progress or (lambda kind, data: None)
+    run_scn = public if scenarios is None else scenarios  # the saved scenarios run ONCE per deploy (in the final test), not in every intermediate health check
 
     def push(c: dict) -> None:
         checks.append(c)
@@ -371,7 +372,7 @@ async def test(t: Target, public: bool = True, endpoints: list[dict] | None = No
         say("phase", {"text": f"checking architecture endpoints ({len(endpoints[:60])})…"})
         for c in await endpoint_checks(t, port, endpoints):
             push(c)
-    if suite and port:
+    if suite and port and run_scn:
         base = suite_base(t, port)
         if base:
             n = len((suite.get("tests") or [])[:MAX_TESTS])

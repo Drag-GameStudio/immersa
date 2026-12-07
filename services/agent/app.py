@@ -645,7 +645,7 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
         live = LiveTest(pid, target)
         rep = None
         try:
-            rep = await DT.test(t, public=bool(url), endpoints=(p.get("board") or {}).get("endpoints") or [], progress=live)
+            rep = await DT.test(t, public=bool(url), endpoints=(p.get("board") or {}).get("endpoints") or [], progress=live, scenarios=True)
         finally:
             await live.end(rep)
         await DT.graph(t)
