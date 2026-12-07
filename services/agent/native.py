@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass, field
 
 from shared.client import activity, call
-from shared.config import CLAUDE_CMD, CLAUDE_EXTRA, LOGS, SESSION_RESET_TOKENS
+from shared.config import CLAUDE_CMD, CLAUDE_EXTRA, LOGS
 from shared.util import stamp
 from shared.winpath import claude_exe
 
@@ -27,6 +27,8 @@ from . import economy as EC
 from . import runner as R
 
 IDLE_SECONDS = int(os.getenv("NATIVE_IDLE_SECONDS", "3600"))  # a quiet process is closed after this (the conversation stays in Claude's session file)
+# A live conversation reads its history from the cache for ~10% of the price, while compacting is a full extra call over the whole context: compact late.
+NATIVE_RESET_TOKENS = int(os.getenv("NATIVE_RESET_TOKENS", "150000"))
 NATIVE_ON = os.getenv("IMMERSA_NATIVE_CHAT", "1").strip().lower() not in ("0", "false", "no")
 
 
@@ -190,6 +192,9 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
         if t == "system" and ev.get("subtype") == "init":
             run.usage["model"] = ev.get("model", "")
         elif t == "assistant":
+            mu = (ev.get("message") or {}).get("usage") or {}  # ONE turn: the real size of the conversation (the result's usage is the sum over every turn of the answer)
+            if mu:
+                run.usage["ctx"] = sum(int(mu.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
             for c in (ev.get("message") or {}).get("content") or []:
                 ct = c.get("type")
                 if ct == "text" and c.get("text", "").strip():
@@ -222,11 +227,12 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
                 await act("done", f"✓ {run.title} — {round((ev.get('duration_ms') or 0) / 1000)} s")
     lv.last = time.time()
     EC.record(pid, run.kind, run.usage)  # the token meter sees native chat too
-    if run.usage.get("in"):
-        await R.set_ctx(pid, run.usage["in"])
+    ctx = run.usage.get("ctx") or run.usage.get("in", 0)
+    if ctx:
+        await R.set_ctx(pid, ctx)
     if is_err:
         raise R.ClaudeError(result[:300] or "error")
-    if run.usage.get("in", 0) > SESSION_RESET_TOKENS and not run.stopped:
+    if ctx > NATIVE_RESET_TOKENS and not run.stopped:
         close(pid)  # the existing compaction writes a summary and starts a fresh session; the live process must not hold the old one
         await R.compact_session(run, p, lv.sid, model, p["workDir"])
     return result

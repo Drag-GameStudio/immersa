@@ -28,9 +28,9 @@ for line in sys.stdin:
         continue
     if n == 1:
         print(json.dumps({"type": "system", "subtype": "init", "session_id": "S1", "model": "m"}), flush=True)
-    print(json.dumps({"type": "assistant", "session_id": "S1", "message": {"content": [{"type": "text", "text": "thinking about it"}]}}), flush=True)
+    print(json.dumps({"type": "assistant", "session_id": "S1", "message": {"usage": {"input_tokens": 5, "cache_read_input_tokens": 1000}, "content": [{"type": "text", "text": "thinking about it"}]}}), flush=True)
     print(json.dumps({"type": "result", "subtype": "success", "session_id": "S1", "result": "answer %d|%s" % (n, text),
-                      "usage": {"input_tokens": 10}, "duration_ms": 5}), flush=True)
+                      "usage": {"input_tokens": 900000}, "duration_ms": 5}), flush=True)
 '''
 
 
@@ -144,6 +144,21 @@ class Live(Fixture):
         self.assertEqual(len(self.spawned), 2)
         self.assertEqual(self.spawned[1][self.spawned[1].index("--resume") + 1], "S1")
         self.assertIn("answer 1|", out)  # the fake restarts its counter: a new process answered
+
+    def test_the_context_is_the_last_turn_not_the_sum_so_nothing_is_compacted_by_mistake(self):
+        compact = mock.AsyncMock()
+        with mock.patch.object(R, "compact_session", compact):
+            run = R.Run("p1", "chat", "Claude")
+            asyncio.run(self._ask(run, self.project(), "hi"))
+        self.assertEqual(run.usage["ctx"], 1005)  # the result says 900000 (the sum over all turns of one answer): that is not the conversation
+        compact.assert_not_called()
+
+    def test_a_really_long_conversation_is_compacted_late(self):
+        compact = mock.AsyncMock()
+        with mock.patch.object(R, "compact_session", compact), mock.patch.object(N, "NATIVE_RESET_TOKENS", 500):
+            asyncio.run(self._ask(R.Run("p1", "chat", "Claude"), self.project(), "hi"))
+        compact.assert_awaited_once()
+        self.assertNotIn("p1", N.SESSIONS)  # the live process is closed before the summary starts a fresh session
 
     def test_idle_processes_are_closed(self):
         self.ask(self.project(), "hi")
