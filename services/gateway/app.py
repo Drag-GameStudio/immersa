@@ -713,6 +713,21 @@ def _ver(t: str) -> tuple:
 async def version():
     """Current version and the newest tag on GitHub (checked at most every 6 hours; offline = no update shown)."""
     repo = _repo() or (DEFAULT_REPO if FROZEN else None)  # the installer build has no .git: it knows its repository by name
+    if FROZEN and repo:  # the installed program: compare the commit it was built from with main (every push to main publishes a new installer)
+        from shared import updates
+        sha = updates.build_sha()
+        if sha and time.time() - _upd.get("build_at", 0) > 3600:
+            _upd["build_at"] = time.time()
+            try:
+                import httpx
+                async with httpx.AsyncClient(timeout=8, follow_redirects=True) as c:
+                    r = await c.get(f"https://api.github.com/repos/{repo}/compare/{sha}...main", headers={"Accept": "application/vnd.github+json"})
+                _upd["build"] = updates.build_update(r.json() if r.status_code == 200 else None, repo)
+            except Exception:  # noqa: BLE001 — offline / rate limit: no badge
+                _upd["build"] = {"update": False}
+        b = _upd.get("build") or {}
+        if b.get("update"):
+            return {"version": VERSION, "latest": b["latest"], "update": True, "url": b["url"], "download": b["download"], "commits": b.get("commits", []), "build": sha[:7]}
     if repo and time.time() - _upd["at"] > 6 * 3600:
         _upd["at"] = time.time()
         try:

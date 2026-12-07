@@ -49,3 +49,4 @@ desktop.ini
 /dist-*/
 *.spec.bak
 packaging/check-scripts.txt
+web/build-info.json
