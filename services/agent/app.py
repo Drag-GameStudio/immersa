@@ -892,8 +892,14 @@ async def chan_chat_run(run: Run, p: dict, b: "RunIn") -> None:
     await message(pid, "user", text)
     first = not (((p.get("meta") or {}).get("sessions") or {}).get(ch))
     ctx = (DEVOPS_CHAT if ch == "devops" else TESTS_CHAT).replace("@TITLE@", p["title"]).replace("@DIR@", str(t.w)).replace("@HELP@", DT.HELP if ch == "devops" else DT.TESTS_HELP)
-    res = await run_claude(run, p, (ctx + "\n\nUser: " if first else "") + text, "tools", model=FAST, session=True, chan=ch, cwd=str(t.w),
-                           tools=DT.CLAUDE_TOOLS, env=DT.tool_env(pid, target), add_dirs=[str(t.w.parent.parent)], max_turns=40)
+    back = ""
+    if first:  # a fresh session (new chat or reset after it grew): replay only the last few messages of THIS chat
+        old = [m for m in after_divider([x for x in (p.get("chat") or []) if x.get("ch", "arch") == ch]) if m["role"] in ("user", "assistant")][-6:]
+        if old:
+            back = "\n\nRecent messages of this chat (short):\n" + "\n".join(f"{'User' if m['role'] == 'user' else 'Claude'}: {m['text'][:350]}" for m in old)
+    env = {**DT.tool_env(pid, target), "MAX_THINKING_TOKENS": "4000"}  # operations, not deep design: small thinking budget
+    res = await run_claude(run, p, (ctx + back + "\n\nUser: " if first else "") + text, "tools", model=FAST, session=True, chan=ch, cwd=str(t.w),
+                           tools=DT.CLAUDE_TOOLS, env=env, add_dirs=[str(t.w.parent.parent)], max_turns=30)
     display, _, _, _ = extract_blocks(res)
     await message(pid, "assistant", display or res or "Done.", None, run)
     if ch == "tests":

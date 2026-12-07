@@ -16,7 +16,7 @@ from pathlib import Path
 
 from shared.client import activity, call, publish
 from . import economy as EC
-from shared.config import CLAUDE_CMD, CLAUDE_EXTRA, FULL_ACCESS, HOME, IS_WIN, LOGS, SESSION_RESET_TOKENS
+from shared.config import CHAN_RESET_TOKENS, CLAUDE_CMD, CLAUDE_EXTRA, FULL_ACCESS, HOME, IS_WIN, LOGS, SESSION_RESET_TOKENS
 from shared.util import stamp
 from shared.winpath import claude_exe
 
@@ -289,6 +289,14 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
         return await run_claude(run, project, prompt, edits, model=None, session=session, cwd=cwd, tools=tools, env=env, level=level, add_dirs=add_dirs, max_turns=max_turns, chan=chan, _retried=True)
     EC.record(pid, kind, run.usage)  # token meter
     # сколько контекста занято (индикатор в чате) и, если переписка разрослась, — сжатие в выжимку и новая сессия
+    if session and chan and run.usage.get("in", 0) > CHAN_RESET_TOKENS and not run.stopped:
+        # DevOps / Tests chats never compacted: every message re-read the whole history (200k+ tokens for one short answer).
+        # Cheap reset: forget the session, the next message starts fresh with the last few messages of this chat.
+        ss = {k: v for k, v in (((project.get("meta") or {}).get("sessions")) or {}).items() if k != chan}
+        try:
+            await call("projects", "PUT", f"/projects/{pid}/meta/sessions", json=ss or None)
+        except Exception:
+            pass
     if session and not chan and run.usage.get("in"):
         await set_ctx(pid, run.usage["in"])
     if session and not chan and session_saved and run.usage.get("in", 0) > SESSION_RESET_TOKENS and not run.stopped:
