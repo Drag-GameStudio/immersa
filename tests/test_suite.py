@@ -11,6 +11,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+# From source Immersa writes into the repository folder, and IMMERSA_HOME only counts in the "installed" mode: without this line the tests
+# wrote into the real data/vrsb.db (empty "Chats" projects appeared in the project list). Never remove it.
+os.environ.setdefault("IMMERSA_FROZEN_TEST", "1")
 os.environ.setdefault("IMMERSA_HOME", tempfile.mkdtemp(prefix="immersa-home-"))
 from services.agent import devtool as DT   # noqa: E402
 
@@ -167,7 +170,7 @@ class Suite(unittest.TestCase):
         w = Path(tempfile.mkdtemp())
         s = DT.test_settings(w)
         self.assertTrue(s["preDeploy"])
-        self.assertEqual(s["local"], {"mutate": True, "cleanup": False})
+        self.assertEqual(s["local"], {"mutate": True, "cleanup": True})
         self.assertEqual(s["public"], {"mutate": True, "cleanup": True})
 
     def test_malformed_json_must_be_rejected_not_crash(self):
@@ -238,7 +241,7 @@ class Suite(unittest.TestCase):
         self.assertTrue(res[-1]["name"].endswith("remove the shared test account"))
 
     def test_failed_or_disabled_setup_skips_dependent_tests(self):
-        bad = {"setup": [{"method": "POST", "path": "/nope", "expect": 200}], "tests": [
+        bad = {"setup": [{"method": "POST", "path": "/nope", "expect": 200}], "teardown": [{"method": "DELETE", "path": "/me", "expect": [200, 204, 404]}], "tests": [
             {"name": "needs it", "needsSetup": True, "steps": [{"path": "/me", "auth": "Bearer {{token}}"}]},
             {"name": "independent", "steps": [{"path": "/"}]}]}
         res = self.run_suite(bad)
@@ -246,6 +249,24 @@ class Suite(unittest.TestCase):
         self.assertTrue(res[1]["skipped"] and res[2]["ok"])
         off = self.run_suite_mode({**bad, "setup": self.SIGNUP}, "local", {"mutate": False, "cleanup": False})
         self.assertTrue(res[1]["skipped"] and off[0]["skipped"] and off[1]["skipped"] and off[2]["ok"])
+
+    def test_the_real_site_never_gets_test_data_that_nothing_removes(self):
+        """The incident: scenarios created accounts/groups on the real database and nothing deleted them."""
+        t = lambda **k: {"name": "makes a user", "mutates": True, "steps": self.SIGNUP + [{"path": "/me", "auth": "Bearer {{token}}", "expect": 200}], **k}
+        suite = {"vars": {"email": "u-{{rand}}@example.com"}, "tests": [t()]}
+        pub = self.run_suite_mode(suite, "public", None)
+        self.assertTrue(pub[0]["skipped"] and "no `cleanup`" in pub[0]["detail"])
+        self.assertTrue(self.run_suite_mode(suite, "local", None)[0]["ok"])  # on this PC (a throwaway copy) it still runs
+        self.assertTrue(self.run_suite_mode({**suite, "tests": [t(cleanup=self.CLEAN)]}, "public", None)[0]["ok"])
+        own = t(steps=self.SIGNUP + [{"method": "DELETE", "path": "/me", "auth": "Bearer {{token}}", "expect": [200, 204, 404]}])
+        self.assertTrue(self.run_suite_mode({**suite, "tests": [own]}, "public", None)[0]["ok"])  # deletes itself
+        # a shared account without a teardown would stay on the real site
+        res = self.run_suite_mode({**suite, "setup": self.SIGNUP, "tests": [{"name": "x", "needsSetup": True, "steps": [{"path": "/"}]}]}, "public", None)
+        self.assertTrue(res[0]["skipped"] and "teardown" in res[0]["detail"] and res[1]["skipped"])
+        # a failed cleanup stops further test data on the real site
+        bad_clean = [{"method": "DELETE", "path": "/no-such-route", "expect": 200}]
+        res = self.run_suite_mode({**suite, "tests": [t(name="first", cleanup=bad_clean), t(name="second", cleanup=self.CLEAN)]}, "public", None)
+        self.assertTrue(res[0]["cleanup"].startswith("failed") and res[1]["skipped"] and "earlier test" in res[1]["detail"])
 
     def test_test_token_is_stable_private_and_sent_with_every_request(self):
         w = Path(tempfile.mkdtemp()) / "a" / "b"

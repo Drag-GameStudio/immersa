@@ -33,7 +33,7 @@ export function DomainPanel() {
         <span className="muted small">Now</span>
         {d.url ? <a href={d.url} target="_blank" rel="noreferrer"><b>{d.url.replace('https://', '')}</b></a> : <span className="muted">no server yet</span>}
         {d.current.host ? <span className="chip">{d.current.mode === 'own' ? 'your domain' : d.current.mode}</span> : <span className="chip">default</span>}
-        {d.current.host && <button className="mini" disabled={!!busy} onClick={reset}>{busy === 'reset' ? '…' : 'Back to default'}</button>}
+        {d.current.host && <button className="mini" disabled={!!busy} onClick={reset}>{busy === 'reset' ? <i className="lt-spin" /> : 'Back to default'}</button>}
       </div>
       {!d.ip && <div className="op-note warn small">Make a server active (Servers) and deploy the app first — the address is attached to the app on the server.</div>}
       <div className="dm-prov">
@@ -58,8 +58,8 @@ export function DomainPanel() {
         <div className="dm-prev small">Address: <b>https://{preview}</b></div>
         {chk && <div className={'op-note small' + (chk.ok ? '' : ' warn')}>{chk.ok ? `✓ DNS is correct (${chk.host} → ${chk.ip})` : chk.why}</div>}
         <div className="row">
-          <button className="mini" disabled={!!busy || !name || !d.ip} onClick={check}>{busy === 'check' ? 'Checking…' : 'Check DNS'}</button>
-          <button className="primary-btn" disabled={!!busy || !name || !d.ip} onClick={apply}>{busy === 'apply' ? 'Switching…' : 'Use this address'}</button>
+          <button className="mini" disabled={!!busy || !name || !d.ip} onClick={check}>{busy === 'check' ? <><i className="lt-spin" />{' Checking…'}</> : 'Check DNS'}</button>
+          <button className="primary-btn" disabled={!!busy || !name || !d.ip} onClick={apply}>{busy === 'apply' ? <><i className="lt-spin" />{' Switching…'}</> : 'Use this address'}</button>
         </div>
         <div className="muted small">HTTPS is set up automatically (a free certificate). The old address stops working. {d.deployed ? '' : 'The app is not on the server yet — the address will be used at the first deploy.'}</div>
       </div>

@@ -314,11 +314,12 @@ async def endpoint_checks(t: Target, port: int, endpoints: list[dict]) -> list[d
                     "detail": f"average {sum(times) / len(times):.0f} ms, slowest {slow} ms ({len(times)} requests)"})
     return out
 
-async def test(t: Target, public: bool = True, endpoints: list[dict] | None = None, progress=None) -> dict:
+async def test(t: Target, public: bool = True, endpoints: list[dict] | None = None, progress=None, scenarios: bool | None = None) -> dict:
     """Полная проверка: контейнеры, порт, HTTP-проверки, ошибки в логах, память, публичный адрес.
     progress(kind, data) — живой прогресс: ("phase", {"text", "total"?}) и ("check", {"i", "check"})."""
     checks: list[dict] = []
     say = progress or (lambda kind, data: None)
+    run_scn = public if scenarios is None else scenarios  # the saved scenarios run ONCE per deploy (in the final test), not in every intermediate health check
 
     def push(c: dict) -> None:
         checks.append(c)
@@ -371,7 +372,7 @@ async def test(t: Target, public: bool = True, endpoints: list[dict] | None = No
         say("phase", {"text": f"checking architecture endpoints ({len(endpoints[:60])})…"})
         for c in await endpoint_checks(t, port, endpoints):
             push(c)
-    if suite and port:
+    if suite and port and run_scn:
         base = suite_base(t, port)
         if base:
             n = len((suite.get("tests") or [])[:MAX_TESTS])
@@ -484,6 +485,8 @@ async def graph(t: Target) -> dict:
 
 # ---------------- операции для модели ----------------
 HELP = """immersa-devops — manage this project's deployment (one command per call).
+  Put --local or --server first to pick the machine (this PC / the server), e.g. `immersa-devops --local exec db psql -U app -c "select 1"`.
+  Without it the default machine is used; on this PC every command (logs, exec, ps, http, volumes…) runs without asking the user.
   info                 where it deploys, port, architecture, memory, address
   config               validate docker-compose.yml (syntax and variables)
   up [service…]        build and start. On the server: build on this PC → ship images → start → 60 s health check → automatic rollback
@@ -495,6 +498,9 @@ HELP = """immersa-devops — manage this project's deployment (one command per c
   test                 full check: containers, health, endpoints, tests.json scenarios, logs, memory, HTTPS
   suite                only the scenario tests from .immersa_cache/deploy/tests.json
   graph                service map and connections
+  search <words…>      find the passages of the project's code/docs that matter (BM25 index, offline) — use it BEFORE reading files one by one
+  sweep                delete leftover test data (rows with the tests' unique markers, e.g. "Immersa B <hex>") from the stack's Postgres; runs automatically after every test run
+  volumes              data volumes (database, files) of this machine: owner, size, who uses them; shows old data that may belong to this project
   down                 stop and remove containers (data volumes are kept)
   shared-db create     (server only) own database + login for this app in the server's shared Postgres; saves SHARED_DB_* secrets
   shared-db import <old-postgres-service> [db] [user]   copy the app's current Postgres data into that shared database
@@ -565,6 +571,21 @@ async def op(p: dict, target: str, args: list[str], holder=None, on_line=None) -
             return await oracle_up(p, t, rest, holder, on_line)
         code, out = await t.compose(holder, "up", "-d", "--build", "--remove-orphans", *rest, timeout=2400, on_line=on_line)
         return code, ("✓ started\n" if code == 0 else "✗ failed to start\n") + "\n".join(out.splitlines()[-80:])
+    if cmd == "volumes":
+        from . import volumes as V
+        from shared.client import call
+        lst = await call("projects", "GET", "/projects")
+        rows = lst.get("projects", lst) if isinstance(lst, dict) else lst
+        return 0, V.table(await V.listing(p, t.name, rows))
+    if cmd == "search" and rest:  # retrieval over the project's code and docs: better than opening files one by one
+        from . import rag as RAG
+        res = await asyncio.to_thread(RAG.snippets, p.get("workDir"), " ".join(rest), 6, 7000)
+        return 0, res or "nothing relevant found — try other words (names of functions, files, routes, fields)"
+    if cmd == "sweep":  # remove leftover test data (rows that carry the tests' own {{rand}} markers) from the Postgres of this stack
+        from . import testdata as TD
+        ex = exec_in(t)
+        sw = await TD.sweep(ex, await ex.services(), suite_cfg(t.w))
+        return 0, (f"removed {sw['removed']} row(s) from: {', '.join(sw['tables'])}" if sw["removed"] else "no leftover test data found") + (f"\n{sw['note']}" if sw["note"] else "")
     if cmd == "ps":
         return await t.compose(holder, "ps", "-a", timeout=90)
     if cmd == "logs":
@@ -910,7 +931,7 @@ def _dig(obj, path: str):
     return obj
 
 
-TEST_DEFAULTS = {"preDeploy": True, "local": {"mutate": True, "cleanup": False}, "public": {"mutate": True, "cleanup": True}}
+TEST_DEFAULTS = {"preDeploy": True, "local": {"mutate": True, "cleanup": True}, "public": {"mutate": True, "cleanup": True}}
 
 
 def test_settings(w: Path) -> dict:
@@ -1309,12 +1330,17 @@ def auto_tests(spec: dict, setup: list | None) -> list[dict]:
 MAX_TESTS = 300
 
 
+def _leaves_data(tc: dict) -> bool:
+    """A test that creates data but neither cleans up (`cleanup` steps) nor deletes (a DELETE request among its own steps) would stay on the real site."""
+    return bool(tc.get("mutates")) and not tc.get("cleanup") and not any(str(x.get("method", "")).upper() == "DELETE" for x in tc.get("steps") or [] if isinstance(x, dict))
+
+
 async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public", settings: dict | None = None, exec_fn=None, headers: dict | None = None, ignored: set | None = None) -> list[dict]:
     """Each test is a chain of requests with shared variables and cookies. mode: "local" (Docker on this PC, before a deploy) or "public"
     (the real site). settings = {"mutate": may tests that create data run, "cleanup": run each test's `cleanup` steps afterwards}.
     A test's `cleanup` steps run after it, pass or fail, so a test user that was created can be deleted again."""
     import secrets as _s
-    st_ = {"mutate": True, "cleanup": mode == "public", **(settings or {})}
+    st_ = {"mutate": True, "cleanup": True, **(settings or {})}
     out = []
     # Shared account: `setup` runs ONCE (e.g. sign up + sign in, `save` the token), every test that needs it gets the same variables and cookies,
     # `teardown` runs at the very end (delete the account). Tests that must not depend on it simply do not use it.
@@ -1325,8 +1351,12 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
     base_env = {"rand": _s.token_hex(4), "ts": str(int(time.time())), "mode": mode, "base": base}
     base_env.update(_sub(suite.get("vars") or {}, base_env))
     base_env.update(_sub(((suite.get("env") or {}).get(mode) or {}).get("vars") or {}, base_env))
+    dirty = False  # a cleanup failed on the real site: no more test data is created there
     if setup_steps:
-        if not st_["mutate"]:
+        if mode == "public" and st_["mutate"] and not teardown_steps:
+            setup_ok = False
+            out.append(_skip_row("setup: shared test account", "skipped: the real site would keep the test account (there is no `teardown` that deletes it). Add a teardown or run it on this PC", True, {}))
+        elif not st_["mutate"]:
             setup_ok = False
             out.append(_skip_row("setup: shared test account", f"skipped: tests that create data are switched off for {'this PC' if mode == 'local' else 'the public site'}", True, {}))
         else:
@@ -1352,6 +1382,10 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
             out.append(_skip_row(name, "skipped: the shared test account was not created (see the setup row)", mutates, tc))
         elif mutates and not st_["mutate"]:
             out.append(_skip_row(name, f"skipped: tests that create data are switched off for {'this PC' if mode == 'local' else 'the public site'} (DevOps → Tests → settings)", True, tc))
+        elif mode == "public" and not tc.get("needsSetup") and _leaves_data(tc):
+            out.append(_skip_row(name, "skipped on the real site: it creates data and has no `cleanup` steps, so the test data would stay in your database (runs on this PC only)", True, tc))
+        elif mode == "public" and mutates and dirty:
+            out.append(_skip_row(name, "skipped on the real site: an earlier test could not clean up after itself, so no more test data is created there", True, tc))
         else:
             env = dict(shared) if tc.get("needsSetup") else {"rand": _s.token_hex(4), "ts": str(int(time.time())), "mode": mode, "base": base}
             if not tc.get("needsSetup"):
@@ -1369,6 +1403,7 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
                         c_lines: list[str] = []
                         cok, cwhy = await _steps(c, tc["cleanup"], env, c_lines, cleanup=True, exec_fn=exec_fn)
                         cl = "done" if cok else "failed: " + cwhy
+                        dirty = dirty or (not cok and mode == "public")
                         steps_txt += ["cleanup:"] + c_lines
                     else:
                         cl = "off"
@@ -1397,6 +1432,21 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
             out.append(_skip_row("teardown: remove the shared test account", "skipped: cleanup is switched off for this place, the shared test account stays", True, {}))
         if on_result:
             on_result(out[-1])
+    if st_["cleanup"] and st_["mutate"] and exec_fn and getattr(exec_fn, "services", None) and any(r.get("mutates") and not r.get("skipped") for r in out):
+        try:  # safety net: whatever the tests' own cleanup missed (no DELETE endpoint, a test stopped half way) is removed from the database
+            from . import testdata as TD
+            sw = await TD.sweep(exec_fn, await exec_fn.services(), suite)
+            if sw["removed"] or sw["note"]:
+                bad = bool(sw["note"]) and not sw["removed"]
+                out.append({"name": "scenario: cleanup: leftover test data", "ok": not bad, "level": "fail" if bad else "warn", "mutates": True, "skipped": False,
+                            "cleanup": "done" if sw["removed"] else "", "group": "setup", "covers": [], "ms": 0,
+                            "detail": (f"removed {sw['removed']} leftover row(s) of the tests from: {', '.join(sw['tables'])} (their own cleanup missed them)" if sw["removed"] else sw["note"])
+                                      + (f"\n{sw['note']}" if sw["removed"] and sw["note"] else "")})
+                if on_result:
+                    on_result(out[-1])
+        except Exception as e:  # a safety net must never fail a run
+            out.append({"name": "scenario: cleanup: leftover test data", "ok": True, "level": "warn", "mutates": True, "skipped": False, "cleanup": "", "group": "setup",
+                        "covers": [], "ms": 0, "detail": f"could not check for leftovers: {str(e)[:120]}"})
     return out
 
 
@@ -1406,6 +1456,11 @@ def exec_in(t: Target):
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", service):
             return 2, "bad service name"
         return await t.compose(None, "exec", "-T", service, "sh", "-c", command, timeout=90)
+
+    async def services() -> list[str]:
+        code, out = await t.compose(None, "config", "--services", timeout=60)
+        return [x.strip() for x in out.splitlines() if re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", x.strip())] if code == 0 else []
+    run.services = services
     return run
 
 
@@ -1458,6 +1513,8 @@ Cleaning up test data: a test that creates data has "mutates": true and a "clean
 run settings allow it (by default: on the public site yes, on this PC no), so a created test user can be deleted again. Steps whose variables were never
 filled in (the test stopped before sign-up) are skipped. Besides normal request steps a cleanup may contain {"exec": {"service": "db", "command": "psql -U app -c \\"delete from users where email='{{email}}'\\""}}
 - a command inside a docker compose service - for apps that have no "delete my account" endpoint.
+HARD RULE for the real site: a test that creates data and has neither `cleanup` steps nor its own DELETE step is SKIPPED there (it would stay in the user's database), a shared
+`setup` without `teardown` is skipped too, and after one failed cleanup no more test data is created. Always write the cleanup (or a teardown that deletes the account).
 Shared account (sign-up happens ONCE for the whole run, not in every test): top-level "setup": [steps] runs first (sign up + sign in, `save` the token and ids), tests that need that account
 have "needsSetup": true and just use {{token}} / {{email}} (cookies are shared too), top-level "teardown": [steps] runs at the very end and deletes the account (a request step or {"exec": ...}).
 Tests that must create their own users (sign-up, duplicate e-mail, wrong password, "user B must not see user A's data") do not use needsSetup. Example:

@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as C from '../core.js';
 import { useCoreEvents } from '../hooks.js';
-import { useUi } from './ui.jsx';
+import { Loader, useUi } from './ui.jsx';
 
 const gb = b => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.round(b / 1e6) + ' MB');
 const dur = s => { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`; };
@@ -39,7 +39,7 @@ function CleanDialog({ onDone }) {
           ) : <p className="small">No unused images — nothing to remove{plan.cache ? ', only the build cache' : ''}.</p>}
         </>
       )}
-      <div className="row"><button className="primary-btn" disabled={!plan || busy} onClick={go}>{busy ? 'Cleaning…' : 'Free up space'}</button><button onClick={closeModal}>Cancel</button></div>
+      <div className="row"><button className="primary-btn" disabled={!plan || busy} onClick={go}>{busy ? <><i className="lt-spin" />{' Cleaning…'}</> : 'Free up space'}</button><button onClick={closeModal}>Cancel</button></div>
     </>
   );
 }
@@ -54,7 +54,7 @@ export function ServerStats() {
   const load = () => { setBusy(true); C.serverStats().then(d => { none.current = false; setS(d); setE(''); }).catch(x => { none.current = /No server is selected/i.test(x.message); setE(x.message); }).finally(() => setBusy(false)); };
   useEffect(() => { load(); const t = setInterval(() => !document.hidden && !none.current && load(), 15000); return () => clearInterval(t); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!s && /No server is selected/i.test(e)) return null;
-  if (!s && !e) return <div className="hs-panel"><div className="muted small">Reading the server…</div></div>;
+  if (!s && !e) return <div className="hs-panel"><Loader small text="Reading the server" /></div>;
   const mem = s?.mem, disk = s?.disk, swap = s?.swap;
   const memPct = mem ? (mem.used / mem.total) * 100 : 0, diskPct = disk ? (disk.used / disk.total) * 100 : 0;
   return (
@@ -65,7 +65,7 @@ export function ServerStats() {
         <span style={{ flex: 1 }} />
         <label className="small muted ar-alert" title="A message in the chat and a pop-up when a container stops, memory goes over 85% or the disk over 90%"><input type="checkbox" checked={al} onChange={ev => toggleAl(ev.target.checked)} /> Alert me</label>
         <button className="mini" onClick={() => setModal(<CleanDialog onDone={load} />)}>Free up space</button>
-        <button className="mini" disabled={busy} onClick={load}>{busy ? '…' : 'Refresh'}</button></div>
+        <button className="mini" disabled={busy} onClick={load}>{busy ? <i className="lt-spin" /> : 'Refresh'}</button></div>
       {e && !s && <div className="hs-err small">{e}</div>}
       {s && (
         <div className="st-grid">
@@ -161,10 +161,10 @@ function Detail({ n, reload, busyApp, setBusyApp }) {
       <div className="row">
         <b>{n.label}</b><span className="muted small">{n.id} · {n.image || 'image'}</span>
         <span style={{ flex: 1 }} />
-        <button className="mini" disabled={!!busyApp} onClick={() => act('start')}>{busyApp === 'start' ? '…' : 'Start'}</button>
-        <button className="mini" disabled={!!busyApp} onClick={() => act('stop')}>{busyApp === 'stop' ? '…' : 'Stop'}</button>
-        <button className="mini" disabled={!!busyApp} onClick={() => act('restart')}>{busyApp === 'restart' ? '…' : 'Restart'}</button>
-        <button className="mini" disabled={logBusy} onClick={logs}>{logBusy ? '…' : log == null ? 'Logs' : 'Refresh logs'}</button>
+        <button className="mini" disabled={!!busyApp} onClick={() => act('start')}>{busyApp === 'start' ? <i className="lt-spin" /> : 'Start'}</button>
+        <button className="mini" disabled={!!busyApp} onClick={() => act('stop')}>{busyApp === 'stop' ? <i className="lt-spin" /> : 'Stop'}</button>
+        <button className="mini" disabled={!!busyApp} onClick={() => act('restart')}>{busyApp === 'restart' ? <i className="lt-spin" /> : 'Restart'}</button>
+        <button className="mini" disabled={logBusy} onClick={logs}>{logBusy ? <i className="lt-spin" /> : log == null ? 'Logs' : 'Refresh logs'}</button>
       </div>
       <div className="small muted ar-facts">
         {l?.status && <span>{l.status}</span>}
@@ -203,7 +203,7 @@ function Tester({ data }) {
           {eps.map((e, i) => <option key={i} value={i}>{e.method} {e.path}{e.desc ? ' — ' + e.desc.slice(0, 40) : ''}</option>)}</select>}
         <select value={method} onChange={e => setMethod(e.target.value)}>{METHODS.map(m => <option key={m}>{m}</option>)}</select>
         <input className="ar-path" value={path} onChange={e => setPath(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()} placeholder="/api/health" />
-        <button className="primary-btn" disabled={busy} onClick={send}>{busy ? 'Sending…' : 'Send'}</button>
+        <button className="primary-btn" disabled={busy} onClick={send}>{busy ? <><i className="lt-spin" />{' Sending…'}</> : 'Send'}</button>
       </div>
       <div className="row">
         <input className="ar-auth" type="password" value={auth} onChange={e => setAuth(e.target.value)} placeholder="Token for protected requests (optional, not saved)" autoComplete="off" />
@@ -279,7 +279,7 @@ export function ArchPanel({ showTest = true, showArch = true }) {
         <span className="muted small">containers, ports and links — the same system as the Architecture tab</span>
         <span style={{ flex: 1 }} />
         <button className="mini" disabled={!data?.nodes?.length} onClick={resetLayout} title="Put the containers in neat columns again (forgets your manual placement)">Arrange</button>
-        {data?.notDeployed?.length > 0 && <button className="mini" disabled={verifying} onClick={checkCode} title="Claude reads the project's code and marks what is already done — the planned tiles go away on their own">{verifying ? 'Checking the code…' : 'Check code'}</button>}
+        {data?.notDeployed?.length > 0 && <button className="mini" disabled={verifying} onClick={checkCode} title="Claude reads the project's code and marks what is already done — the planned tiles go away on their own">{verifying ? <><i className="lt-spin" />{' Checking the code…'}</> : 'Check code'}</button>}
         {data?.nodes?.length > 0 && <button className="mini" onClick={sync} title="Add a card in the Architecture tab for every container that has none">Sync cards</button>}
         {data?.url && <a className="mini-link" href={data.url} target="_blank" rel="noreferrer">Open site ↗</a>}</div>
       {e && <div className="hs-err small">{e}</div>}

@@ -264,7 +264,7 @@ function TopBar() {
       <div id="grow" />
       {state.busy && <StopBtn />}
       {state.project && state.world !== 'hub' && <button className="proj-pill" onClick={() => C.setWorld('hub')} title="Switch project">{state.project.title}</button>}
-      {state.project && <button className={'roundbtn' + (C.recording() ? ' rec' : '')} title="Talk to Claude" onClick={mic}>{stt ? '…' : <Mic />}</button>}
+      {state.project && <button className={'roundbtn' + (C.recording() ? ' rec' : '')} title="Talk to Claude" onClick={mic}>{stt ? <i className="lt-spin" /> : <Mic />}</button>}
       <button className="roundbtn" title="Settings" onClick={() => setModal(<AppSettings onRoot={() => setModal(<Settings />)} />)}><Gear /></button>
       <button className="roundbtn" title="Open in VR headset: address and PIN" onClick={() => setModal(<HeadsetModal />)}><Wifi /></button>
       <a href="/vr" title="Open VR"><button className="roundbtn" title="Open VR"><Visor /></button></a>
@@ -333,7 +333,7 @@ function Settings({ first }) {
       </div>
       <label className="row" style={{ margin: '6px 0' }}><input type="checkbox" checked={move} onChange={e => setMove(e.target.checked)} /> Move existing projects there (code, history and chat included)</label>
       <div className="row" style={{ marginTop: 10 }}>
-        <button className="pri" disabled={busy} onClick={ok}>{busy ? 'Moving…' : 'Use this folder'}</button>
+        <button className="pri" disabled={busy} onClick={ok}>{busy ? <><i className="lt-spin" />{' Moving…'}</> : 'Use this folder'}</button>
         <button onClick={closeModal}>{first ? 'Later' : 'Cancel'}</button>
       </div>
     </>

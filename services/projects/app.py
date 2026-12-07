@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import os
 import shutil
 import sqlite3
@@ -195,8 +196,21 @@ def unique_id(title: str) -> str:
     return pid
 
 
+def previous_id(work_dir: Path) -> str | None:
+    """The id this folder had when it was deployed (saved next to the deploy files). A project that is re-imported keeps it, so the app's
+    server address, port, folder and data stay attached to it. None when the folder never was deployed or the id is taken by another project."""
+    try:
+        pid = json.loads((work_dir / ".immersa_cache" / "deploy" / "compose-name.json").read_text(encoding="utf-8")).get("pid")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(pid, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,80}", pid):
+        return None
+    with db() as con:
+        return None if con.execute("SELECT 1 FROM projects WHERE id=?", (pid,)).fetchone() else pid
+
+
 def insert_project(title: str, work_dir: Path, board: dict | None = None, session_id: str | None = None, meta: dict | None = None) -> dict:
-    pid = unique_id(title)
+    pid = previous_id(work_dir) or unique_id(title)
     t = now_ms()
     p = {"id": pid, "title": title or "New project", "workDir": str(work_dir), "createdAt": t, "updatedAt": t,
          "sessionId": session_id, "board": normalize_board(board or empty_board()), "meta": meta or {}}

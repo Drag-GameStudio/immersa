@@ -224,6 +224,20 @@ async def hosting_down(pid: str):
     return await call("agent", "POST", f"/deploy/{pid}/down", timeout=240)
 
 
+@app.get("/api/p/{pid}/volumes")
+async def volumes_list(pid: str, target: str = "local"):
+    return await call("agent", "GET", f"/deploy/{pid}/volumes", params={"target": target}, timeout=120)
+
+
+@app.post("/api/p/{pid}/volumes/{action}")
+async def volumes_action(pid: str, action: str, request: Request):
+    if action not in ("adopt", "dismiss", "delete"):
+        raise AppError(404, "unknown action")
+    b = await request.json()
+    return await call("agent", "POST", f"/deploy/{pid}/volumes/{action}", timeout=180,
+                      json={k: str(b.get(k) or "")[:200] for k in ("target", "project", "name")})
+
+
 @app.post("/api/p/{pid}/test/{target}")
 async def test_deployed(pid: str, target: str):
     if target not in ("local", "oracle"):
@@ -252,6 +266,12 @@ async def run_saved_suite(pid: str, target: str):
 @app.post("/api/p/{pid}/tests/ignore")
 async def ignore_tests(pid: str, b: dict):
     return await call("agent", "POST", f"/deploy/{pid}/tests-ignore", json={"names": [str(x) for x in b.get("names") or []][:200], "on": bool(b.get("on", True))}, timeout=15)
+
+
+@app.post("/api/p/{pid}/tests/sweep")
+async def sweep_tests(pid: str, b: dict):
+    """Delete the leftover test data (rows with the tests' unique markers) from the database of this PC / the server."""
+    return await call("agent", "POST", f"/deploy/{pid}/sweep", json={"target": "oracle" if b.get("target") == "oracle" else "local"}, timeout=120)
 
 
 @app.post("/api/p/{pid}/tests/fix")
@@ -476,7 +496,7 @@ async def reject(pid: str):
 
 @app.post("/api/p/{pid}/run/{kind}")
 async def run_kind(pid: str, kind: str):
-    if kind not in ("analyze", "analyze_ai", "logic", "devops", "deploy", "docker", "cloud", "oracle", "tests"):
+    if kind not in ("analyze", "analyze_ai", "logic", "devops", "deploy", "docker", "cloud", "oracle", "tests", "local"):
         raise AppError(400, "Unknown task")
     return await call("agent", "POST", "/runs", json={"pid": pid, "kind": kind})
 

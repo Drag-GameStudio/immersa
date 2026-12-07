@@ -12,6 +12,8 @@ import { DeployPanel, HostsPanel } from './Servers.jsx';
 import { LoadPanel } from './Load.jsx';
 import { TestsPanel, PreDeployCard } from './Tests.jsx';
 import { SecretsPanel } from './Secrets.jsx';
+import { VolumesPanel } from './Volumes.jsx';
+import { LocalCard } from './Local.jsx';
 
 const { state } = C;
 const money = v => v == null || isNaN(v) ? '—' : v === 0 ? '$0' : `$${Number(v).toLocaleString('en-US', { maximumFractionDigits: v < 10 ? 2 : 0 })}`;
@@ -152,7 +154,7 @@ function TidyPanel() {
       <div className="row" style={{ marginTop: 10 }}>
         <span style={{ flex: 1 }} />
         {sure.length > 0 && <button className="mini" disabled={busy} onClick={() => run(() => C.hygieneFix(sure.map(f => f.id)), 'Removed ' + sure.length)}>Remove all the AI marked ({sure.length})</button>}
-        <button className="primary-btn" disabled={busy} onClick={() => run(C.hygieneScan, 'Checked')}>{busy ? 'Checking…' : 'Check now'}</button>
+        <button className="primary-btn" disabled={busy} onClick={() => run(C.hygieneScan, 'Checked')}>{busy ? <><i className="lt-spin" />{' Checking…'}</> : 'Check now'}</button>
       </div>
     </div>
   );
@@ -174,7 +176,7 @@ function MemoryPanel() {
       <div className="sv-top"><b>Project memory</b><span className="muted small">{d.path}</span></div>
       <p className="muted small">Claude reads this file at the start of every task, so decisions are not forgotten between chats. “Facts” is updated by Immersa; add your own lines under “Decisions”, or write “запомни …” in the chat. API keys are kept in Secrets — only their names appear here.</p>
       <textarea className="mem-text" spellCheck={false} value={text} onChange={e => setText(e.target.value)} />
-      <div className="row"><span style={{ flex: 1 }} />{dirty && <button className="mini" onClick={() => setText(d.text)}>Undo</button>}<button className="primary-btn" disabled={!dirty || busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button></div>
+      <div className="row"><span style={{ flex: 1 }} />{dirty && <button className="mini" onClick={() => setText(d.text)}>Undo</button>}<button className="primary-btn" disabled={!dirty || busy} onClick={save}>{busy ? <><i className="lt-spin" />{' Saving…'}</> : 'Save'}</button></div>
     </div>
   );
 }
@@ -256,7 +258,7 @@ function DeleteProject({ p }) {
         <span>Also remove it from the server: containers, images, its data volumes and the address. <b>Its data on the server is lost.</b> (A database in the shared PostgreSQL stays.)</span></label>
       <div className="row dp-actions">
         <button className="ghost-btn" onClick={closeModal} disabled={wait}>Cancel</button>
-        <button className="danger-btn" onClick={go} disabled={wait}>{wait ? 'Deleting…' : 'Delete'}</button>
+        <button className="danger-btn" onClick={go} disabled={wait}>{wait ? <><i className="lt-spin" />{' Deleting…'}</> : 'Delete'}</button>
       </div>
     </div>
   );
@@ -279,7 +281,7 @@ function RenameProject({ p }) {
       <input ref={ref} className="rn-input" value={name} maxLength={60} spellCheck={false} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') go(); }} />
       <div className="row dp-actions">
         <button className="ghost-btn" onClick={closeModal} disabled={wait}>Cancel</button>
-        <button className="primary-btn" onClick={go} disabled={wait || !name.trim()}>{wait ? 'Saving…' : 'Rename'}</button>
+        <button className="primary-btn" onClick={go} disabled={wait || !name.trim()}>{wait ? <><i className="lt-spin" />{' Saving…'}</> : 'Rename'}</button>
       </div>
     </div>
   );
@@ -401,6 +403,7 @@ function BackupPanel() {
   const [file, setFile] = useState(null); // { name, doc, info }
   const [what, setWhat] = useState({ general: true, projects: true, servers: true, keys: true, ui: true });
   const [res, setRes] = useState(null);
+  const fileRef = useRef(null);
   const fail = e => toast('Backup', e.message, '#ff7b72');
 
   const doExport = async () => {
@@ -441,11 +444,15 @@ function BackupPanel() {
         <input type="checkbox" checked={secrets} onChange={e => setSecrets(e.target.checked)} />
       </label>
       {secrets && <p className="small" style={{ color: '#d29922', margin: '4px 0' }}>⚠ With keys the file gives access to your servers. Keep it private: do not put it in Git, e-mail or a chat.</p>}
-      <div className="row"><button className="pri" disabled={busy} onClick={doExport}>Export settings</button>
+      <div className="row"><button className="primary-btn" disabled={busy} onClick={doExport}>Export settings</button>
         {saved && <span className="muted small">Saved: <code>{saved}</code></span>}</div>
 
       <h4 style={{ margin: '16px 0 4px' }}>Import</h4>
-      <div className="row"><input type="file" accept=".json,application/json" onChange={pickFile} disabled={busy} /></div>
+      <div className="file-pick">
+        <input ref={fileRef} type="file" accept=".json,application/json" onChange={pickFile} disabled={busy} />
+        <button className="primary-btn" disabled={busy} onClick={() => fileRef.current?.click()}>Choose settings file…</button>
+        <span className="file-name">{file ? file.name : 'No file chosen (a .json file made by Export)'}</span>
+      </div>
       {file && (
         <div style={{ marginTop: 8 }}>
           <div className="muted small">{file.name} · made {file.info.exportedAt || '?'} · Immersa {file.info.appVersion || '?'}{file.info.includesSecrets ? ' · contains keys' : ''}</div>
@@ -455,7 +462,7 @@ function BackupPanel() {
           {file.info.includesSecrets && tick('keys', 'API keys', file.info.keys)}
           {tick('ui', 'Interface preferences', file.info.ui)}
           <p className="muted small">Existing servers are never overwritten. Nothing is deleted.</p>
-          <div className="row"><button className="pri" disabled={busy} onClick={doImport}>Import</button></div>
+          <div className="row"><button className="primary-btn" disabled={busy} onClick={doImport}>Import selected</button></div>
         </div>
       )}
       {res && (
@@ -510,7 +517,7 @@ function KeyRow({ k, focus, why, toast }) {
       <div className="row" style={{ gap: 8 }}>
         <input ref={ref} type="password" autoComplete="off" spellCheck={false} placeholder={k.set ? 'Paste a new key to replace' : 'Paste the key here'} value={v}
           onChange={e => setV(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && v.trim()) save(); }} style={{ flex: 1 }} />
-        <button className="pri" disabled={busy || !v.trim()} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
+        <button className="pri" disabled={busy || !v.trim()} onClick={save}>{busy ? <><i className="lt-spin" />{' Saving…'}</> : 'Save'}</button>
         {k.set && !v && <button disabled={busy} onClick={async () => { setBusy(true); setRes(await C.checkKey(k.name).catch(e => ({ ok: false, text: e.message }))); setBusy(false); }}>Check</button>}
         {k.set && !v && <button className="ghost-btn" disabled={busy} onClick={() => { if (confirm(`Remove the ${k.title} key from this PC?`)) { setV(''); C.saveKey(k.name, '').then(() => setRes({ ok: true, text: 'Removed' })); } }}>Remove</button>}
       </div>
@@ -606,6 +613,7 @@ const DEVOPS_TABS = [
   { id: 'secrets', name: 'Secrets' },
   { id: 'domain', name: 'Domain' },
   { id: 'monitor', name: 'Containers' },
+  { id: 'volumes', name: 'Volumes' },
   { id: 'tests', name: 'Tests' },
   { id: 'load', name: 'Load test' },
   { id: 'memory', name: 'Memory' },
@@ -653,10 +661,11 @@ export function DevopsView() {
         <button className="ghost-btn" onClick={() => C.setWorld('servers')} title="Connected servers: add, check, set up">Servers →</button>
       </div>
       <div className="dv-body" key={tab} role="tabpanel">
-        {tab === 'deploy' && <><PreDeployCard goTests={() => go('tests')} /><DeployPanel /></>}
+        {tab === 'deploy' && <><PreDeployCard goTests={() => go('tests')} /><LocalCard goTests={() => go('tests')} /><DeployPanel /></>}
         {tab === 'domain' && <DomainPanel />}
         {tab === 'secrets' && <SecretsPanel goDeploy={() => go('deploy')} />}
         {tab === 'monitor' && <><ServerStats /><ArchPanel /></>}
+        {tab === 'volumes' && <VolumesPanel />}
         {tab === 'tests' && <TestsPanel />}
         {tab === 'load' && <LoadPanel />}
         {tab === 'memory' && <MemoryPanel />}

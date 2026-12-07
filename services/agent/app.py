@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import shlex
 import traceback
@@ -27,6 +28,8 @@ from . import hosting as H
 from . import oracle as O
 from . import release as R
 from . import arch as AR
+from . import volumes as V
+from . import rag as RAG
 from . import loadtest as LT
 from . import secrets_store as SS
 from . import devtool as DT
@@ -43,6 +46,28 @@ from . import domains as DM
 from .runner import ClaudeError, Run, ask_readonly, kill_tree, run_claude, running, set_busy
 
 app = make_app("agent")
+
+
+@app.on_event("startup")
+async def _docker_boot():
+    """Opening Immersa also wakes Docker Desktop up (in the background): the Volumes tab, tests and deploy need it, and it takes a minute to start."""
+    if os.environ.get("IMMERSA_NO_DOCKER_BOOT") == "1":
+        return
+    await asyncio.to_thread(H.boot_docker)
+
+
+@app.on_event("startup")
+async def _pin_all():
+    """Every project's pinned docker name is known before any deploy/optimize code asks for it."""
+    async def go():
+        for _ in range(30):
+            try:
+                for r in await _rows():
+                    await project(r["id"])
+                return
+            except Exception:
+                await asyncio.sleep(2)
+    _tasks.add(asyncio.create_task(go()))
 
 
 @app.on_event("startup")
@@ -222,7 +247,26 @@ def short(t: str) -> str:
 
 
 async def project(pid: str, chat: int = 0) -> dict:
-    return await call("projects", "GET", f"/projects/{pid}", params={"chat": chat})
+    p = await call("projects", "GET", f"/projects/{pid}", params={"chat": chat})
+    try:
+        await _pin(p)
+    except Exception:
+        pass
+    return p
+
+
+async def _rows() -> list[dict]:
+    """All projects as short rows (id, workDir) — enough to tell which docker data belongs to whom."""
+    lst = await call("projects", "GET", "/projects")
+    rows = lst.get("projects", lst) if isinstance(lst, dict) else lst
+    return [r for r in rows if isinstance(r, dict)]
+
+
+async def _pin(p: dict) -> None:
+    """The docker compose name is pinned in the project folder: a changed project id must never mean a new empty database (volumes.py)."""
+    cur = await asyncio.to_thread(V.read_pin, p)
+    others = await _rows() if cur and cur.get("pid") not in (None, p["id"]) else None  # only when the id differs from the pinned one
+    await asyncio.to_thread(V.pin, p, others)
 
 
 async def set_meta(pid: str, key: str, value) -> None:
@@ -339,6 +383,53 @@ async def oracle_run(run: Run, p: dict) -> None:
     await deploy_run(run, p, "oracle")
 
 
+async def local_run(run: Run, p: dict) -> None:
+    """"Run on this PC": start the app in Docker here to try it. With the Docker files already in place it is a plain script (no AI, no tokens,
+    no public tunnel, nothing goes to a server); the first time Claude writes the files (the normal local deploy)."""
+    pid = p["id"]
+    t = DT.target_of(p, "local")
+    if not (t.w / "docker-compose.yml").exists():
+        return await deploy_run(run, p, "local")
+    await message(pid, "user", "Run the app on this PC")
+    loop = asyncio.get_running_loop()
+    say = lambda s: activity(pid, "docker", "info", s)
+    last = [0.0]
+
+    def on_line(line: str) -> None:
+        if time.time() - last[0] > 0.7 or re.search(r"error|fail|ошиб", line, re.I):
+            last[0] = time.time()
+            asyncio.run_coroutine_threadsafe(say(line[:200]), loop)
+    try:
+        await H.ensure_docker(say, lambda: run.stopped)
+    except RuntimeError as e:
+        raise ClaudeError(str(e))
+    DT.test_token(t.w)
+    stop_msg = await V.guard(p, "local", await _rows())  # old data of this app that belongs to nobody: ask before starting on an empty database
+    if stop_msg:
+        raise ClaudeError(stop_msg)
+    await say("building and starting the containers on this PC…")
+    h = DT.Holder()
+    run.subs.append(h)
+    code, out = await DT.op(p, "local", ["up"], h, on_line)
+    if run.stopped:
+        raise ClaudeError("Stopped")
+    if code != 0:
+        raise ClaudeError("Could not start the app on this PC:\n" + out[-900:] + "\n\nPress Deploy on this PC (AI) to let Claude fix the Docker files.")
+    await say("testing: containers, health, logs…")
+    live = LiveTest(pid, "local")
+    rep = None
+    try:
+        rep = await DT.test(t, public=False, progress=live)
+    finally:
+        await live.end(rep)
+    port = rep.get("port") or t.port
+    old = ((p.get("meta") or {}).get("deploy") or {}).get("docker") or {}
+    await set_deploy(pid, "docker", {**old, "ok": True, "built": True, "running": True, "port": port, "local": f"http://localhost:{port}", "test": rep["ok"]})
+    await set_deploy(pid, "lastTest", {**rep, "target": "local"})
+    await message(pid, "assistant", f"Running on this PC: http://localhost:{port}\n\n" + DT.report_text(rep) +
+                  "\n\nThis copy has its own data (Docker volumes on this PC) — the server's database is not touched.", {"deploy": "local"}, run)
+
+
 async def predeploy_gate(run: Run, p: dict, w: Path, say, stopped, on_line, force: bool = False) -> None:
     """Before anything goes to the server: start the project in Docker on THIS PC and run the saved tests there (data-creating tests allowed,
     their cleanup per the "local" run settings). A failure stops the deploy: nothing is sent. Skipped on the first deploy (no tests yet) and when
@@ -449,6 +540,14 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
         await say(f"deploy files go to the project folder: {w}")
         DT.test_token(w)
         if not local:
+            note = await V.reconcile(p)  # a new project id must not publish a second empty copy of an app that is already on the server
+            if note:
+                await say(note)
+        stop_msg = await V.guard(p, target, await _rows())  # old data of this app that belongs to nobody -> never silently start on an empty database
+        if stop_msg:
+            await set_deploy(pid, "volumes", {"found": True, "target": target})
+            raise ClaudeError(stop_msg)
+        if not local:
             await predeploy_gate(run, p, w, say, stopped, on_line)
         if not local and DT.load(w).get("backupBeforeDeploy", True) and (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}).get("ok"):
             await say("backing up the app's data before the update…")
@@ -546,7 +645,7 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
         live = LiveTest(pid, target)
         rep = None
         try:
-            rep = await DT.test(t, public=bool(url), endpoints=(p.get("board") or {}).get("endpoints") or [], progress=live)
+            rep = await DT.test(t, public=bool(url), endpoints=(p.get("board") or {}).get("endpoints") or [], progress=live, scenarios=True)
         finally:
             await live.end(rep)
         await DT.graph(t)
@@ -770,7 +869,8 @@ DEVOPS_CHAT = """[Immersa · DevOps chat] You are the DevOps engineer of the pro
 Working folder: @DIR@ (deploy files: docker-compose.yml, Dockerfile.*, .env, tests.json). The project code is in ../.. - read it when needed, change it ONLY if the user asks.
 Run operations with the one command `immersa-devops <command>` (one simple command per Bash call, no pipes, no ';', no sleep). Commands:
 @HELP@
-Deploying to a server or deleting data: do it only when the user clearly asked for it in this message. Answer briefly (max 8 lines), in the user's language."""
+Deploying to a server or deleting data: do it only when the user clearly asked for it in this message. Prefer `immersa-devops search <words>` to find code before opening files; relevant passages are often already attached to the message.
+Answer briefly (max 8 lines), in the user's language."""
 
 TESTS_CHAT = """[Immersa · Tests chat] You maintain the saved HTTP tests of the project “@TITLE@”: the file @DIR@/tests.json. This is the user's conversation about tests: add, change, explain or
 investigate tests; why one fails; what is not covered. The project code is in ../.. - read it when needed, change it ONLY if the user asks.
@@ -794,8 +894,16 @@ async def chan_chat_run(run: Run, p: dict, b: "RunIn") -> None:
     await message(pid, "user", text)
     first = not (((p.get("meta") or {}).get("sessions") or {}).get(ch))
     ctx = (DEVOPS_CHAT if ch == "devops" else TESTS_CHAT).replace("@TITLE@", p["title"]).replace("@DIR@", str(t.w)).replace("@HELP@", DT.HELP if ch == "devops" else DT.TESTS_HELP)
-    res = await run_claude(run, p, (ctx + "\n\nUser: " if first else "") + text, "tools", model=FAST, session=True, chan=ch, cwd=str(t.w),
-                           tools=DT.CLAUDE_TOOLS, env=DT.tool_env(pid, target), add_dirs=[str(t.w.parent.parent)], max_turns=40)
+    back = ""
+    if first:  # a fresh session (new chat or reset after it grew): replay only the last few messages of THIS chat
+        old = [m for m in after_divider([x for x in (p.get("chat") or []) if x.get("ch", "arch") == ch]) if m["role"] in ("user", "assistant")][-6:]
+        if old:
+            back = "\n\nRecent messages of this chat (short):\n" + "\n".join(f"{'User' if m['role'] == 'user' else 'Claude'}: {m['text'][:350]}" for m in old)
+    env = {**DT.tool_env(pid, target), "MAX_THINKING_TOKENS": "4000"}
+    if p.get("codeFiles") and len(text) > 25 and not re.match(r"^\s*(да|нет|ок|ok|yes|no|go|давай)\b", text, re.I):
+        text += await asyncio.to_thread(RAG.hint, p.get("workDir"), text, 4, 3000)  # relevant project passages, so Claude does not have to open files one by one  # operations, not deep design: small thinking budget
+    res = await run_claude(run, p, (ctx + back + "\n\nUser: " if first else "") + text, "tools", model=FAST, session=True, chan=ch, cwd=str(t.w),
+                           tools=DT.CLAUDE_TOOLS, env=env, add_dirs=[str(t.w.parent.parent)], max_turns=30)
     display, _, _, _ = extract_blocks(res)
     await message(pid, "assistant", display or res or "Done.", None, run)
     if ch == "tests":
@@ -819,6 +927,7 @@ async def fixtests_run(run: Run, p: dict, text: str) -> None:
                       "\n    ".join(str(r["detail"]).splitlines()[:6])[:900] for r in bad[:25])
     eps = sorted({c for r in bad for c in (cov.get(r.get("tname") or r["name"]) or [])})[:12]
     code = DT.code_snippets(p["workDir"], eps) if eps else ""
+    rag_txt = await asyncio.to_thread(RAG.hint, p.get("workDir"), " ".join(f"{r.get('tname') or r['name']} {str(r['detail'])[:200]}" for r in bad[:6]), 4, 3500)
     prompt = (f"{header(p)}\n\nThe saved HTTP tests failed against the project running in Docker on this PC. Make them pass the RIGHT way.\n"
               f"Tests: {w / DT.SUITE_FILE}\nFailed ({len(bad)}):\n{items}\n\n"
               "For each failure decide first (read only the code of that endpoint, use Grep):\n"
@@ -827,7 +936,7 @@ async def fixtests_run(run: Run, p: dict, text: str) -> None:
               "Tests whose name starts with \"auto\" are generated by Immersa from the OpenAPI contract and are not in tests.json: for them fix the project (a clean 4xx instead of a 500, a missing auth check).\n"
               "Never weaken a test just to turn it green, never delete a test, never touch other tests. A 429 means the rate limiter has no test switch: "
               f"{TEST_SUPPORT}\n"
-              + (f"Code of the failing endpoints (already found for you; read more only if you must):\n{code}\n" if code else "") +
+              + (f"Code of the failing endpoints (already found for you; read more only if you must):\n{code}\n" if code else "") + rag_txt +
               "No need to run or deploy anything: Immersa rebuilds the project and re-runs the tests right after you. Final answer: one line per failure (what was wrong, what you changed), max 8 lines.")
     res = await run_claude(run, p, prompt, "edit", model=FAST, session=False, env=_chat_env(p), max_turns=60)
     display, _, _, _ = extract_blocks(res)
@@ -1017,6 +1126,8 @@ async def execute(run: Run, b: "RunIn") -> None:
             await message(pid, "assistant", "Implementation plan — approve it and I’ll start coding:\n\n" + plan, {"plan": plan_id})
         elif kind in ("docker", "deploy"):
             await docker_run(run, p)
+        elif kind == "local":
+            await local_run(run, p)
         elif kind == "oracle":
             await oracle_run(run, p)
         elif kind == "tests":
@@ -1091,7 +1202,8 @@ async def _hint(p: dict, text: str) -> str:
         return ""
     try:
         cm = await call("projects", "GET", f"/projects/{p['id']}/codemap", timeout=60)
-        return EC.files_hint(await asyncio.to_thread(EC.relevant_files, p, cm, text))
+        files = EC.files_hint(await asyncio.to_thread(EC.relevant_files, p, cm, text))
+        return files + await asyncio.to_thread(RAG.hint, p.get("workDir"), text)  # the passages themselves: fewer tool turns, fewer tokens
     except Exception:  # noqa: BLE001 — a hint is optional
         return ""
 
@@ -1128,7 +1240,7 @@ class RunIn(BaseModel):
 
 
 TITLES = {"chat": "Claude is planning", "approve": "Running the plan", "spec": "Writing the spec", "implement": "Preparing an implementation plan",
-          "analyze": "Scanning the imported project", "analyze_ai": "Deep analysis of the imported project", "deploy": "Deploying containers", "docker": "Deploying containers",
+          "analyze": "Scanning the imported project", "analyze_ai": "Deep analysis of the imported project", "deploy": "Deploying containers", "docker": "Deploying containers", "local": "Starting the app on this PC",
           "cloud": "Choosing clouds", "oracle": "Deploying to your server", "test": "Testing the deployment", "tests": "Claude is writing tests", "suite": "Running the saved tests", "fixtests": "Claude is fixing failed tests", "logic": "Mapping the code logic", "devops": "Pricing hosting"}
 
 
@@ -1160,7 +1272,7 @@ async def devops_run(pid: str, b: DevIn):
     if r and r.stopped:
         return {"code": 2, "text": "stopped by the user"}
     job = "oracle" if b.target == "oracle" else "docker"
-    READ_ONLY = {"info", "ps", "logs", "http", "test", "config", "check"}
+    READ_ONLY = {"info", "ps", "logs", "http", "test", "config", "check", "volumes"}
     if r and not r.server_ok and b.target == "oracle" and (b.args[:1] or [""])[0] not in READ_ONLY:
         return {"code": 3, "text": "Not allowed in this task: the user did not ask to deploy. Change only the code — "
                                    "the user ships it with the Deploy button in DevOps."}
@@ -1254,6 +1366,63 @@ async def hosting_down(pid: str):
     return {"ok": True, "message": msg}
 
 
+class VolIn(BaseModel):
+    target: str = "local"
+    project: str = ""
+    name: str = ""
+
+
+@app.get("/deploy/{pid}/volumes")
+async def volumes_list(pid: str, target: str = "local"):
+    """Data volumes on this PC or the server: owner, size, who uses them, and old data that may belong to this project."""
+    p = await project(pid)
+    if target == "oracle" and not O.state().get("ip"):
+        return {"target": target, "ok": False, "error": "No server is selected", "name": H.project_name(pid), "volumes": [], "found": []}
+    if target != "oracle" and not (H.docker_exe() and await H.docker_ready()):
+        return {"target": target, "ok": False, "error": "Docker Desktop is not running on this PC", "name": H.project_name(pid), "volumes": [], "found": []}
+    return await V.listing(p, "oracle" if target == "oracle" else "local", await _rows())
+
+
+@app.post("/deploy/{pid}/volumes/adopt")
+async def volumes_adopt(pid: str, b: VolIn):
+    """"Use this data": the project continues with the old compose name, so its database and files are the old ones. Nothing is copied or deleted."""
+    if pid in running:
+        raise AppError(409, "Claude is working — press Stop first")
+    p = await project(pid)
+    prev = H.project_name(pid)
+    if b.project in V.owned_names([r for r in await _rows() if r["id"] != pid]):
+        raise AppError(409, "This data belongs to another project of yours — one project must not use another one's database")
+    try:
+        await V.adopt(p, b.project)
+    except ValueError as e:
+        raise AppError(400, str(e))
+    msg = await V.stop_name(p, "oracle" if b.target == "oracle" else "local", prev) if prev != b.project else ""
+    if b.target == "oracle":
+        msg = (await V.reconcile(p) + " " + msg).strip()
+    await activity(pid, "oracle" if b.target == "oracle" else "docker", "info", f"data volumes: the project now uses {b.project}. {msg}")
+    return {"ok": True, "name": b.project, "message": "Done. Press Deploy to start the app on the old data. " + msg}
+
+
+@app.post("/deploy/{pid}/volumes/dismiss")
+async def volumes_dismiss(pid: str, b: VolIn):
+    p = await project(pid)
+    if not V.SAFE.match(b.project or ""):
+        raise AppError(400, "bad name")
+    await V.dismiss(p, b.project)
+    return {"ok": True}
+
+
+@app.post("/deploy/{pid}/volumes/delete")
+async def volumes_delete(pid: str, b: VolIn):
+    """Delete ONE volume that no container uses. A volume in use is refused by Docker itself."""
+    p = await project(pid)
+    why = await V.remove(p, "oracle" if b.target == "oracle" else "local", b.name)
+    if why:
+        raise AppError(409, why)
+    await activity(pid, "oracle" if b.target == "oracle" else "docker", "info", f"data volume {b.name} deleted")
+    return {"ok": True}
+
+
 class CleanIn(BaseModel):
     target: str
     mode: str  # free | delete
@@ -1262,6 +1431,26 @@ class CleanIn(BaseModel):
 @app.get("/catalog")
 async def catalog():
     return CAT.public()
+
+
+class SweepIn(BaseModel):
+    target: str = "local"
+
+
+@app.post("/deploy/{pid}/sweep")
+async def deploy_sweep(pid: str, b: SweepIn):
+    """"Clean test data" button: delete the rows the saved tests left behind (their own unique markers) from the Postgres of this PC / the server."""
+    if b.target not in ("local", "oracle"):
+        raise AppError(400, "target: local or oracle")
+    p = await project(pid)
+    try:
+        code, text = await DT.op(p, b.target, ["sweep"])
+    except O.OracleError as e:
+        raise AppError(409, str(e))
+    except OSError as e:
+        raise AppError(500, f"Could not run the cleanup: {e}")
+    await activity(pid, "docker" if b.target == "local" else "oracle", "info", "test data: " + text.splitlines()[0][:200])
+    return {"ok": code == 0, "message": text[:500]}
 
 
 @app.post("/deploy/{pid}/cleanup")
@@ -1342,7 +1531,7 @@ async def start_run(b: RunIn):
         raise AppError(400, "Empty message")
     if b.kind == "cloud":  # old multi-cloud flow used unverified providers — only your own server is launchable
         b.kind = "oracle"
-    if b.kind in ("docker", "deploy", "cloud", "oracle"):
+    if b.kind in ("docker", "deploy", "cloud", "oracle", "local"):
         reason = deploy_block(p, b.kind)
         if reason:
             raise AppError(400, reason)
@@ -1839,6 +2028,8 @@ def _chat_env(p: dict) -> dict:
         return env
     if (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}).get("ok"):
         env.update(DT.tool_env(p["id"], "oracle"))
+    elif (p.get("meta") or {}).get("deploy", {}).get("docker", {}).get("ok"):
+        env.update(DT.tool_env(p["id"], "local"))  # only this PC: Claude can still look into / run commands in the local containers
     return env
 
 

@@ -33,6 +33,10 @@ os.environ["PYTHONUNBUFFERED"] = "1"
 from shared.config import LOGS, PORTS  # noqa: E402
 
 ORDER = ["projects", "vcs", "speech", "agent", "gateway"]
+LABELS = {"projects": "Projects and chat history", "vcs": "Version history of your projects", "speech": "Voice input",
+          "agent": "AI agent: Claude, DevOps, tests, Docker", "gateway": "Web app and API (this window)"}
+STATUS = {n: "waiting" for n in ORDER}  # waiting | starting | ready | failed — shown on the splash of the window version
+LAST: dict[str, str] = {}               # last output line of each service (what it is doing right now)
 COLORS = {"projects": "36", "vcs": "35", "speech": "34", "agent": "33", "gateway": "32", "launcher": "37"}
 
 
@@ -117,6 +121,7 @@ class Service:
         for raw in iter(self.proc.stdout.readline, b""):
             line = raw.decode("utf-8", "replace").rstrip()
             if line:
+                LAST[self.name] = line[:110]
                 out(self.name, line)
 
     def healthy(self) -> bool:
@@ -133,6 +138,13 @@ class Service:
                 self.proc.wait(5)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+
+
+def snapshot() -> dict:
+    """What the splash shows while Immersa starts: every service, its plain-language name, its state and its last log line."""
+    items = [{"name": n, "label": LABELS.get(n, n), "state": STATUS.get(n, "waiting"), "last": LAST.get(n, "") if STATUS.get(n) == "starting" else ""} for n in ORDER]
+    done = sum(1 for i in items if i["state"] == "ready")
+    return {"items": items, "done": done, "total": len(items)}
 
 
 def banner() -> None:
@@ -199,11 +211,13 @@ def main() -> None:
         return
     out("launcher", "starting services: " + ", ".join(f"{n}:{PORTS[n]}" for n in ORDER))
     for n in ORDER:
+        STATUS[n] = "starting"
         services[n].start()
         for _ in range(40):  # ждём готовности, чтобы следующие сервисы могли к нему обращаться
             if services[n].proc.poll() is not None or services[n].healthy():
                 break
             time.sleep(0.25)
+        STATUS[n] = "ready" if services[n].healthy() else "failed"
         out("launcher", f"{n}: {'ready' if services[n].healthy() else 'NOT RESPONDING — see errors above'}")
     banner()
 

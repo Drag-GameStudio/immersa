@@ -6,6 +6,7 @@ The window shows a short splash, starts the services in the background, loads th
 from __future__ import annotations
 
 import html
+import json
 import os
 import subprocess
 import sys
@@ -20,9 +21,20 @@ SPLASH = """<!doctype html><meta charset=utf-8><title>Immersa</title>
 <path d="M43 13H49V51H43" fill=none stroke="#8b7bff" stroke-width=4.5 stroke-linecap=round stroke-linejoin=round />
 <circle cx=32 cy=20 r=4.2 fill="#fff"/><rect x=28 y=28 width=8 height=22 rx=4 fill="#fff"/></svg>
 <div style="margin-top:18px;font-size:20px;font-weight:600;color:#fff">Immersa</div>
-<div style="margin-top:6px;color:#8b949e">Starting…</div>
-<div style="margin:22px auto 0;width:120px;height:3px;border-radius:3px;background:#21262d;overflow:hidden"><i style="display:block;width:40%;height:100%;background:#8b7bff;animation:m 1.1s ease-in-out infinite"></i></div></div>
-<style>@keyframes m{0%{margin-left:-40%}100%{margin-left:100%}}</style>"""
+<div id=t style="margin-top:6px;color:#8b949e">Getting ready…</div>
+<div style="margin:18px auto 0;width:300px;height:3px;border-radius:3px;background:#21262d;overflow:hidden"><i id=bar style="display:block;width:6%;height:100%;background:#8b7bff;transition:width .4s"></i></div>
+<div id=l style="margin:18px auto 0;width:340px;text-align:left;font-size:13px;line-height:1.9"></div></div>
+<script>
+const ICON={waiting:"○",starting:"◔",ready:"✓",failed:"✗"},COL={waiting:"#484f58",starting:"#8b7bff",ready:"#3fb950",failed:"#ff7b72"};
+function esc(s){return String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]))}
+function setStatus(o){
+  document.getElementById("t").textContent=o.title;
+  document.getElementById("bar").style.width=Math.max(6,Math.round(100*o.done/o.total))+"%";
+  document.getElementById("l").innerHTML=o.items.map(i=>"<div style='color:"+COL[i.state]+"'><b style='display:inline-block;width:18px'>"+ICON[i.state]+"</b>"+esc(i.label)
+    +(i.state==="starting"&&i.last?"<div style='color:#6e7681;font-size:11.5px;margin-left:18px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>"+esc(i.last)+"</div>":"")
+    +(i.state==="failed"?"<span style='color:#8b949e'> — not responding, see logs/services.log</span>":"")+"</div>").join("");
+}
+</script>"""
 
 
 def _fix_std() -> None:
@@ -106,12 +118,23 @@ def main() -> None:
             pass
         window = webview.create_window("Immersa", html=SPLASH, width=1400, height=880, min_size=(1000, 640), background_color="#0d1117")
 
+        def show(win, title: str) -> None:
+            """Tell the splash which services are loading and what they are doing right now."""
+            try:
+                s = launcher.snapshot()
+                win.evaluate_js("setStatus(" + json.dumps({**s, "title": title}) + ")")
+            except Exception:  # noqa: BLE001 - the splash is not ready yet (or already replaced): nothing to show
+                pass
+
         def boot(win) -> None:
             end = time.time() + 150
             while time.time() < end:
                 if _up(port):
+                    show(win, "Opening the app…")
                     win.load_url(url)
                     return
+                s = launcher.snapshot()
+                show(win, f"Starting services ({s['done']} of {s['total']})…" if backend is not None else "Connecting to Immersa…")
                 if backend is not None and not backend.is_alive():
                     break
                 time.sleep(0.4)

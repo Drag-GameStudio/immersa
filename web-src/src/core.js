@@ -299,6 +299,7 @@ export async function loadCodemap(force) {
 export const deployTools = force => api(`/api/deploy/tools${force ? '?force=true' : ''}`);
 export const toolAction = (key, action) => api(`/api/deploy/tools/${key}/${action}`, {});
 export const runDocker = () => api(`/api/p/${state.project.id}/run/docker`, {});
+export const runLocal = () => api(`/api/p/${state.project.id}/run/local`, {});
 export const runCloud = () => api(`/api/p/${state.project.id}/run/cloud`, {});
 export const runOracle = () => api(`/api/p/${state.project.id}/run/oracle`, {});
 export const servers = () => api('/api/servers');
@@ -620,6 +621,9 @@ export function beep(freq = 880, dur = 0.12, vol = 0.08) {
 
 export const QUICK = ['Find vulnerabilities and problems', 'Simplify the architecture', 'Prepare for 10× load', 'Rebuild the architecture from the code', 'Explain how it all works'];
 export const fmtTime = ts => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+export const volumesGet = (target, pid = state.project?.id) => api(`/api/p/${pid}/volumes?target=${target}`);
+export const volumesAct = (action, body, pid = state.project?.id) => api(`/api/p/${pid}/volumes/${action}`, body);
+export const sweepTests = (target = 'local', pid = state.project?.id) => api(`/api/p/${pid}/tests/sweep`, { target });
 export const ignoreTests = (names, on = true, pid = state.project?.id) => api(`/api/p/${pid}/tests/ignore`, { names, on });
 export const fixTests = (names = [], pid = state.project?.id) => api(`/api/p/${pid}/tests/fix`, { names });
 export const runSuite = (target = 'auto', pid = state.project?.id) => api(`/api/p/${pid}/suite/${target}`, {});
