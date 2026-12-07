@@ -30,14 +30,18 @@ import shared  # noqa: E402,F401  (installs the "no console window" patch for ev
 os.environ["PYTHONIOENCODING"] = "utf-8"
 os.environ["PYTHONUNBUFFERED"] = "1"
 
+from shared import dockerboot as DB  # noqa: E402
 from shared.config import LOGS, PORTS  # noqa: E402
 
 ORDER = ["projects", "vcs", "speech", "agent", "gateway"]
+READY = threading.Event()  # every service answered its health check, Docker Desktop is up (or known to be missing): the window may open the app
+DOCKER_TEXT = {"ready": "Docker Desktop (runs your apps in containers)", "missing": "Docker Desktop is not installed (only needed to run your apps here)",
+               "failed": "Docker Desktop could not be started — open it by hand"}
 LABELS = {"projects": "Projects and chat history", "vcs": "Version history of your projects", "speech": "Voice input",
-          "agent": "AI agent: Claude, DevOps, tests, Docker", "gateway": "Web app and API (this window)"}
-STATUS = {n: "waiting" for n in ORDER}  # waiting | starting | ready | failed — shown on the splash of the window version
+          "agent": "AI agent: Claude, DevOps, tests, Docker", "gateway": "Web app and API (this window)", "docker": DOCKER_TEXT["ready"]}
+STATUS = {n: "waiting" for n in [*ORDER, "docker"]}  # waiting | starting | ready | failed — shown on the splash of the window version
 LAST: dict[str, str] = {}               # last output line of each service (what it is doing right now)
-COLORS = {"projects": "36", "vcs": "35", "speech": "34", "agent": "33", "gateway": "32", "launcher": "37"}
+COLORS = {"docker": "34", "projects": "36", "vcs": "35", "speech": "34", "agent": "33", "gateway": "32", "launcher": "37"}
 
 
 def console_setup() -> None:
@@ -142,9 +146,59 @@ class Service:
 
 def snapshot() -> dict:
     """What the splash shows while Immersa starts: every service, its plain-language name, its state and its last log line."""
-    items = [{"name": n, "label": LABELS.get(n, n), "state": STATUS.get(n, "waiting"), "last": LAST.get(n, "") if STATUS.get(n) == "starting" else ""} for n in ORDER]
+    items = [{"name": n, "label": LABELS.get(n, n), "state": STATUS.get(n, "waiting"), "last": LAST.get(n, "") if STATUS.get(n) == "starting" else ""} for n in [*ORDER, "docker"]]
     done = sum(1 for i in items if i["state"] == "ready")
     return {"items": items, "done": done, "total": len(items)}
+
+
+def docker_boot() -> None:
+    """Wake Docker Desktop up and wait until its engine answers (in a thread: the services do not wait for it). Shown on the splash like a service."""
+    STATUS["docker"], LAST["docker"] = "starting", "checking…"
+    try:
+        s = DB.boot()
+        if s == "ready":
+            STATUS["docker"], LAST["docker"] = "ready", ""
+            out("docker", "engine is running")
+            return
+        if s in ("missing", "failed"):
+            LABELS["docker"] = DOCKER_TEXT[s]
+            STATUS["docker"] = "ready" if s == "missing" else "failed"  # not installed is fine: Immersa works, only running apps on this PC does not
+            out("docker", DOCKER_TEXT[s])
+            return
+        out("docker", "starting Docker Desktop…")
+        ok = DB.wait_ready(240, on_tick=lambda t: LAST.__setitem__("docker", f"starting the engine… {t} s"), stop=STOP.is_set)
+        STATUS["docker"], LAST["docker"] = ("ready", "") if ok else ("failed", "")
+        out("docker", "engine is running" if ok else "Docker Desktop did not start within 4 minutes — open it by hand")
+        if not ok:
+            LABELS["docker"] = DOCKER_TEXT["failed"]
+    except Exception as e:  # noqa: BLE001 — Docker is optional, it must never stop Immersa from starting
+        STATUS["docker"], LAST["docker"] = "failed", ""
+        out("docker", f"check failed: {e}")
+
+
+def verify(services: dict, seconds: int = 60) -> bool:
+    """After everything is started: check EVERY service again (a service may answer once and die, or answer late). A silent one is restarted once."""
+    deadline = time.time() + seconds
+    restarted: set[str] = set()
+    while True:
+        bad = [n for n in ORDER if not (services[n].proc.poll() is None and services[n].healthy())]
+        for n in ORDER:
+            if n not in bad and STATUS.get(n) != "ready":
+                STATUS[n] = "ready"
+        if not bad:
+            return True
+        for n in bad:
+            if services[n].proc.poll() is not None and n not in restarted:  # died: one restart
+                restarted.add(n)
+                out("launcher", f"{n} is not running (exit {services[n].proc.returncode}) — restarting once")
+                STATUS[n] = "starting"
+                services[n].start()
+        if time.time() > deadline:
+            for n in bad:
+                STATUS[n] = "failed"
+            out("launcher", "NOT RESPONDING after the check: " + ", ".join(bad) + " — see the lines above and logs/services.log")
+            return False
+        time.sleep(1)
 
 
 def banner() -> None:
@@ -210,6 +264,8 @@ def main() -> None:
         hold()
         return
     out("launcher", "starting services: " + ", ".join(f"{n}:{PORTS[n]}" for n in ORDER))
+    dt = threading.Thread(target=docker_boot, name="docker-boot", daemon=True)
+    dt.start()
     for n in ORDER:
         STATUS[n] = "starting"
         services[n].start()
@@ -219,6 +275,13 @@ def main() -> None:
             time.sleep(0.25)
         STATUS[n] = "ready" if services[n].healthy() else "failed"
         out("launcher", f"{n}: {'ready' if services[n].healthy() else 'NOT RESPONDING — see errors above'}")
+    out("launcher", "checking every service once more…")
+    all_ok = verify(services)
+    if dt.is_alive():
+        out("launcher", "waiting for Docker Desktop (up to 4 minutes)…")
+        dt.join(250)
+    out("launcher", "all services answer ✓" + ("" if STATUS.get("docker") == "ready" else f" · Docker: {STATUS.get('docker')}") if all_ok else "SOME SERVICES ARE NOT WORKING — see above")
+    READY.set()
     banner()
 
     def _update_hint() -> None:  # compare with GitHub in the background; never delays or breaks the start

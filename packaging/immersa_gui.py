@@ -127,9 +127,10 @@ def main() -> None:
                 pass
 
         def boot(win) -> None:
-            end = time.time() + 150
+            end = time.time() + 360
             while time.time() < end:
-                if _up(port):
+                # a window that started the services waits until every one of them was checked (and Docker is up); one that joined a running Immersa just opens
+                if _up(port) and (backend is None or launcher.READY.is_set()):
                     show(win, "Opening the app…")
                     win.load_url(url)
                     return

@@ -22,6 +22,7 @@ from pathlib import Path
 
 import httpx
 
+from shared import dockerboot as DB
 from shared.config import DATA, IS_WIN
 
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -205,7 +206,7 @@ async def sh(run, args: list[str], cwd: Path, *, env: dict | None = None, timeou
 
 
 def docker_exe() -> str | None:
-    return shutil.which("docker")
+    return DB.docker_exe()  # PATH, then the install folders of Docker Desktop (an installed exe does not always get the terminal's PATH)
 
 
 async def docker_ready() -> bool:
@@ -222,7 +223,7 @@ async def ensure_docker(say, stopped) -> None:
                            "(or in a terminal: winget install -e --id Docker.DockerDesktop), then press Deploy again.")
     if await docker_ready():
         return
-    exe = next((x for x in DOCKER_DESKTOP if x.exists()), None)
+    exe = DB.desktop_exe()
     if IS_WIN and exe:
         await say("Starting Docker Desktop…")
         subprocess.Popen([str(exe)], creationflags=NOWIN)
@@ -241,17 +242,7 @@ async def ensure_docker(say, stopped) -> None:
 
 def boot_docker() -> bool:
     """Start Docker Desktop without waiting when it is installed but its engine is not answering. True = a start was requested."""
-    exe = docker_exe()
-    app = next((x for x in DOCKER_DESKTOP if x.exists()), None)
-    if not (IS_WIN and exe and app):
-        return False
-    try:
-        if subprocess.run([exe, "info", "--format", "{{.ServerVersion}}"], capture_output=True, timeout=25, creationflags=NOWIN).returncode == 0:
-            return False
-        subprocess.Popen([str(app)], creationflags=NOWIN)
-        return True
-    except (OSError, subprocess.SubprocessError):
-        return False
+    return DB.boot() == "starting"
 
 
 def compose_args(w: Path, pid: str, *rest: str) -> list[str]:

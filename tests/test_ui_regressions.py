@@ -99,7 +99,7 @@ class Splash(unittest.TestCase):
         launcher.STATUS[launcher.ORDER[1]] = "starting"
         launcher.LAST[launcher.ORDER[1]] = "loading models"
         s = launcher.snapshot()
-        self.assertEqual(s["total"], len(launcher.ORDER))
+        self.assertEqual(s["total"], len(launcher.ORDER) + 1)  # + Docker Desktop
         self.assertEqual(s["done"], 1)
         self.assertEqual(s["items"][1]["last"], "loading models")
         self.assertEqual(s["items"][0]["last"], "")
@@ -109,7 +109,7 @@ class Splash(unittest.TestCase):
 
     def test_labels_are_plain_language(self):
         import launcher
-        for n in launcher.ORDER:
+        for n in [*launcher.ORDER, "docker"]:
             self.assertIn(n, launcher.LABELS)
 
 
