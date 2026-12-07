@@ -259,6 +259,8 @@ export function TestsPanel() {
   const fail = e => toast('Tests', e.message, '#ff7b72');
 
   const run = () => C.runSuite('auto').catch(fail);
+  const [sweeping, setSweeping] = useState('');
+  const sweep = target => { setSweeping(target); C.sweepTests(target).then(r => toast('Test data', r.message, r.ok ? '#3fb950' : '#ff7b72')).catch(fail).finally(() => setSweeping('')); };
   const write = () => {
     if (count && !window.confirm(`Claude will write the tests again and replace the ${count} saved ones. Continue?`)) return;
     C.runTask('tests').catch(fail);
@@ -277,6 +279,8 @@ export function TestsPanel() {
       <div className="row">
         <button className="primary-btn" disabled={busy || !count} onClick={run} title={count ? 'Runs every saved test against the running site' : 'No saved tests yet'}>▶ Run tests</button>
         <button className="ghost-btn" disabled={busy} onClick={write} title={deployed ? '' : 'Deploy the project first: tests are written against the running site'}>{count ? '✍ Rewrite with Claude' : '✍ Write tests with Claude'}</button>
+        <button className="ghost-btn" disabled={busy || !!sweeping || !count} onClick={() => sweep('local')} title="Deletes the test users and other rows the tests left in the database on this PC (only rows with the tests' own unique names; real data is never touched)">{sweeping === 'local' ? <><i className="lt-spin" /> Cleaning…</> : '🧹 Clean test data (PC)'}</button>
+        {dep.oracle?.ok && <button className="ghost-btn" disabled={busy || !!sweeping || !count} onClick={() => sweep('oracle')} title="The same on the server">{sweeping === 'oracle' ? <><i className="lt-spin" /> Cleaning…</> : '🧹 Clean test data (server)'}</button>}
         <span className="muted small">
           {count ? `${count} saved test${count === 1 ? '' : 's'}${suite.at ? ' · written ' + ago(suite.at) : ''} · file .immersa_cache/deploy/tests.json` : 'No saved tests yet.'}
         </span>

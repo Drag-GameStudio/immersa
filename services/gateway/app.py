@@ -268,6 +268,12 @@ async def ignore_tests(pid: str, b: dict):
     return await call("agent", "POST", f"/deploy/{pid}/tests-ignore", json={"names": [str(x) for x in b.get("names") or []][:200], "on": bool(b.get("on", True))}, timeout=15)
 
 
+@app.post("/api/p/{pid}/tests/sweep")
+async def sweep_tests(pid: str, b: dict):
+    """Delete the leftover test data (rows with the tests' unique markers) from the database of this PC / the server."""
+    return await call("agent", "POST", f"/deploy/{pid}/sweep", json={"target": "oracle" if b.get("target") == "oracle" else "local"}, timeout=120)
+
+
 @app.post("/api/p/{pid}/tests/fix")
 async def fix_tests(pid: str, b: dict):
     """Claude fixes the failed tests on this PC (all of them, or only the named ones), then the tests run again."""
