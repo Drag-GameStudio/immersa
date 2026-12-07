@@ -217,7 +217,7 @@ class Suite(unittest.TestCase):
 
     def test_qa_prompt_has_the_standards(self):
         from services.agent.qaprompt import QA_PROMPT
-        for needle in ("openapi", "authz", "validation", "cleanup", "covers", "Independent", "TWICE", "never 500", "NEVER 500"):
+        for needle in ("openapi", "authz", "validation", "cleanup", "covers", "Independent", "second time itself", "never 500", "NEVER 500"):
             self.assertIn(needle.lower(), QA_PROMPT.lower().replace("never 500", "never 500"))
 
     def test_shared_account_is_created_once_and_removed_at_the_end(self):

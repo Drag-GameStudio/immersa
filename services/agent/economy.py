@@ -63,7 +63,7 @@ def thinking_cap(edits: str, level: str | None) -> str | None:
         return None
     if edits in ("read", "none"):
         return "8000"
-    return "12000" if level == "medium" else "8000"
+    return "10000" if level == "medium" else "4000" if level == "small" else "8000"  # a small local fix does not need a long think (output tokens are the dearest)
 
 
 # ---------------- relevant files ----------------

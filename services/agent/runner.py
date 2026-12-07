@@ -29,6 +29,56 @@ ECON_ENV = {"BASH_MAX_OUTPUT_LENGTH": "10000"}
 LONG_WAIT_KINDS = {"oracle", "docker", "deploy", "local", "cloud", "test", "suite"}
 
 
+# --- a lean Claude process: no foreign MCP servers / plugins / user settings, only the built-in tools that are needed, a system prompt that is the same for every run (so runs can share one cache) ---
+NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+_FLAGS: set[str] | None = None
+LEAN_OFF = False  # set when this Claude Code refused a lean flag: the run is repeated without them and they stay off
+
+
+def probe_flags(exe: str) -> set[str]:
+    """Which of the lean flags this Claude Code knows (one `--help` call per Immersa start; an old version simply gets fewer flags)."""
+    global _FLAGS
+    if _FLAGS is None:
+        try:
+            out = subprocess.run([exe, "--help"], capture_output=True, timeout=25, creationflags=NOWIN).stdout.decode("utf-8", "replace")
+        except (OSError, subprocess.SubprocessError):
+            out = ""
+        _FLAGS = {f for f in ("--strict-mcp-config", "--setting-sources", "--tools", "--exclude-dynamic-system-prompt-sections") if f in out}
+    return _FLAGS
+
+
+def builtin_tools(edits, tools: list[str] | None) -> list[str]:
+    """The built-in tools a run can use. Every tool that is not listed is also left out of the request (its description is paid for on every run)."""
+    if tools is not None:
+        names = list(dict.fromkeys(t.split("(")[0] for t in tools))
+    elif edits is True or edits == "edit":
+        names = ["Read", "Glob", "Grep", "LS", "Edit", "Write", "MultiEdit", "Bash", "TodoWrite", "WebSearch", "WebFetch"]
+    elif edits == "read":
+        names = ["Read", "Glob", "Grep", "LS", "WebSearch", "WebFetch"]
+    else:
+        return []
+    if IS_WIN and "Bash" in names:
+        names.append("PowerShell")
+    return names
+
+
+def lean_args(edits, tools: list[str] | None, exe: str) -> list[str]:
+    if LEAN_OFF or os.getenv("IMMERSA_LEAN", "1").strip().lower() in ("0", "false", "no"):
+        return []
+    fl = probe_flags(exe)
+    a: list[str] = []
+    if "--strict-mcp-config" in fl:
+        a.append("--strict-mcp-config")  # without --mcp-config: none of the user's MCP servers (Telegram, CRM...) is loaded into an Immersa run
+    if "--setting-sources" in fl:
+        a += ["--setting-sources", "project,local"]  # the project's own settings and CLAUDE.md stay; the user's global plugins, skills, hooks and instructions do not
+    if "--exclude-dynamic-system-prompt-sections" in fl:
+        a.append("--exclude-dynamic-system-prompt-sections")  # machine/folder details move out of the system prompt: identical prefix = shared cache
+    names = builtin_tools(edits, tools) if "--tools" in fl else []
+    if names:
+        a += ["--tools", ",".join(names)]
+    return a
+
+
 def cache_ttl(kind: str, session: bool) -> str:
     forced = os.getenv("IMMERSA_CACHE_TTL", "").strip().lower()
     if forced in ("1h", "5m"):
@@ -164,10 +214,11 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
     if not Path(cwd).exists():
         raise ClaudeError(f"Project folder not found: {cwd}. If you moved it, choose the new location in ⚙ on the PC.")
     exe = claude_exe(CLAUDE_CMD)
+    lean = await asyncio.to_thread(lean_args, edits, tools, exe)
     sid0 = ((project.get("meta") or {}).get("sessions") or {}).get(chan) if chan else project.get("sessionId")  # each chat has its own Claude session
     args = [exe, "-p", LEAD, "--output-format", "stream-json", "--verbose",
             *(["--resume", sid0] if session and sid0 else []),
-            *perm_args(edits, tools), *(x for d_ in (add_dirs or []) for x in ("--add-dir", d_)), *(["--model", model] if model else []), *(["--max-turns", str(max_turns)] if max_turns else []), *CLAUDE_EXTRA]
+            *perm_args(edits, tools), *lean, *(x for d_ in (add_dirs or []) for x in ("--add-dir", d_)), *(["--model", model] if model else []), *(["--max-turns", str(max_turns)] if max_turns else []), *CLAUDE_EXTRA]
     log = open(LOGS / f"{stamp()}-{pid}-{kind}.log", "a", encoding="utf-8")
     if not _retried:
         await activity(pid, kind, "start", f"▶ {title}")
@@ -335,6 +386,11 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
         return result
     if is_err:
         raise ClaudeError(str(result or "error")[:300])
+    global LEAN_OFF
+    if lean and code != 0 and result is None and not run.usage.get("turns") and not run.stopped and not run.budget_hit:
+        LEAN_OFF = True  # this Claude Code refused one of the lean flags: repeat the run the plain way, once, and keep them off
+        await activity(pid, kind, "info", "this Claude Code version does not accept the lean start options — continuing without them")
+        return await run_claude(run, project, prompt, edits, model=model, session=session, cwd=cwd, tools=tools, env=env, level=level, add_dirs=add_dirs, max_turns=max_turns, chan=chan, _retried=_retried)
     if run.budget_hit:
         raise ClaudeError(f"Stopped at the cost limit (~${EC.budget(kind):.2f}) after {run.usage.get('turns', 0)} steps. What was already changed stays; ask again for the rest in smaller steps.")
     if result is None:

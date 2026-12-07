@@ -40,7 +40,8 @@ class Meter(unittest.TestCase):
         self.fake = self.tmp / "fake_claude.py"
         self.fake.write_text(FAKE, encoding="utf-8")
         self.usage = self.tmp / "usage.jsonl"
-        self.patches = [mock.patch.object(EC, "USAGE", self.usage), mock.patch.object(R, "activity", mock.AsyncMock()), mock.patch.object(R, "call", mock.AsyncMock())]
+        self.patches = [mock.patch.object(EC, "USAGE", self.usage), mock.patch.object(R, "activity", mock.AsyncMock()), mock.patch.object(R, "call", mock.AsyncMock()),
+                        mock.patch.object(R, "probe_flags", return_value=set())]
         for p in self.patches:
             p.start()
 
@@ -213,7 +214,7 @@ class CacheLifetime(unittest.TestCase):
             return real([sys.executable, "-c", "import sys;sys.stdin.read();print('{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"ok\"}')"], **kw)
         tmp = Path(tempfile.mkdtemp())
         with mock.patch.object(R, "activity", mock.AsyncMock()), mock.patch.object(R, "call", mock.AsyncMock()), mock.patch.object(EC, "USAGE", tmp / "u.jsonl"), \
-                mock.patch.object(R.subprocess, "Popen", side_effect=spy):
+                mock.patch.object(R, "probe_flags", return_value=set()), mock.patch.object(R.subprocess, "Popen", side_effect=spy):
             run = R.Run("p1", "tests", "t")
             asyncio.run(R.run_claude(run, {"id": "p1", "workDir": str(tmp), "meta": {}}, "go", "read", session=False))
             self.assertEqual(seen["env"]["CLAUDE_CODE_PROMPT_CACHE_TTL"], "5m")

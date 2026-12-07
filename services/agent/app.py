@@ -30,6 +30,7 @@ from . import release as R
 from . import arch as AR
 from . import volumes as V
 from . import quick as Q
+from . import repomap as RM
 from . import rag as RAG
 from . import loadtest as LT
 from . import secrets_store as SS
@@ -841,7 +842,7 @@ async def tests_write_run(run: Run, p: dict) -> None:
         code_ = await asyncio.to_thread(DT.code_snippets, p["workDir"], eps_, 14000)
         if code_:
             prompt += ("\n\nCODE OF THE ENDPOINTS (already found for you: do not open these files again, read more only when a snippet is not enough):\n" + code_)
-    prompt += "\n\n" + TOOL_TIPS + " Run the whole suite as few times as possible: after writing everything, then twice at the end."
+    prompt += "\n\n" + TOOL_TIPS + " Run the whole suite as few times as possible: once after writing everything and once at the very end - Immersa repeats it a second time itself."
     api_ = (await DT.openapi_digest(base_, spec=spec_)) if spec_ else ""
     prompt = prompt.replace("@OPENAPI@", (api_ + "\n\nIMMERSA ALREADY WRITES THESE TESTS ITSELF FROM THE CONTRACT (do not write them, they are added automatically): "
                                           "for every AUTH endpoint 'refused without a token'; for every endpoint with an id in the path 'unknown id is a clean 4xx'; for every endpoint with a JSON body "
@@ -863,19 +864,29 @@ async def tests_write_run(run: Run, p: dict) -> None:
         rep = await DT.test(t, public=True, endpoints=(p.get("board") or {}).get("endpoints") or [], progress=live)
     finally:
         await live.end(rep)
+    flaky = ""
+    try:  # the second run that proves "no flakiness / cleanup works" is made by Immersa (no tokens), not by Claude
+        rep2 = await DT.test(t, public=True, endpoints=(p.get("board") or {}).get("endpoints") or [])
+        bad1, bad2 = {c["name"] for c in rep["checks"] if c["level"] == "fail"}, {c["name"] for c in rep2["checks"] if c["level"] == "fail"}
+        flaky = ("\n⚠ The second run gave a different result — flaky or leftovers from the first run: " + ", ".join(sorted(bad1 ^ bad2))[:300]) if bad1 != bad2 else "\nSecond run: identical ✓ (no flakiness, cleanup works)."
+        rep = rep2
+    except Exception as e:  # noqa: BLE001 — the first result stands
+        flaky = f"\n(the second run could not be made: {str(e)[:120]})"
     await set_deploy(pid, "lastTest", {**rep, "target": target})
     DT.write_docs(p, t.w)
     n = rep.get("counts") or {}
     await message(pid, "assistant", (display + "\n\n" if display else "") +
                   f"{info['count']} tests saved (.immersa_cache/deploy/tests.json). From now on “Run tests” runs them without Claude.\n"
-                  f"First run: {'passed ✓' if rep['ok'] else 'FAILED ✗'} — ✓ {n.get('ok', 0)} · ⚠ {n.get('warn', 0)} · ✗ {n.get('fail', 0)}.",
+                  f"Result: {'passed ✓' if rep['ok'] else 'FAILED ✗'} — ✓ {n.get('ok', 0)} · ⚠ {n.get('warn', 0)} · ✗ {n.get('fail', 0)}." + flaky,
                   {"test": target}, run)
 
 
 # Every wasted step is paid for again with the whole context. In the logs 13-20% of the tool calls of tests / deploy runs were errors of exactly these kinds.
 TOOL_TIPS = ("Tool tips (they save steps): you already work in the right folder - never start a command with `cd`; one simple command per Bash call (no `&&`, `;`, pipes, `$()`); "
              "Grep/Glob: plain patterns (`*.py`), NEVER nested braces like {a,{b,c}}, and search the folder you need, not the whole project root (node_modules and venv make it time out); "
-             "read a file once, with offset/limit for big ones.")
+             "read a file once, with offset/limit for big ones. Do independent reads and searches in ONE message (parallel tool calls) and make several changes to one file with one MultiEdit: "
+             "every extra step pays for the whole context again.")
+TERSE = "Final answer: at most 6 lines - what was done, how to run it, what is left. Do not restate the diff or the plan."
 
 
 async def moretests_run(run: Run, p: dict) -> None:
@@ -1163,8 +1174,8 @@ async def execute(run: Run, b: "RunIn") -> None:
                 await commit(pid, "Before implementation (autosave)")
                 try:
                     mdl, lvl = await _pick(run, p, pl, b.strong, default_large=True)
-                    res = await run_claude(run, p, implement_prompt(p, pl, spec_text(p)) + await _hint(p, f"{pl.get('request', '')}\n{pl.get('plan', '')}"), "edit",
-                                           model=mdl, level=lvl, env=_chat_env(p))
+                    res = await run_plan(run, p, implement_prompt(p, pl, spec_text(p)) + await _hint(p, f"{pl.get('request', '')}\n{pl.get('plan', '')}") + "\n\n" + TOOL_TIPS + " " + TERSE,
+                                         "edit", mdl, lvl, _chat_env(p))
                 except ClaudeError as e:
                     await commit(pid, "Implementation interrupted: " + short(str(e)))
                     raise
@@ -1172,8 +1183,7 @@ async def execute(run: Run, b: "RunIn") -> None:
                 await commit(pid, f"Implementation: {short(res.splitlines()[0] if res else '') or 'code by Claude'}\n\n{res[:1500]}")
             else:
                 mdl, lvl = await _pick(run, p, pl, b.strong)
-                res = await run_claude(run, p, exec_prompt(p, pl) + await _hint(p, f"{pl.get('request', '')}\n{pl.get('plan', '')}"), mode(p),
-                                       model=mdl, level=lvl, env=_chat_env(p))
+                res = await run_plan(run, p, exec_prompt(p, pl) + await _hint(p, f"{pl.get('request', '')}\n{pl.get('plan', '')}"), mode(p), mdl, lvl, _chat_env(p))
                 display, blocks, errs, _ = extract_blocks(res)
                 done = await apply_blocks(pid, blocks)
                 if errs:
@@ -1287,8 +1297,9 @@ async def _hint(p: dict, text: str) -> str:
         return ""
     try:
         cm = await call("projects", "GET", f"/projects/{p['id']}/codemap", timeout=60)
-        files = EC.files_hint(await asyncio.to_thread(EC.relevant_files, p, cm, text))
-        return files + await asyncio.to_thread(RAG.hint, p.get("workDir"), text)  # the passages themselves: fewer tool turns, fewer tokens
+        rel = await asyncio.to_thread(EC.relevant_files, p, cm, text)
+        files = EC.files_hint(rel)
+        return files + RM.hint(p.get("workDir"), rel) + await asyncio.to_thread(RAG.hint, p.get("workDir"), text)  # symbols with lines + the passages themselves: fewer tool turns, fewer tokens
     except Exception:  # noqa: BLE001 — a hint is optional
         return ""
 
@@ -1309,8 +1320,22 @@ async def _pick(run: Run, p: dict, pl: dict, strong: bool, default_large: bool =
         if default_large and level == "medium":
             level = "large"  # building a whole app from the architecture: keep the strongest model unless it is clearly small
     mdl = SMART if level == "large" else FAST
-    await activity(p["id"], run.kind, "info", f"model: {'strongest' if level == 'large' else 'Sonnet'} — {level} task ({why})")
+    cheap = CHEAP_FIRST and level == "small" and bool(LIGHT) and LIGHT != FAST and not EC.BIG_WORDS.search(f"{pl.get('request') or ''} {pl.get('plan') or ''}")
+    if cheap:  # IMMERSA_CHEAP_FIRST=1: a small, non-sensitive plan goes to the light model first (see run_plan: it escalates when that does not work)
+        mdl = LIGHT
+    await activity(p["id"], run.kind, "info", f"model: {'light (tries first)' if cheap else 'strongest' if level == 'large' else 'Sonnet'} — {level} task ({why})")
     return (mdl or None), level
+
+
+async def run_plan(run: Run, p: dict, prompt: str, edits, mdl: str | None, lvl: str, env: dict) -> str:
+    """Runs an approved plan. If the light model was tried first and failed, the same task is run once more with the normal model."""
+    try:
+        return await run_claude(run, p, prompt, edits, model=mdl, level=lvl, env=env)
+    except ClaudeError as e:
+        if mdl and mdl == LIGHT and not run.stopped and not run.budget_hit:
+            await activity(p["id"], run.kind, "info", f"the light model could not finish ({str(e)[:100]}) — running it again with {FAST}")
+            return await run_claude(run, p, prompt, edits, model=FAST, level=lvl, env=env)
+        raise
 
 
 class RunIn(BaseModel):
