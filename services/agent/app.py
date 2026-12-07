@@ -1146,7 +1146,8 @@ async def execute(run: Run, b: "RunIn") -> None:
                 sel = next((c for c in p["board"]["cards"] if c["id"] == b.cardId), None)
                 if sel:
                     ask = f"[The user selected the card {sel['id']} (“{sel['name']}”)]\n" + ask
-                res = await NT.ask(run, p, ask, rules=native_rules(p), world=world_ctx(p), recent=recent_chat(p), model=FAST)
+                res = await NT.ask(run, p, ask, rules=native_rules(p) + "\n\n" + TOOL_TIPS + " " + TERSE, world=world_ctx(p), recent=recent_chat(p),
+                                   hint=await _hint(p, ask, know=False), knowledge=K.hint(p.get("workDir")), model=FAST)
                 display, blocks, errs, _plan = extract_blocks(res)
                 done = await apply_blocks(pid, blocks) if blocks else []
                 if errs:
@@ -1307,7 +1308,7 @@ async def execute(run: Run, b: "RunIn") -> None:
 
 
 # ---------------- token economy (see economy.py) ----------------
-async def _hint(p: dict, text: str) -> str:
+async def _hint(p: dict, text: str, know: bool = True) -> str:
     """Files that most likely matter, from the code map + Logic world — Claude opens them first instead of searching."""
     if not p.get("codeFiles"):
         return ""
@@ -1315,7 +1316,7 @@ async def _hint(p: dict, text: str) -> str:
         cm = await call("projects", "GET", f"/projects/{p['id']}/codemap", timeout=60)
         rel = await asyncio.to_thread(EC.relevant_files, p, cm, text)
         files = EC.files_hint(rel)
-        return K.hint(p.get("workDir")) + files + RM.hint(p.get("workDir"), rel) + await asyncio.to_thread(RAG.hint, p.get("workDir"), text)  # symbols with lines + the passages themselves: fewer tool turns, fewer tokens
+        return (K.hint(p.get("workDir")) if know else "") + files + RM.hint(p.get("workDir"), rel) + await asyncio.to_thread(RAG.hint, p.get("workDir"), text)  # symbols with lines + the passages themselves: fewer tool turns, fewer tokens
     except Exception:  # noqa: BLE001 — a hint is optional
         return ""
 
@@ -2789,7 +2790,7 @@ async def usage_report(days: int = 30, pid: str | None = None):
 @app.get("/usage")
 async def usage(pid: str | None = None):
     """Token meter: today for this project and for all projects."""
-    return {"project": await asyncio.to_thread(EC.summary, pid, 1) if pid else None, "today": await asyncio.to_thread(EC.summary, None, 1),
+    return {"native": NT.NATIVE_ON, "project": await asyncio.to_thread(EC.summary, pid, 1) if pid else None, "today": await asyncio.to_thread(EC.summary, None, 1),
             "week": await asyncio.to_thread(EC.summary, None, 7)}
 
 

@@ -90,6 +90,67 @@ class Outgoing(unittest.TestCase):
         self.assertEqual(N.outgoing("hello", fresh=False, rules="R", world="", recent=""), "hello")  # nothing to add: the message as it is
 
 
+class Economy(Fixture):
+    """What keeps the native chat cheap: hints for this message, knowledge for a new conversation, cost cap, env."""
+
+    def test_hint_goes_every_time_knowledge_only_into_a_new_conversation(self):
+        new = N.outgoing("q", fresh=True, rules="R", world="W", recent="", hint="HINT", knowledge="KNOW")
+        old = N.outgoing("q", fresh=False, rules="R", world="(same)", recent="", hint="HINT", knowledge="KNOW")
+        self.assertIn("KNOW", new)
+        self.assertNotIn("KNOW", old)
+        self.assertIn("HINT", new)
+        self.assertIn("HINT", old)
+        self.assertEqual(N.outgoing("/cost", fresh=True, rules="R", world="W", recent="", hint="HINT", knowledge="KNOW"), "/cost")
+
+    def test_the_process_gets_the_economy_environment(self):
+        envs = []
+        real = N.subprocess.Popen
+
+        def popen(args, **kw):
+            envs.append(kw["env"])
+            return real([sys.executable, str(self.fake)], **kw)
+        with mock.patch.object(N.subprocess, "Popen", side_effect=popen):
+            self.ask(self.project(), "hi")
+        e = envs[0]
+        self.assertEqual(e["BASH_MAX_OUTPUT_LENGTH"], "10000")
+        self.assertIn(e["CLAUDE_CODE_PROMPT_CACHE_TTL"], ("1h", "3600", "1"))  # a resumed/long conversation: the long cache lifetime
+        self.assertTrue(e["MAX_THINKING_TOKENS"].isdigit())
+
+    def test_a_looping_answer_is_stopped_at_the_cost_cap(self):
+        with mock.patch.object(N.EC, "budget", return_value=0.000001):
+            run = R.Run("p1", "chat", "Claude")
+            with self.assertRaises(R.ClaudeError) as cm:
+                asyncio.run(self._ask(run, self.project(), "hi"))
+        self.assertIn("cost limit", str(cm.exception))
+        self.assertTrue(run.budget_hit)
+
+    def test_what_the_answer_changed_is_remembered(self):
+        from services.agent import knowledge as K
+        proj = self.project()
+        real = N.subprocess.Popen
+
+        def popen(args, **kw):
+            (self.tmp / "made.py").write_text("x = 1\n")
+            return real([sys.executable, str(self.fake)], **kw)
+        with mock.patch.object(N.subprocess, "Popen", side_effect=popen):
+            self.ask(proj, "hi")
+        self.assertIn("made.py", K.hint(str(self.tmp)))
+
+    def test_the_rules_ask_for_short_answers_and_reuse(self):
+        src = (ROOT / "services/agent/app.py").read_text(encoding="utf-8")
+        self.assertIn('native_rules(p) + "\\n\\n" + TOOL_TIPS + " " + TERSE', src)
+        try:
+            from services.agent import prompts as P
+        except SyntaxError:
+            self.skipTest("needs Python 3.12")
+        self.assertIn("do not reinstall dependencies", P.NATIVE_RULES)
+
+    def test_the_ui_says_it_is_native(self):
+        jsx = (ROOT / "web-src/src/pc/panels.jsx").read_text(encoding="utf-8")
+        self.assertIn("native-chip", jsx)
+        self.assertIn("u?.native", jsx)
+
+
 class Live(Fixture):
     def test_one_process_serves_the_whole_conversation(self):
         async def go():
@@ -188,7 +249,9 @@ class Live(Fixture):
 class Wiring(unittest.TestCase):
     def test_the_chat_uses_it_and_new_chat_ends_it(self):
         src = (ROOT / "services/agent/app.py").read_text(encoding="utf-8")
-        self.assertIn("NT.ask(run, p, ask, rules=native_rules(p), world=world_ctx(p), recent=recent_chat(p)", src)
+        self.assertIn("NT.ask(run, p, ask, rules=native_rules(p)", src)
+        self.assertIn("hint=await _hint(p, ask, know=False)", src)
+        self.assertIn('"native": NT.NATIVE_ON', src)
         self.assertIn("NT.close(pid)", src)
         self.assertIn("if NT.NATIVE_ON:", src)
 

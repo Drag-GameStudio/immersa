@@ -24,6 +24,7 @@ from shared.util import stamp
 from shared.winpath import claude_exe
 
 from . import economy as EC
+from . import knowledge as K
 from . import runner as R
 
 IDLE_SECONDS = int(os.getenv("NATIVE_IDLE_SECONDS", "3600"))  # a quiet process is closed after this (the conversation stays in Claude's session file)
@@ -85,17 +86,21 @@ def user_line(text: str) -> bytes:
     return (json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text}]}}, ensure_ascii=False) + "\n").encode("utf-8")
 
 
-def outgoing(text: str, *, fresh: bool, rules: str, world: str, recent: str) -> str:
+def outgoing(text: str, *, fresh: bool, rules: str, world: str, recent: str, hint: str = "", knowledge: str = "") -> str:
     """What is really sent. A slash command goes through untouched (it is Claude Code's own); anything else gets the database context in front."""
     if text.lstrip().startswith("/"):
         return text.strip()
     head = []
     if fresh and rules:
         head.append(rules)
+    if fresh and knowledge:  # what earlier work already did (a running conversation remembers it by itself)
+        head.append(knowledge.strip())
     if world:
         head.append(world)
     if recent:
         head.append(recent.strip())
+    if hint:  # the files / symbols / passages that matter for THIS message: Claude goes straight there instead of searching
+        head.append(hint.strip())
     return ("\n\n".join(head) + "\n\nUser message:\n" if head else "") + text
 
 
@@ -105,7 +110,8 @@ def spawn(p: dict, mode: str, model: str | None, loop: asyncio.AbstractEventLoop
     args = [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             *(["--resume", sid] if sid else []), *R.perm_args(mode), *R.lean_args(mode, None, exe), *(["--model", model] if model else []), *CLAUDE_EXTRA]
     proc = subprocess.Popen(args, cwd=p["workDir"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            env={**os.environ, "PYTHONIOENCODING": "utf-8"}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                            env={**os.environ, "PYTHONIOENCODING": "utf-8", **R.ECON_ENV, "CLAUDE_CODE_PROMPT_CACHE_TTL": R.cache_ttl("chat", True),
+                                 **({"MAX_THINKING_TOKENS": cap} if (cap := EC.thinking_cap(mode, "medium")) else {})}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     q: asyncio.Queue = asyncio.Queue()
 
     def pump(stream, tag):
@@ -120,7 +126,7 @@ def spawn(p: dict, mode: str, model: str | None, loop: asyncio.AbstractEventLoop
     return Live(p["id"], proc, q, mode, sid or "", log=open(LOGS / f"{stamp()}-{p['id']}-native.log", "a", encoding="utf-8"))
 
 
-async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent: str, model: str | None = None) -> str:
+async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent: str, hint: str = "", knowledge: str = "", model: str | None = None) -> str:
     """Sends one message into the live conversation of the project and returns the final answer."""
     pid = run.pid
     mode = "read" if (p.get("meta") or {}).get("readonly") else "edit"
@@ -142,17 +148,19 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
     while not lv.q.empty():  # nothing from an earlier answer may leak into this one
         lv.q.get_nowait()
     try:
-        lv.proc.stdin.write(user_line(outgoing(text, fresh=fresh, rules=rules, world=world, recent=recent)))
+        lv.proc.stdin.write(user_line(outgoing(text, fresh=fresh, rules=rules, world=world, recent=recent, hint=hint, knowledge=knowledge)))
         lv.proc.stdin.flush()
     except OSError:
         close(pid)
         raise R.ClaudeError("Claude Code is not running — send the message again")
     lv.last = time.time()
+    t0 = time.time() * 1000  # files changed after this are what the answer did (knowledge.py)
 
     async def act(k: str, t: str):
         t = t if len(t) <= 3000 else t[:3000] + " …"
-        lv.log.write(f"[{time.strftime('%H:%M:%S')}] {k}: {t}\n")
-        lv.log.flush()
+        if not lv.log.closed:  # the process may be closed (stop, cost cap) while its last lines are still being read
+            lv.log.write(f"[{time.strftime('%H:%M:%S')}] {k}: {t}\n")
+            lv.log.flush()
         await activity(pid, run.kind, k, t)
     await act("start", "▶ " + run.title)
     tool = {"name": "", "t": 0.0}
@@ -168,6 +176,8 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
         if line is None:  # the stream ended: the process died or was stopped
             if tag == "out":
                 close(pid)
+                if run.budget_hit:
+                    raise R.ClaudeError(f"Stopped at the cost limit (~${EC.budget('chat'):.2f}) after {run.usage.get('turns', 0)} steps. What was already changed stays; ask for the rest in smaller steps.")
                 raise R.ClaudeError("Stopped" if run.stopped else "Claude Code stopped unexpectedly — send the message again (the conversation is kept)")
             continue
         if not line.strip():
@@ -195,6 +205,14 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
             mu = (ev.get("message") or {}).get("usage") or {}  # ONE turn: the real size of the conversation (the result's usage is the sum over every turn of the answer)
             if mu:
                 run.usage["ctx"] = sum(int(mu.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+                run.usage["turns"] = run.usage.get("turns", 0) + 1
+                run.usage["est"] = run.usage.get("est", 0.0) + EC.turn_cost(run.usage.get("model"), mu)
+                cap = EC.budget("chat")
+                if cap and run.usage["est"] > cap and not run.budget_hit and not run.stopped:  # a looping answer is stopped instead of being paid to the end
+                    run.budget_hit = True
+                    await act("error", f"⛔ Stopped: this message reached its cost limit (~${cap:.2f}). Split it into smaller steps, or raise the limit with IMMERSA_RUN_BUDGET_SCALE.")
+                    close(pid)
+                    raise R.ClaudeError(f"Stopped at the cost limit (~${cap:.2f}) after {run.usage.get('turns', 0)} steps. What was already changed stays; ask for the rest in smaller steps.")
             for c in (ev.get("message") or {}).get("content") or []:
                 ct = c.get("type")
                 if ct == "text" and c.get("text", "").strip():
@@ -232,6 +250,8 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
         await R.set_ctx(pid, ctx)
     if is_err:
         raise R.ClaudeError(result[:300] or "error")
+    if not run.stopped:
+        await asyncio.to_thread(K.learn, p["workDir"], run.kind, t0, result)  # remembered for the next conversation
     if ctx > NATIVE_RESET_TOKENS and not run.stopped:
         close(pid)  # the existing compaction writes a summary and starts a fresh session; the live process must not hold the old one
         await R.compact_session(run, p, lv.sid, model, p["workDir"])
