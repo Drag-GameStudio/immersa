@@ -150,7 +150,7 @@ class DeployFlow(unittest.TestCase):
         self.assertIn('"local": "Starting the app on this PC"', self.src)
         self.assertIn('"oracle", "local")', self.src)
         gw = (ROOT / "services" / "gateway" / "app.py").read_text(encoding="utf-8")
-        self.assertIn('"tests", "local")', gw)
+        self.assertIn('"tests", "local", "moretests")', gw)
 
     def test_sweep_route(self):
         gw = (ROOT / "services" / "gateway" / "app.py").read_text(encoding="utf-8")

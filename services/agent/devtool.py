@@ -1126,6 +1126,31 @@ async def openapi_digest(base: str, headers: dict | None = None, limit: int = 14
     return txt[:limit] + ("\n…(cut)" if len(txt) > limit else "")
 
 
+SKIP_DIRS = {".git", "node_modules", ".immersa_cache", ".immersa", "__pycache__", "venv", ".venv", "dist", "build", ".next", "coverage", "data", "uploads"}
+CODE_EXTS = (".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".rb", ".php", ".java", ".cs", ".kt", ".rs", ".sql", ".yml", ".yaml", ".env.example")
+
+
+def changed_files(root: str, since_ms: int | None, limit: int = 40) -> list[str]:
+    """Code files of the project changed after the saved tests were written (newest first): what the tests may not know about yet."""
+    import os
+    if not since_ms or not root:
+        return []
+    found: list[tuple[float, str]] = []
+    for d, dirs, files in os.walk(root):
+        dirs[:] = [x for x in dirs if x not in SKIP_DIRS and not x.startswith(".")]
+        for f in files:
+            if not f.endswith(CODE_EXTS):
+                continue
+            fp = os.path.join(d, f)
+            try:
+                m = os.path.getmtime(fp)
+            except OSError:
+                continue
+            if m * 1000 > since_ms + 2000:  # +2 s: the file the tests were written together with is not "new"
+                found.append((m, os.path.relpath(fp, root).replace("\\", "/")))
+    return [r for _, r in sorted(found, reverse=True)[:limit]]
+
+
 def code_snippets(root: str, endpoints: list[str], limit: int = 12000) -> str:
     """The code that handles the given endpoints ("GET /api/items/{id}"): file + the lines around where the path is declared. Put into the fix prompt, so
     Claude does not need a dozen search/read turns (each turn pays for the whole context again)."""
