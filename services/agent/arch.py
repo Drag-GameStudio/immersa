@@ -24,7 +24,7 @@ STORE = ("minio", "seaweedfs", "garage")
 TOOLS = ("mailpit", "mailhog", "adminer", "pgadmin", "grafana", "prometheus", "kuma", "beszel", "portainer", "dozzle", "redisinsight")
 FRONT = ("web", "frontend", "front", "ui", "client", "site", "www", "next", "vite")
 BACK = ("api", "backend", "back", "server", "app", "worker", "service", "core", "gateway")
-INPROC = ("engine", "auth", "backend", "ai", "other", "platform")
+INPROC = ("engine", "auth", "backend", "ai", "other", "platform", "tools")  # things that live inside the app container: libraries, jobs, scripts, integrations
 PRETTY = {"postgres": "PostgreSQL", "mysql": "MySQL", "mariadb": "MariaDB", "mongo": "MongoDB", "redis": "Redis", "minio": "MinIO",
           "mailpit": "Mailpit", "mailhog": "MailHog", "caddy": "Caddy", "nginx": "Nginx", "traefik": "Traefik", "pgadmin": "pgAdmin"}
 

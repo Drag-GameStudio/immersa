@@ -1794,7 +1794,9 @@ async def deploy_arch_verify(pid: str):
         return {"started": False, "verifying": True}
     want = _want_verify(pid, st, w, force=True) or [c for c in st["notDeployed"] if c.get("category") in AR.INPROC]
     if not want:
-        return {"started": False, "verifying": False, "note": "Nothing is planned."}
+        left = [c["name"] for c in st["notDeployed"]]
+        return {"started": False, "verifying": False,
+                "note": ("Nothing planned." if not left else f"{len(left)} item(s) are still planned, but they are not code the check can look for (hosting, external services, things outside the app): " + ", ".join(left[:5]) + ".")}
     cards = [c for c in (p.get("board") or {}).get("cards") or [] if c["id"] in {x["id"] for x in want}]
     asyncio.create_task(_ai_verify(pid, p, w, cards, st["scan"].get("sig", "")))
     _verifying.add(pid)
