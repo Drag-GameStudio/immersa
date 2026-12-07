@@ -398,9 +398,22 @@ async def delete_project(pid: str):
 
 
 @app.post("/projects/{pid}/newchat")
-async def new_chat(pid: str):
-    """A fresh conversation: the Claude session, its summary and the context meter are reset; the old messages stay above a divider."""
+async def new_chat(pid: str, ch: str = "arch"):
+    """A fresh conversation: the Claude session, its summary and the context meter are reset; the old messages stay above a divider.
+    ch = devops / tests: only that chat's own session is reset (the architecture chat is not touched)."""
     p = load(pid)
+    if ch in ("devops", "tests"):
+        m = p.get("meta") or {}
+        ss = {k: v for k, v in (m.get("sessions") or {}).items() if k != ch}
+        m["sessions"] = ss
+        if not ss:
+            m.pop("sessions", None)
+        p["meta"] = m
+        save(p)
+        msg = add_message_row(pid, "system", "New chat", {"divider": True, "ch": ch})
+        await publish({"type": "chat", "pid": pid, "msg": msg})
+        await changed(p, None)
+        return {"ok": True}
     p["sessionId"] = None
     m = p.get("meta") or {}
     m.pop("summary", None)
@@ -424,7 +437,7 @@ async def get_spec(pid: str):
 
 
 # ---------------- миры: логика, DevOps, промпт, план ----------------
-META_KEYS = {"logic", "devops", "prompt", "plan", "readonly", "deploy", "summary", "ctx", "addons", "hygiene"}
+META_KEYS = {"sessions", "logic", "devops", "prompt", "plan", "readonly", "deploy", "summary", "ctx", "addons", "hygiene"}
 
 
 @app.put("/projects/{pid}/meta/{key}")

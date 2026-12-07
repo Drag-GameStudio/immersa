@@ -39,6 +39,9 @@ export const WORLDS = [
   { id: 'servers', icon: 'S', title: 'Servers', color: '#64d2ff', hint: 'All connected servers and their state', global: true, pcOnly: true },
   { id: 'optimize', icon: '⚡', title: 'Optimize', color: '#ffd60a', hint: 'One shared database and cache for all apps on a server', global: true, pcOnly: true },
 ];
+// Which chat belongs to what is on screen: Architecture / Logic / Code -> architecture chat; DevOps -> DevOps chat, its Tests tab -> Tests chat; Servers / Optimize -> DevOps chat.
+export const chatChannel = () => (state.world === 'devops' ? (state.devTab === 'tests' ? 'tests' : 'devops') : state.world === 'servers' || state.world === 'optimize' ? 'devops' : 'arch');
+export function setDevTab(t) { if (state.devTab !== t) { state.devTab = t; emit('devTab', t); } }
 export function setWorld(w) {
   if (w === state.world) return;
   const from = state.world;
@@ -337,7 +340,7 @@ export const hostHarden = id => api(`/api/hosts/${id}/harden`, {});
 export const hostActivate = id => api(`/api/hosts/${id}/activate`, {});
 export const renameProject = (pid, title) => api(`/api/p/${pid}`, { title }, 'PATCH');
 export const deleteProject = (pid, server = false) => api(`/api/p/${pid}${server ? '?server=1' : ''}`, undefined, 'DELETE');
-export const newChat = () => api(`/api/p/${state.project.id}/newchat`, {});
+export const newChat = (ch = 'arch') => api(`/api/p/${state.project.id}/newchat`, { ch });
 export const setFrontend = (pid, url) => api(`/api/p/${pid}/frontend`, { url }, 'PUT').then(r => (reloadProject(), r));
 export const deployChanges = pid => api(`/api/p/${pid}/deploy-changes`);
 export const memoryGet = () => api(`/api/memory/${state.current}`);
@@ -617,3 +620,19 @@ export function beep(freq = 880, dur = 0.12, vol = 0.08) {
 
 export const QUICK = ['Find vulnerabilities and problems', 'Simplify the architecture', 'Prepare for 10× load', 'Rebuild the architecture from the code', 'Explain how it all works'];
 export const fmtTime = ts => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+export const ignoreTests = (names, on = true, pid = state.project?.id) => api(`/api/p/${pid}/tests/ignore`, { names, on });
+export const fixTests = (names = [], pid = state.project?.id) => api(`/api/p/${pid}/tests/fix`, { names });
+export const runSuite = (target = 'auto', pid = state.project?.id) => api(`/api/p/${pid}/suite/${target}`, {});
+
+// ---- Settings backup (JSON): export / import of Immersa's own settings ----
+const uiPrefs = () => { const o = {}; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('vrsb-') && k !== 'vrsb-pin') o[k] = localStorage.getItem(k); } } catch { /* private mode */ } return o; };
+export const backupExport = includeSecrets => api('/api/backup/export', { includeSecrets, ui: uiPrefs() });
+export const backupInspect = doc => api('/api/backup/inspect', { doc });
+export async function backupImport(doc, what) {
+  const r = await api('/api/backup/import', { doc, what });
+  try { for (const [k, v] of Object.entries(r.ui || {})) if (typeof v === 'string' && k.startsWith('vrsb-') && k !== 'vrsb-pin') localStorage.setItem(k, v); } catch { /* ignore */ }
+  refreshProjects();
+  return r;
+}
+export const testSettings = (pid = state.project?.id) => api(`/api/p/${pid}/test-settings`);
+export const setTestSettings = (b, pid = state.project?.id) => api(`/api/p/${pid}/test-settings`, b, 'PUT');

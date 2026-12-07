@@ -222,6 +222,17 @@ Build prompt:
 {spec[:30000]}"""
 
 
+# Every project is built with a switch for Immersa's automatic tests: the tests send the header below, the rate limiter lets them through.
+TEST_SUPPORT = (
+    "TEST SUPPORT (required, keep it tiny): if the app has any rate limiting / throttling / brute-force protection (sign-up, login, API), the limiter "
+    "must SKIP a request whose header X-Immersa-Test equals the environment variable IMMERSA_TEST_TOKEN. Rules: only when that variable is non-empty; "
+    "compare in constant time (hmac.compare_digest / crypto.timingSafeEqual); it skips ONLY the rate limiter, never authentication, permissions or "
+    "validation; never log or return the token. Put it in ONE place (e.g. the limiter's key function or a middleware) and add IMMERSA_TEST_TOKEN to "
+    ".env.example and to the environment of the API service in docker-compose.yml as IMMERSA_TEST_TOKEN=${IMMERSA_TEST_TOKEN:-}. "
+    "Also add a way to delete one's own account (DELETE /api/users/me or similar, needs the user's token) so tests can clean up after themselves."
+)
+
+
 def implement_prompt(p: dict, plan: dict, spec: str) -> str:
     return f"""{header(p)}
 
@@ -235,6 +246,7 @@ Write the code so it can run in containers without changes (DevOps does that sep
 port and service addresses from environment variables (PORT, DATABASE_URL…), the API has GET /health, the frontend calls the API by a
 relative path (/api) or via a variable, data lives in the DB/storage rather than local files, migrations run with a command.
 Do not create or touch .immersa_cache — Immersa maintains it.
+{TEST_SUPPORT}
 
 Build prompt:
 {spec[:30000]}"""

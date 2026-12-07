@@ -986,7 +986,7 @@ async function renderImport(path) {
 
 // ---- Section menus. Every world has its own pop-up menu with the actions of that section only.
 // DevOps has the same sections and functions as the PC: Deploy, Secrets, Domain, Containers, Load test, Memory, Tidy (+ Servers, Optimize).
-const DV_TABS = [['deploy', 'Deploy'], ['secrets', 'Secrets'], ['domain', 'Domain'], ['monitor', 'Containers'], ['load', 'Load test'], ['memory', 'Memory'], ['tidy', 'Tidy']];
+const DV_TABS = [['deploy', 'Deploy'], ['secrets', 'Secrets'], ['domain', 'Domain'], ['monitor', 'Containers'], ['load', 'Tests'], ['memory', 'Memory'], ['tidy', 'Tidy']];
 const dv = { tab: localStorage.getItem('vrsb-vr-dvtab') || 'deploy', d: {}, busy: '', err: '', sel: '', svc: '', log: null, ask: '', shown: '', preset: 'light', picks: new Set([0]), mode: '', at: {}, sid: '', scan: null, scanErr: '', vs: null, job: null };
 const okc = '#3fb950', warnc = '#e3b341', badc = '#ff7b72', mutc = '#8b949e';
 const gbv = b => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.round(b / 1e6) + ' MB');
@@ -997,6 +997,7 @@ const LT_PRESETS = [{ id: 'light', name: 'Light', hint: '5 users · 15 s', users
   { id: 'heavy', name: 'Heavy', hint: '100 users · 60 s', users: 100, duration: 60, ramp: 10 }, { id: 'spike', name: 'Spike', hint: '200 users · 20 s', users: 200, duration: 20, ramp: 0 }];
 const nodePorts = n => (n.live?.published?.length ? n.live.published.map(x => String(x).split('→')[0]) : (n.ports || []).map(String));
 
+const suiteSx = r => (r ? `${r.rows.filter(x => x.ok && !x.skipped).length}/${r.rows.filter(x => !x.skipped).length} ${r.ok ? '✓' : '✗'}` : 'not run');
 async function dvFetch(tab = dv.tab) {
   const p = state.project, D = dv.d; if (!p) return;
   const ora = p.meta?.deploy?.oracle; dv.at[tab] = Date.now();
@@ -1123,6 +1124,10 @@ function dvBlocks() {
     }
   } else if (t === 'load') {
     const r = D.load, running = r?.state === 'running', eps = (D.endpoints || []).slice(0, 8);
+    { const sd = p.meta?.deploy || {}, su = sd.suite || {}, ls = sd.lastSuite;
+      T(su.count ? `Saved tests: ${su.count} · this PC: ${suiteSx(sd.suiteRuns?.local)} · server: ${suiteSx(sd.suiteRuns?.public)}` + (su.coverage ? ` · endpoints ${su.coverage.covered}/${su.coverage.total}` : '') : 'No saved tests yet — Claude writes them once, then one button runs them.', { size: 18, color: ls ? (ls.ok ? okc : badc) : '#93a4b8' });
+      B.push({ t: 'btns', size: 21, items: [{ id: 'dv:tests:run', label: 'Run tests', disabled: !su.count || !!busy }, { id: 'tests:write', label: su.count ? 'Rewrite (AI)' : 'Write tests (AI)', disabled: !!busy }] });
+      (ls?.rows || []).filter(x => !x.ok).slice(0, 4).forEach(x => T('✗ ' + x.name + ': ' + String(x.detail).split('\n')[0].slice(0, 90), { size: 16, color: badc })); }
     T('Many requests from this PC to the app’s public address — speed, errors and server load.', { size: 18, color: '#93a4b8' });
     B.push({ t: 'btns', size: 21, items: LT_PRESETS.map(x => ({ id: 'dv:lt:p:' + x.id, label: x.name, active: dv.preset === x.id, disabled: running })) });
     T(LT_PRESETS.find(x => x.id === dv.preset)?.hint || '', { size: 17, color: mutc });
@@ -1213,6 +1218,7 @@ async function dvHandle(id) {
     if (!O.active) await C.hostActivate(O.id);
     await C.runOracle(); C.setChatOpen(true); setStatus(`Deploying to ${O.name}: build, start, test, publish.`, okc); return dvFetch('deploy');
   }
+  if (a === 'tests:run') { await C.runSuite('auto'); C.setChatOpen(true); return setStatus('Running the saved tests on the live site (no Claude, no tokens)…', okc); }
   if (a.startsWith('svc:')) { dv.svc = dv.svc === a.slice(4) ? '' : a.slice(4); return renderDvMenu(); }
   if (a.startsWith('app:')) { const [, act, svc] = a.split(':'); return dvRun(act, async () => { const r = await C.appAction(act, svc || ''); setStatus(r.message, okc); }); }
   if (a === 'del') { dv.ask = 'del'; return renderDvMenu(); }
@@ -1365,6 +1371,11 @@ function dvScene() {
     } else P('mnone', 2.7, a, 5.3, 1, { label: 'Containers', text: A ? 'No containers yet. Deploy the app first.' : 'Reading containers…', color: C0.grey });
   } else if (t === 'load') {
     const rs = D.load, running = rs?.state === 'running', eps = (D.endpoints || []).slice(0, 7);
+    { const sd = p.meta?.deploy || {}, su = sd.suite || {}, ls = sd.lastSuite, nOk = ls ? ls.rows.filter(x => x.ok && !x.skipped).length : 0, nRan = ls ? ls.rows.filter(x => !x.skipped).length : 0;
+      P('tsi', 0, band(0.9), 8, 0.9, { label: 'Saved tests', title: su.count ? `${su.count} tests` : 'No tests yet', titleSize: 32, text: su.count ? `this PC (before deploy): ${suiteSx(sd.suiteRuns?.local)}   ·   server: ${suiteSx(sd.suiteRuns?.public)}` + (su.coverage ? `   ·   endpoints covered ${su.coverage.covered}/${su.coverage.total}` : '') : 'Claude writes them once; then one button runs them', color: !ls ? C0.grey : (sd.suiteRuns ? Object.values(sd.suiteRuns).every(x => x.ok) : ls.ok) ? C0.green : C0.red });
+      bar([{ key: 'tr', title: 'Run tests', role: 'ok', click: 'dv:tests:run', w: 2.2, disabled: !su.count || !!busy }, { key: 'tw', title: su.count ? 'Rewrite (AI)' : 'Write tests (AI)', role: 'neutral', click: 'tests:write', w: 2.6, disabled: !!busy }]);
+      const bad = (ls?.rows || []).filter(x => !x.ok).slice(0, 4);
+      if (bad.length) { const fa = band(bad.length * 0.6 - 0.1); bad.forEach((x, i) => P('tf:' + i, 0, fa + i * 0.6, 8, 0.5, { small: true, title: '✗ ' + x.name.slice(0, 60), text: String(x.detail).split('\n')[0].slice(0, 110), color: C0.red })); } }
     bar([...LT_PRESETS.map(x => ({ key: 'lp:' + x.id, title: x.name, role: dv.preset === x.id ? 'primary' : 'neutral', click: 'dv:lt:p:' + x.id, w: 1.1, disabled: running, active: dv.preset === x.id })),
       running ? { key: 'lgo', title: `Stop (${Math.round(rs.elapsed)}/${rs.cfg?.duration} s)`, role: 'danger', click: 'dv:lt:stop', w: 2.7 } : { key: 'lgo', title: dv.busy === 'lt' ? 'Starting…' : 'Start the test', role: 'ok', click: 'dv:lt:start', w: 2.7, disabled: !!dv.busy || !dv.picks.size }]);
     const targets = [{ i: 0, t: 'GET /' }, ...eps.map((e, i) => ({ i: i + 1, t: `${e.method} ${e.path}` }))], a = band(Math.ceil(targets.length / 4) * 0.6 - 0.1);

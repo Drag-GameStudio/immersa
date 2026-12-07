@@ -231,6 +231,35 @@ async def test_deployed(pid: str, target: str):
     return await call("agent", "POST", "/runs", json={"pid": pid, "kind": "test", "text": target})
 
 
+@app.get("/api/p/{pid}/test-settings")
+async def test_settings_get(pid: str):
+    return await call("agent", "GET", f"/deploy/{pid}/test-settings", timeout=15)
+
+
+@app.put("/api/p/{pid}/test-settings")
+async def test_settings_put(pid: str, b: dict):
+    return await call("agent", "POST", f"/deploy/{pid}/test-settings", json={k: b[k] for k in ("preDeploy", "local", "public") if k in b}, timeout=15)
+
+
+@app.post("/api/p/{pid}/suite/{target}")
+async def run_saved_suite(pid: str, target: str):
+    """Run only the saved scenario tests (tests.json): no Claude, no tokens."""
+    if target not in ("local", "oracle", "auto"):
+        raise AppError(400, "target: local, oracle or auto")
+    return await call("agent", "POST", "/runs", json={"pid": pid, "kind": "suite", "text": target})
+
+
+@app.post("/api/p/{pid}/tests/ignore")
+async def ignore_tests(pid: str, b: dict):
+    return await call("agent", "POST", f"/deploy/{pid}/tests-ignore", json={"names": [str(x) for x in b.get("names") or []][:200], "on": bool(b.get("on", True))}, timeout=15)
+
+
+@app.post("/api/p/{pid}/tests/fix")
+async def fix_tests(pid: str, b: dict):
+    """Claude fixes the failed tests on this PC (all of them, or only the named ones), then the tests run again."""
+    return await call("agent", "POST", "/runs", json={"pid": pid, "kind": "fixtests", "text": "\n".join(str(x) for x in (b.get("names") or [])[:60])})
+
+
 @app.get("/api/catalog")
 async def catalog():
     return await call("agent", "GET", "/catalog", timeout=10)
@@ -404,7 +433,7 @@ async def chat(pid: str, request: Request):
             text = (await call("agent", "POST", f"/deploy/{pid}/secrets/extract", json={"text": text}, timeout=20))["text"]
         except Exception:  # noqa: BLE001 — if the check is down, do not lose the message
             pass
-    await call("agent", "POST", "/runs", json={"pid": pid, "kind": "chat", "text": text, "cardId": b.get("cardId"), "images": images or None}, timeout=60)
+    await call("agent", "POST", "/runs", json={"pid": pid, "kind": "chat", "text": text, "cardId": b.get("cardId"), "images": images or None, "ch": b.get("ch") if b.get("ch") in ("devops", "tests") else "arch"}, timeout=60)
     return {"ok": True, "text": text}
 
 
@@ -513,6 +542,83 @@ async def show(pid: str, hash: str):
 @app.get("/vr")
 async def vr_page():
     return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-store"})
+
+
+# ---------------- Settings → Backup (export / import of Immersa's own settings as JSON) ----------------
+def _local_only(request: Request) -> None:
+    if not is_local(request):
+        raise AppError(403, "Backup can only be made or restored on the PC itself")
+
+
+@app.post("/api/backup/export")
+async def backup_export(request: Request):
+    _local_only(request)
+    b = await request.json()
+    from shared import backup as BK
+    plist = (await call("projects", "GET", "/projects")).get("projects") or []
+    st = await call("projects", "GET", "/settings")
+    doc = BK.build(include_secrets=bool(b.get("includeSecrets")), ui=b.get("ui") or {}, projects=plist, projects_root=st.get("projectsRoot") if st.get("rootChosen") else "")
+    out_dir = HOME / "Downloads"
+    out_dir = out_dir if out_dir.is_dir() else HOME
+    f = out_dir / f"immersa-settings-{time.strftime('%Y-%m-%d-%H%M')}.json"
+    f.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        f.chmod(0o600)
+    except OSError:
+        pass
+    return {"doc": doc, "savedTo": str(f)}
+
+
+@app.post("/api/backup/inspect")
+async def backup_inspect(request: Request):
+    _local_only(request)
+    from shared import backup as BK
+    try:
+        return BK.check((await request.json()).get("doc"))
+    except BK.BackupError as e:
+        raise AppError(400, str(e))
+
+
+@app.post("/api/backup/import")
+async def backup_import(request: Request):
+    _local_only(request)
+    from shared import backup as BK
+    b = await request.json()
+    doc, what = b.get("doc"), b.get("what") or {}
+    try:
+        BK.check(doc)
+    except BK.BackupError as e:
+        raise AppError(400, str(e))
+    res: dict = {"servers": 0, "serversSkipped": 0, "sshKeys": 0, "keys": 0, "projects": 0, "projectsMissing": [], "projectsRoot": None, "ui": {}}
+    if what.get("servers", True) or what.get("keys", True):
+        sub = dict(doc)
+        if not what.get("servers", True):
+            sub["servers"] = []
+        if not what.get("keys", True):
+            sub["secrets"] = {"ssh": (doc.get("secrets") or {}).get("ssh") if what.get("servers", True) else {}, "keys": {}}
+        res.update(BK.apply_local(sub))
+    root = ((doc.get("general") or {}).get("projectsRoot") or "").strip()
+    if what.get("general", True) and root:
+        rp = Path(root)
+        if rp.is_dir() or rp.parent.is_dir():
+            await call("projects", "POST", "/settings/projects-root", json={"projectsRoot": root, "moveExisting": False, "busy": []}, timeout=120)
+            res["projectsRoot"] = root
+        else:
+            res["projectsRootSkipped"] = root
+    if what.get("projects", True):
+        for pr in doc.get("projects") or []:
+            path = str(pr.get("path") or "")
+            if path and Path(path).is_dir():
+                try:
+                    await call("projects", "POST", "/projects/import", json={"path": path, "title": pr.get("title") or ""}, timeout=120)
+                    res["projects"] += 1
+                except ServiceError as e:
+                    res["projectsMissing"].append(f"{pr.get('title') or path}: {e.message}")
+            else:
+                res["projectsMissing"].append(f"{pr.get('title') or path}: folder not found ({path})")
+    if what.get("ui", True):
+        res["ui"] = doc.get("ui") or {}
+    return res
 
 
 # ---------------- Settings → Keys ----------------
@@ -681,8 +787,12 @@ async def delete_project(pid: str, server: int = 0):
 
 
 @app.post("/api/p/{pid}/newchat")
-async def new_chat(pid: str):
-    return await call("agent", "POST", f"/chat/{pid}/new")
+async def new_chat(pid: str, request: Request):
+    try:
+        ch = (await request.json()).get("ch")
+    except Exception:  # noqa: BLE001 — no body = the architecture chat
+        ch = None
+    return await call("agent", "POST", f"/chat/{pid}/new", params={"ch": ch} if ch in ("devops", "tests") else None)
 
 
 @app.put("/api/p/{pid}/frontend")

@@ -43,14 +43,26 @@ const Message = memo(function Message({ m }) {
   );
 });
 
+const CHATS = {
+  arch: { name: 'Architecture', hint: 'Message Claude…', empty: 'Describe your idea or ask for a change. You can also attach a photo with the paperclip, or paste one with Ctrl+V.' },
+  devops: { name: 'DevOps', hint: 'Ask about deploy, servers, secrets, logs…', empty: 'A separate chat for DevOps: deploy messages, server questions, “why is it slow”, logs. It has its own context, so it stays cheap.' },
+  tests: { name: 'Tests', hint: 'Ask about the tests: add one, explain a failure…', empty: 'A separate chat for the tests: test runs, failures and fixes appear here. Ask Claude to add or change a test; it has its own context.' },
+};
+
+/** Which chat this is: just a label, the chat follows the app's tab. */
+const ChatLabel = ({ ch }) => <span title="This chat follows the tab you are on" style={{ color: '#2f81f7', fontWeight: 600 }}>{CHATS[ch].name}</span>;
+
 export function ChatPanel({ dock }) {
-  useCoreEvents('project', 'chat', 'busy', 'rec');
+  useCoreEvents('project', 'chat', 'busy', 'rec', 'world', 'devTab');
   const { toast, setModal, closeModal, selectedId, chatDraft, setChatDraft } = useUi();
   const [text, setText] = useState('');
   const [sttBusy, setSttBusy] = useState(false);
   const [files, setFiles] = useState([]), [over, setOver] = useState(false), fileRef = useRef(null);
   const bodyRef = useRef(null), inRef = useRef(null), stick = useRef(true);
-  const all = state.project?.chat || [];
+  const ch = C.chatChannel(); // the chat follows the app's tab; the header only says which one it is
+  const chOf = m => m.ch || 'arch';
+  const everything = state.project?.chat || [];
+  const all = everything.filter(m => chOf(m) === ch);
   const [older, setOlder] = useState(false);
   let cut = -1; for (let i = all.length - 1; i >= 0; i--) if (all[i].divider) { cut = i; break; }
   const msgs = older || cut < 0 ? all : all.slice(cut + 1);
@@ -78,7 +90,7 @@ export function ChatPanel({ dock }) {
     t = (t ?? text).trim(); if (!t && !files.length) return;
     try {
       stick.current = true;
-      await C.sendChat({ text: t, cardId: selectedId || undefined, ...(files.length ? { images: files.map(f => ({ name: f.name, data: f.data, thumb: f.thumb })) } : {}) });
+      await C.sendChat({ text: t, ch, cardId: ch === 'arch' ? selectedId || undefined : undefined, ...(files.length ? { images: files.map(f => ({ name: f.name, data: f.data, thumb: f.thumb })) } : {}) });
       if (t === text.trim()) { setText(''); setFiles([]); }
     } catch (e) { toast('Error', e.message, '#ff7b72'); }
   };
@@ -105,7 +117,7 @@ export function ChatPanel({ dock }) {
       <p className="muted">Claude forgets this conversation and starts from a clean context — that is cheaper and faster. The architecture, code, secrets and servers stay as they are; the old messages stay above the line.</p>
       <div className="row" style={{ justifyContent: 'flex-end' }}>
         <button className="ghost-btn" onClick={closeModal}>Cancel</button>
-        <button className="primary-btn" onClick={() => C.newChat().then(() => { setOlder(false); closeModal(); toast('Chat', 'New chat started', '#3fb950'); }).catch(e => { closeModal(); toast('Error', e.message, '#ff7b72'); })}>New chat</button>
+        <button className="primary-btn" onClick={() => C.newChat(ch).then(() => { setOlder(false); closeModal(); toast('Chat', 'New chat started', '#3fb950'); }).catch(e => { closeModal(); toast('Error', e.message, '#ff7b72'); })}>New chat</button>
       </div>
     </div>);
   const term = () => {
@@ -132,18 +144,19 @@ export function ChatPanel({ dock }) {
       <textarea id="chatIn" ref={inRef} rows={1} value={text} onChange={e => setText(e.target.value)}
         onPaste={e => { const f = [...(e.clipboardData?.files || [])].filter(x => /^image\//.test(x.type)); if (f.length) { e.preventDefault(); addFiles(f); } }}
         onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
-        placeholder="Message Claude…" />
+        placeholder={CHATS[ch].hint} />
       <button id="micBtn" className={'roundbtn' + (C.recording() ? ' rec' : '')} title="Dictate" onClick={mic}>{sttBusy ? '…' : <Mic />}</button>
       <button className="roundbtn pri" title="Send (Enter)" onClick={() => send()}>↑</button>
     </>
   );
   const Wrap = dock ? Sheet : Panel;
   return (
-    <Wrap id="chat" title="Claude" icon="" footer={footer} term={term} fresh={fresh} drop={{ over, setOver, addFiles }} bodyRef={el => {
+    <Wrap id="chat" title={<ChatLabel ch={ch} />} icon="" footer={footer} term={ch === 'arch' ? term : undefined} fresh={fresh} drop={{ over, setOver, addFiles }} bodyRef={el => {
       bodyRef.current = el;
       if (el && !el._bound) { el._bound = true; el.addEventListener('scroll', () => { stick.current = atBottom(el); }); }
     }}>
-      {!msgs.length && <div className="sh-empty">Describe your idea or ask for a change. You can also attach a photo with the paperclip, or paste one with Ctrl+V.</div>}
+      {!dock && <div className="muted small" style={{ marginBottom: 6 }}><ChatLabel ch={ch} /></div>}
+      {!msgs.length && <div className="sh-empty">{CHATS[ch].empty}</div>}
       {hidden > 0 && <button className="chat-older" onClick={() => setOlder(true)}>Show {hidden} earlier message{hidden === 1 ? '' : 's'}</button>}
       {msgs.map(m => <Message key={m.id} m={m} />)}
       <div className={'typing' + (busy ? ' on' : '')}><div className="spin" /><span>{busy ? `${busy.title}…` : ''}</span></div>

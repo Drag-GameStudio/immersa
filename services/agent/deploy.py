@@ -178,7 +178,8 @@ def docker_prompt(p: dict, w: Path) -> str:
 - Dockerfile.<сервис> для каждого запускаемого сервиса; контекст сборки — ./src (docker build -f Dockerfile.api src);
 - Dockerfile.<сервис>.dockerignore (исключи .env*, .git, node_modules, тесты и мусор);
 - docker-compose.yml (build.context: ./src, build.dockerfile: ../Dockerfile.<сервис>), с healthcheck и переменными окружения;
-- .env.example — имена всех нужных переменных без значений.
+- .env.example — имена всех нужных переменных без значений;
+- в environment API-сервиса добавь IMMERSA_TEST_TOKEN=${IMMERSA_TEST_TOKEN:-} (Immersa кладёт его в .env: с этим токеном автотесты проходят мимо rate limit; сам код проекта не меняй).
 Многоступенчатые сборки, маленькие образы, запуск не от root, порт из переменной PORT, если это возможно без изменения кода.
 Проверь: `docker compose build`, затем `docker compose up -d`, проверь сервисы через curl, `docker compose down`.
 Если Docker не запущен — просто подготовь файлы и скажи об этом.

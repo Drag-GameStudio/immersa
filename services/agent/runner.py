@@ -22,6 +22,18 @@ from shared.winpath import claude_exe
 
 LEAD = "Follow the task given on stdin exactly."
 
+import contextvars
+
+# The chats of a project: "arch" (architecture, code, plans), "devops" (deploy, servers, secrets), "tests". Every message and every Claude session belongs to one.
+CH = contextvars.ContextVar("immersa_chat_channel", default="arch")
+CHANNELS = ("arch", "devops", "tests")
+_CH_OF = {"docker": "devops", "deploy": "devops", "oracle": "devops", "cloud": "devops", "devops": "devops", "test": "devops",
+          "tests": "tests", "suite": "tests", "fixtests": "tests"}
+
+
+def chan_of(kind: str) -> str:
+    return _CH_OF.get(kind, "arch")
+
 
 @dataclass
 class Run:
@@ -34,10 +46,11 @@ class Run:
     task: object = None
     subs: list = field(default_factory=list)  # процессы инструмента immersa-devops — «Стоп» убивает и их  # asyncio-задача запуска — чтобы «Стоп» работал и без процесса Claude
     server_ok: bool = True  # False → a chat task: only code changes, the server is not touched
+    ch: str = ""  # the chat the run belongs to (typed messages: devops / tests)
     usage: dict = field(default_factory=dict)  # модель, токены и стоимость последнего запуска
 
     def info(self) -> dict:
-        return {"kind": self.kind, "title": self.title, "startedAt": int(self.started * 1000)}
+        return {"kind": self.kind, "title": self.title, "startedAt": int(self.started * 1000), "ch": self.ch or chan_of(self.kind)}
 
 
 running: dict[str, Run] = {}
@@ -127,7 +140,7 @@ def open_claude_login() -> bool:
 
 async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, model: str | None = None, session: bool = True,
                      cwd: str | None = None, tools: list[str] | None = None, env: dict | None = None, level: str | None = None,
-                     _retried: bool = False) -> str:
+                     add_dirs: list[str] | None = None, max_turns: int | None = None, chan: str | None = None, _retried: bool = False) -> str:
     """model — псевдоним модели Claude Code (sonnet/opus/haiku; пусто — модель по умолчанию).
     session=False — отдельная короткая сессия (задачам «на чтение» не нужна вся переписка: в разы меньше токенов)."""
     pid, kind, title = run.pid, run.kind, run.title
@@ -135,9 +148,10 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
     if not Path(cwd).exists():
         raise ClaudeError(f"Project folder not found: {cwd}. If you moved it, choose the new location in ⚙ on the PC.")
     exe = claude_exe(CLAUDE_CMD)
+    sid0 = ((project.get("meta") or {}).get("sessions") or {}).get(chan) if chan else project.get("sessionId")  # each chat has its own Claude session
     args = [exe, "-p", LEAD, "--output-format", "stream-json", "--verbose",
-            *(["--resume", project["sessionId"]] if session and project.get("sessionId") else []),
-            *perm_args(edits, tools), *(["--model", model] if model else []), *CLAUDE_EXTRA]
+            *(["--resume", sid0] if session and sid0 else []),
+            *perm_args(edits, tools), *(x for d_ in (add_dirs or []) for x in ("--add-dir", d_)), *(["--model", model] if model else []), *(["--max-turns", str(max_turns)] if max_turns else []), *CLAUDE_EXTRA]
     log = open(LOGS / f"{stamp()}-{pid}-{kind}.log", "a", encoding="utf-8")
     if not _retried:
         await activity(pid, kind, "start", f"▶ {title}")
@@ -171,7 +185,7 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
 
     result: str | None = None
     is_err = no_session = bad_model = False
-    session_saved = project.get("sessionId")
+    session_saved = sid0
     open_streams = 2
 
     async def act(k: str, t: str):
@@ -212,7 +226,12 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
             sid = ev.get("session_id")
             if session and sid and sid != session_saved:
                 session_saved = sid
-                await call("projects", "PATCH", f"/projects/{pid}", json={"sessionId": sid})
+                if chan:
+                    ss = {**(((project.get("meta") or {}).get("sessions")) or {}), chan: sid}
+                    await call("projects", "PUT", f"/projects/{pid}/meta/sessions", json=ss)
+                    project = {**project, "meta": {**(project.get("meta") or {}), "sessions": ss}}
+                else:
+                    await call("projects", "PATCH", f"/projects/{pid}", json={"sessionId": sid})
             t = ev.get("type")
             if t == "system" and ev.get("subtype") == "init":
                 run.usage["model"] = ev.get("model", "")
@@ -256,18 +275,23 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
         log.close()
 
     if no_session and not _retried:
-        await call("projects", "PATCH", f"/projects/{pid}", json={"clearSession": True})
+        if chan:
+            ss = {k: v for k, v in (((project.get("meta") or {}).get("sessions")) or {}).items() if k != chan}
+            await call("projects", "PUT", f"/projects/{pid}/meta/sessions", json=ss or None)
+            project = {**project, "meta": {**(project.get("meta") or {}), "sessions": ss}}
+        else:
+            await call("projects", "PATCH", f"/projects/{pid}", json={"clearSession": True})
+            project = {**project, "sessionId": None}
         await activity(pid, kind, "info", "previous session not found — starting a new one")
-        project = {**project, "sessionId": None}
-        return await run_claude(run, project, prompt, edits, model=model, session=session, cwd=cwd, tools=tools, env=env, level=level, _retried=True)
+        return await run_claude(run, project, prompt, edits, model=model, session=session, cwd=cwd, tools=tools, env=env, level=level, add_dirs=add_dirs, max_turns=max_turns, chan=chan, _retried=True)
     if bad_model and not _retried:  # модель недоступна на этом тарифе — повторяем с моделью по умолчанию
         await activity(pid, kind, "info", f"model “{model}” is unavailable — using the default model")
-        return await run_claude(run, project, prompt, edits, model=None, session=session, cwd=cwd, tools=tools, env=env, level=level, _retried=True)
+        return await run_claude(run, project, prompt, edits, model=None, session=session, cwd=cwd, tools=tools, env=env, level=level, add_dirs=add_dirs, max_turns=max_turns, chan=chan, _retried=True)
     EC.record(pid, kind, run.usage)  # token meter
     # сколько контекста занято (индикатор в чате) и, если переписка разрослась, — сжатие в выжимку и новая сессия
-    if session and run.usage.get("in"):
+    if session and not chan and run.usage.get("in"):
         await set_ctx(pid, run.usage["in"])
-    if session and session_saved and run.usage.get("in", 0) > SESSION_RESET_TOKENS and not run.stopped:
+    if session and not chan and session_saved and run.usage.get("in", 0) > SESSION_RESET_TOKENS and not run.stopped:
         await compact_session(run, project, session_saved, model, cwd)
     if code == 0 and not is_err and result is not None:
         return result
