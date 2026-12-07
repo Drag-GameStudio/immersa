@@ -484,6 +484,8 @@ async def graph(t: Target) -> dict:
 
 # ---------------- операции для модели ----------------
 HELP = """immersa-devops — manage this project's deployment (one command per call).
+  Put --local or --server first to pick the machine (this PC / the server), e.g. `immersa-devops --local exec db psql -U app -c "select 1"`.
+  Without it the default machine is used; on this PC every command (logs, exec, ps, http, volumes…) runs without asking the user.
   info                 where it deploys, port, architecture, memory, address
   config               validate docker-compose.yml (syntax and variables)
   up [service…]        build and start. On the server: build on this PC → ship images → start → 60 s health check → automatic rollback

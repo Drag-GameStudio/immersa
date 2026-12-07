@@ -1996,6 +1996,8 @@ def _chat_env(p: dict) -> dict:
         return env
     if (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}).get("ok"):
         env.update(DT.tool_env(p["id"], "oracle"))
+    elif (p.get("meta") or {}).get("deploy", {}).get("docker", {}).get("ok"):
+        env.update(DT.tool_env(p["id"], "local"))  # only this PC: Claude can still look into / run commands in the local containers
     return env
 
 
