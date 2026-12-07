@@ -72,19 +72,23 @@ class Meter(unittest.TestCase):
     def test_a_run_that_reaches_its_cost_cap_is_stopped(self):
         t0 = time.time()
         # 100k output tokens per turn = $1.5 per turn on Sonnet; the chat cap is $2: the second turn stops it (the fake would keep running for 30 s)
-        run, res, err = self.run_fake("chat", 80, 100_000)
+        with mock.patch.dict(os.environ, {"IMMERSA_RUN_BUDGET_SCALE": "1"}):  # the caps are opt-in
+            run, res, err = self.run_fake("chat", 80, 100_000)
         self.assertTrue(run.budget_hit)
         self.assertIsNone(res)
         self.assertIn("cost limit", err)
         self.assertLess(time.time() - t0, 25)
 
-    def test_cap_can_be_scaled_or_switched_off(self):
-        with mock.patch.dict(os.environ, {"IMMERSA_RUN_BUDGET_SCALE": "0"}):
-            self.assertEqual(EC.budget("chat"), 0.0)
+    def test_caps_are_off_unless_asked_for(self):
+        env = {k: v for k, v in os.environ.items() if k != "IMMERSA_RUN_BUDGET_SCALE"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(EC.budget("chat"), 0.0)  # $ is only an estimate on a subscription: no caps by default
+        with mock.patch.dict(os.environ, {"IMMERSA_RUN_BUDGET_SCALE": "1"}):
+            self.assertEqual(EC.budget("chat"), EC.BUDGETS["chat"])
         with mock.patch.dict(os.environ, {"IMMERSA_RUN_BUDGET_SCALE": "2"}):
             self.assertEqual(EC.budget("chat"), EC.BUDGETS["chat"] * 2)
         with mock.patch.dict(os.environ, {"IMMERSA_RUN_BUDGET_SCALE": "oops"}):
-            self.assertEqual(EC.budget("chat"), EC.BUDGETS["chat"])
+            self.assertEqual(EC.budget("chat"), 0.0)
 
 
 class Prices(unittest.TestCase):
