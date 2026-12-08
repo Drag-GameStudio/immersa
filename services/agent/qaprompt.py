@@ -66,7 +66,7 @@ STEP 3 - WRITE tests.json with these standards
     Always use the narrowest "expect" (201 for create, 204 for delete) unless the API really allows several.
   • One behaviour per test. Name = "group: what happens - expected result", e.g. "authz: user B cannot read user A's note - 404".
   • Private endpoints need an account: create it ONCE in the top-level "setup" (and delete it in "teardown"), mark the tests "needsSetup": true and call with "auth": "Bearer {{token}}" (the cookie is shared too).
-    If the setup fails, those tests are skipped and the setup row shows why. If the app has no way to delete an account, use an "exec" step in "teardown".
+    If the setup fails, those tests are marked "blocked" and count as failed (never as skipped); the setup row shows why. If the app has no way to delete an account, use an "exec" step in "teardown".
   • Safe on the real site: only data created by the test itself; never touch other people's data; no admin, payment, e-mail/SMS or third-party actions; no bulk or heavy requests.
   • Mark every test that creates anything with "mutates": true and give it "cleanup": [...] that removes it (the shared account is removed by "teardown", not by each test). Use the app's own endpoint (DELETE /api/users/me with
     {{token}}, expect [200,204,404]) or, when there is none, {"exec": {"service": "<compose service>", "command": "<shell command that deletes exactly this test's rows, filtered by {{email}}>"}}.

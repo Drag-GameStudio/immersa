@@ -20,7 +20,7 @@ from shared.client import ServiceError, activity, call, publish
 from shared.config import CHEAP_FIRST, CLAUDE_MODEL_LIGHT as LIGHT, CLAUDE_MODEL_FAST as FAST, CLAUDE_MODEL_SMART as SMART, SPECS
 from shared.util import new_id, stamp
 
-from .prompts import (TEST_SUPPORT, LOGIC_RULES, LOGIC_SCHEMA, DEVOPS_SCHEMA, blocks_help, header, analyze_prompt, build_prompt, devops_prompt, exec_prompt, extract_blocks, implement_plan_prompt,
+from .prompts import (TEST_SUPPORT, LOGIC_RULES, LOGIC_SCHEMA, DEVOPS_SCHEMA, blocks_help, header, native_rules, world_ctx, analyze_prompt, build_prompt, devops_prompt, exec_prompt, extract_blocks, implement_plan_prompt,
                       implement_prompt, is_ro, logic_prompt, plan_prompt, spec_prompt)
 from .runner import CH, chan_of
 from . import deploy as D
@@ -47,6 +47,7 @@ from . import optimize as OP
 from . import scripted as SC
 from . import domains as DM
 from .runner import ClaudeError, Run, ask_readonly, kill_tree, run_claude, running, set_busy
+from . import native as NT
 
 app = make_app("agent")
 
@@ -938,6 +939,9 @@ DEVOPS_CHAT = """[Immersa · DevOps chat] You are the DevOps engineer of the pro
 Working folder: @DIR@ (deploy files: docker-compose.yml, Dockerfile.*, .env, tests.json). The project code is in ../.. - read it when needed, change it ONLY if the user asks.
 Run operations with the one command `immersa-devops <command>` (one simple command per Bash call, no pipes, no ';', no sleep). Commands:
 @HELP@
+You have FULL ACCESS to the server through `immersa-devops server "<command>"` (any shell command as the deploy user, sudo works; the whole command is ONE quoted argument; every command is logged).
+Use it to investigate and fix server problems yourself (shared Caddy `vrsb-edge`, containers, disk, logs) instead of asking the user to run commands over SSH. The server is shared with other projects: read first, copy a file
+before you change it, validate before you reload, and never delete or stop what belongs to other projects. Say in one line what you changed.
 Deploying to a server or deleting data: do it only when the user clearly asked for it in this message. Prefer `immersa-devops search <words>` to find code before opening files; relevant passages are often already attached to the message.
 Answer briefly (max 8 lines), in the user's language.
 @TIPS@"""
@@ -988,8 +992,12 @@ async def chan_chat_run(run: Run, p: dict, b: "RunIn") -> None:
     env = {**DT.tool_env(pid, target), "MAX_THINKING_TOKENS": "4000"}
     if p.get("codeFiles") and len(text) > 25 and not re.match(r"^\s*(да|нет|ок|ok|yes|no|go|давай)\b", text, re.I):
         text += await asyncio.to_thread(RAG.hint, p.get("workDir"), text, 4, 3000)  # relevant project passages, so Claude does not have to open files one by one  # operations, not deep design: small thinking budget
-    res = await run_claude(run, p, (ctx + back + "\n\nUser: " if first else "") + text, "tools", model=FAST, session=True, chan=ch, cwd=str(t.w),
-                           tools=DT.CLAUDE_TOOLS, env=env, add_dirs=[str(t.w.parent.parent)], max_turns=30)
+    if NT.NATIVE_ON:  # the same live Claude Code conversation as the main chat, in the folder of the deployment
+        res = await NT.ask(run, p, text, rules=ctx + back, world="", recent="", model=FAST, chan=ch, cwd=str(t.w), tools=DT.CLAUDE_TOOLS, env=env,
+                           add_dirs=[str(t.w.parent.parent)])
+    else:
+        res = await run_claude(run, p, (ctx + back + "\n\nUser: " if first else "") + text, "tools", model=FAST, session=True, chan=ch, cwd=str(t.w),
+                               tools=DT.CLAUDE_TOOLS, env=env, add_dirs=[str(t.w.parent.parent)], max_turns=30)
     display, _, _, _ = extract_blocks(res)
     await message(pid, "assistant", display or res or "Done.", None, run)
     if ch == "tests":
@@ -1141,6 +1149,21 @@ async def execute(run: Run, b: "RunIn") -> None:
             if paths:
                 ask += ("\n\n[The user attached " + str(len(paths)) + " photo(s). Open each with the Read tool and look at it before answering:\n"
                         + "\n".join("- " + x for x in paths) + "]")
+            if NT.NATIVE_ON:  # the chat is a real Claude Code conversation (see native.py): no plan cards, Claude acts directly
+                sel = next((c for c in p["board"]["cards"] if c["id"] == b.cardId), None)
+                if sel:
+                    ask = f"[The user selected the card {sel['id']} (“{sel['name']}”)]\n" + ask
+                res = await NT.ask(run, p, ask, rules=native_rules(p) + "\n\n" + TOOL_TIPS + " " + TERSE, world=world_ctx(p), recent=recent_chat(p),
+                                   hint=await _hint(p, ask, know=False), knowledge=K.hint(p.get("workDir")), model=FAST)
+                display, blocks, errs, _plan = extract_blocks(res)
+                done = await apply_blocks(pid, blocks) if blocks else []
+                if errs:
+                    display += "\n\n⚠ Could not parse JSON: " + "; ".join(errs)
+                extra = {"boardChanged": True} if "stack" in blocks else None
+                await message(pid, "assistant", (display or "(empty reply)") + (f"\n\nUpdated: {', '.join(done)}" if done else ""), extra, run)
+                if done:
+                    await commit(pid, f"{'Architecture' if 'stack' in blocks else 'Claude'}: {short(b.text)}")
+                return
             res = await run_claude(run, p, plan_prompt(p, ask, b.cardId) + await _hint(p, ask) + recent_chat(p), "read", model=FAST, max_turns=30)  # a question needs a few reads, not a hunt
             display, blocks, errs, plan = extract_blocks(res)
             if plan or blocks:
@@ -1292,7 +1315,7 @@ async def execute(run: Run, b: "RunIn") -> None:
 
 
 # ---------------- token economy (see economy.py) ----------------
-async def _hint(p: dict, text: str) -> str:
+async def _hint(p: dict, text: str, know: bool = True) -> str:
     """Files that most likely matter, from the code map + Logic world — Claude opens them first instead of searching."""
     if not p.get("codeFiles"):
         return ""
@@ -1300,7 +1323,7 @@ async def _hint(p: dict, text: str) -> str:
         cm = await call("projects", "GET", f"/projects/{p['id']}/codemap", timeout=60)
         rel = await asyncio.to_thread(EC.relevant_files, p, cm, text)
         files = EC.files_hint(rel)
-        return K.hint(p.get("workDir")) + files + RM.hint(p.get("workDir"), rel) + await asyncio.to_thread(RAG.hint, p.get("workDir"), text)  # symbols with lines + the passages themselves: fewer tool turns, fewer tokens
+        return (K.hint(p.get("workDir")) if know else "") + files + RM.hint(p.get("workDir"), rel) + await asyncio.to_thread(RAG.hint, p.get("workDir"), text)  # symbols with lines + the passages themselves: fewer tool turns, fewer tokens
     except Exception:  # noqa: BLE001 — a hint is optional
         return ""
 
@@ -2296,6 +2319,7 @@ async def _opt_job(sid: str, vs: list[str], allow: dict[str, list[str]]) -> None
 async def chat_new(pid: str, ch: str = "arch"):
     if pid in running:
         raise AppError(409, "Claude is working — press Stop first, then start a new chat")
+    NT.close(NT.key_of(pid, ch))  # the live Claude conversation of this chat ends together with the chat
     await call("projects", "POST", f"/projects/{pid}/newchat", params={"ch": ch if ch in ("devops", "tests") else "arch"})
     return {"ok": True}
 
@@ -2772,7 +2796,7 @@ async def usage_report(days: int = 30, pid: str | None = None):
 @app.get("/usage")
 async def usage(pid: str | None = None):
     """Token meter: today for this project and for all projects."""
-    return {"project": await asyncio.to_thread(EC.summary, pid, 1) if pid else None, "today": await asyncio.to_thread(EC.summary, None, 1),
+    return {"native": NT.NATIVE_ON, "project": await asyncio.to_thread(EC.summary, pid, 1) if pid else None, "today": await asyncio.to_thread(EC.summary, None, 1),
             "week": await asyncio.to_thread(EC.summary, None, 7)}
 
 

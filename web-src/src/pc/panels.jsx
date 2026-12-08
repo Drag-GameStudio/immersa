@@ -50,7 +50,21 @@ const CHATS = {
 };
 
 /** Which chat this is: just a label, the chat follows the app's tab. */
-const ChatLabel = ({ ch }) => <span title="This chat follows the tab you are on" style={{ color: '#2f81f7', fontWeight: 600 }}>{CHATS[ch].name}</span>;
+let nativeFlag = null; // is the Architecture chat a native Claude Code conversation (asked once)
+function useNative() {
+  const [n, setN] = useState(nativeFlag);
+  useEffect(() => { if (nativeFlag === null) C.usage().then(u => { nativeFlag = !!u?.native; setN(nativeFlag); }).catch(() => {}); }, []);
+  return n;
+}
+const ChatLabel = ({ ch }) => {
+  const native = useNative();
+  return (
+    <span title="This chat follows the tab you are on" style={{ color: '#2f81f7', fontWeight: 600 }}>{CHATS[ch].name}
+      {native && <span className="native-chip" title={'Native Claude Code chat: one live conversation per project, Claude edits files directly (no plan cards), and Claude Code\'s own commands work: /context, /cost, /compact.'}
+        style={{ marginLeft: 8, padding: '1px 7px', borderRadius: 9, fontSize: 11, fontWeight: 600, color: '#3fb950', border: '1px solid #3fb95066' }}>native</span>}
+    </span>
+  );
+};
 
 export function ChatPanel({ dock }) {
   useCoreEvents('project', 'chat', 'busy', 'rec', 'world', 'devTab');

@@ -95,7 +95,7 @@ class Wiring(unittest.TestCase):
 
     def test_hint_is_put_in_front_of_the_prompts(self):
         src = (ROOT / "services/agent/app.py").read_text(encoding="utf-8")
-        self.assertIn('return K.hint(p.get("workDir")) + files', src)
+        self.assertIn('(K.hint(p.get("workDir")) if know else "") + files', src)
 
 
 if __name__ == "__main__":

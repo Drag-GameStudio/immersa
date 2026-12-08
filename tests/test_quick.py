@@ -127,7 +127,8 @@ class InTheChat(unittest.TestCase):
         self.A.run_claude.assert_not_awaited()
 
     def test_a_real_question_still_goes_to_claude(self):
-        self.send("devops", "why does the api return 500 after restart")
+        with mock.patch.object(self.A.NT, "NATIVE_ON", False):  # the classic path; the native one is tested in test_native
+            self.send("devops", "why does the api return 500 after restart")
         self.A.run_claude.assert_awaited()
 
 

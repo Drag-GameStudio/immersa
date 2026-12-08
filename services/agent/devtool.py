@@ -503,6 +503,11 @@ HELP = """immersa-devops — manage this project's deployment (one command per c
   search <words…>      find the passages of the project's code/docs that matter (BM25 index, offline) — use it BEFORE reading files one by one
   sweep                delete leftover test data (rows with the tests' unique markers, e.g. "Immersa B <hex>") from the stack's Postgres; runs automatically after every test run
   volumes              data volumes (database, files) of this machine: owner, size, who uses them; shows old data that may belong to this project
+  server <command>     FULL ACCESS to the server: runs any shell command there as the deploy user (sudo works), e.g. `immersa-devops server "sudo docker ps"`. Pass the whole command
+                       as ONE quoted argument. Every command is written to .immersa_cache/deploy/server-audit.log. The server is shared with other projects: look first (read-only),
+                       copy a file before changing it, validate before reloading, never remove what belongs to other projects. HTTPS: the shared Caddy `vrsb-edge` keeps
+                       ~/vrsb-edge/Caddyfile and ~/vrsb-edge/sites/<project>.caddy (one file per project); "ambiguous site definition" = two files define the same address
+                       (`grep -rn <address> ~/vrsb-edge`), fix = back up, remove the stale file, `sudo docker exec vrsb-edge caddy validate --config /etc/caddy/Caddyfile`, then reload.
   down                 stop and remove containers (data volumes are kept)
   shared-db create     (server only) own database + login for this app in the server's shared Postgres; saves SHARED_DB_* secrets
   shared-db import <old-postgres-service> [db] [user]   copy the app's current Postgres data into that shared database
@@ -551,11 +556,36 @@ async def oracle_up(p: dict, t: "Target", rest: list[str], holder, on_line, buil
     return 1, f"✗ {why}\n(first release: nothing to roll back to)\n\n{tail}"
 
 
+async def server_shell(w: Path, rest: list[str], holder=None, on_line=None) -> tuple[int, str]:
+    """`immersa-devops server <command>`: any command on the registered server. Written to an audit log next to the deploy files."""
+    import shlex
+    if not rest:
+        return 1, "usage: immersa-devops server \"<shell command>\"  (the whole command as ONE quoted argument)"
+    if not O.state().get("hostId"):
+        return 1, "no server is registered yet: add one in DevOps -> Servers first"
+    command = rest[0] if len(rest) == 1 else shlex.join(rest)
+    log = Path(w) / "server-audit.log"
+
+    def audit(line: str) -> None:
+        try:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with open(log, "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}\n")
+        except OSError:
+            pass
+    audit("RUN  " + command.replace("\n", " ⏎ ")[:2000])
+    code, out = await O.ssh(holder, command, timeout=600, on_line=on_line)
+    audit(f"EXIT {code}")
+    return code, (out[-12000:] if out.strip() else f"(no output, exit code {code})")
+
+
 async def op(p: dict, target: str, args: list[str], holder=None, on_line=None) -> tuple[int, str]:
     t = target_of(p, target)
     cmd, rest = (args[0] if args else "help"), args[1:]
     if cmd in ("help", "-h", "--help"):
         return 0, HELP
+    if cmd == "server":  # full access to the user's own server, through Immersa's own SSH connection (the one deploys use)
+        return await server_shell(t.w, rest, holder, on_line)
     if cmd == "info":
         s = load(t.w)
         return 0, (f"target: {TITLES[t.name]} — {t.describe()}\nentry port on the host: {t.port} (VRSB_PORT)\n"
@@ -948,6 +978,13 @@ def test_settings(w: Path) -> dict:
 
 def _skip_row(name: str, why: str, mutates: bool = False, tc: dict | None = None) -> dict:
     return {"name": f"scenario: {name}", "ok": True, "detail": why, "level": "skip", "mutates": mutates, "skipped": True, "cleanup": "",
+            "group": str((tc or {}).get("group") or ""), "covers": list((tc or {}).get("covers") or [])[:12], "ms": 0}
+
+
+def _blocked_row(name: str, why: str, mutates: bool = False, tc: dict | None = None) -> dict:
+    """A test that could not run because a step it depends on failed (the sign-up, the shared account, a cleanup). It is NOT skipped: it counts as failed,
+    and the Tests tab lists it under "Blocked", so a broken first step can never make a suite look green."""
+    return {"name": f"scenario: {name}", "ok": False, "detail": "blocked: " + why, "level": "fail", "mutates": mutates, "skipped": False, "blocked": True, "cleanup": "",
             "group": str((tc or {}).get("group") or ""), "covers": list((tc or {}).get("covers") or [])[:12], "ms": 0}
 
 
@@ -1379,6 +1416,7 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
     base_env.update(_sub(suite.get("vars") or {}, base_env))
     base_env.update(_sub(((suite.get("env") or {}).get(mode) or {}).get("vars") or {}, base_env))
     dirty = False  # a cleanup failed on the real site: no more test data is created there
+    setup_failed = False  # the setup ran and failed: the tests that need the shared account are blocked (they count as failed), not skipped
     if setup_steps:
         if mode == "public" and st_["mutate"] and not teardown_steps:
             setup_ok = False
@@ -1392,11 +1430,12 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
             t0 = time.time()
             async with httpx.AsyncClient(base_url=base, timeout=20, follow_redirects=False, trust_env=False, verify=True, headers=headers) as c:
                 setup_ok, why = await _steps(c, setup_steps, shared, lines0)
+                setup_failed = not setup_ok
                 jar = httpx.Cookies(c.cookies)
             ms0 = (time.time() - t0) * 1000
             out.append({"name": "scenario: setup: shared test account (created once for all tests)", "ok": setup_ok, "level": "ok" if setup_ok else "fail", "mutates": True, "skipped": False,
                         "cleanup": "", "group": "setup", "covers": [], "ms": round(ms0),
-                        "detail": (f"{len(lines0)} step(s) in {ms0:.0f} ms" if setup_ok else why + "\nTests that need the shared account are skipped.") + ("\n  " + "\n  ".join(lines0) if lines0 else "")})
+                        "detail": (f"{len(lines0)} step(s) in {ms0:.0f} ms" if setup_ok else why + "\nTests that need the shared account are blocked: they count as failed.") + ("\n  " + "\n  ".join(lines0) if lines0 else "")})
         if on_result:
             on_result(out[-1])
     for i, tc in enumerate((suite.get("tests") or [])[:MAX_TESTS]):
@@ -1406,13 +1445,16 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
         if only in ("local", "public") and only != mode:
             out.append(_skip_row(name, f"skipped: this test runs only {only}", mutates, tc))
         elif tc.get("needsSetup") and setup_ok is not True:
-            out.append(_skip_row(name, "skipped: the shared test account was not created (see the setup row)", mutates, tc))
+            if setup_failed:
+                out.append(_blocked_row(name, "the shared test account could not be created (see the setup row)", mutates, tc))
+            else:
+                out.append(_skip_row(name, "skipped: the shared test account was not created (see the setup row)", mutates, tc))
         elif mutates and not st_["mutate"]:
             out.append(_skip_row(name, f"skipped: tests that create data are switched off for {'this PC' if mode == 'local' else 'the public site'} (DevOps → Tests → settings)", True, tc))
         elif mode == "public" and not tc.get("needsSetup") and _leaves_data(tc):
             out.append(_skip_row(name, "skipped on the real site: it creates data and has no `cleanup` steps, so the test data would stay in your database (runs on this PC only)", True, tc))
         elif mode == "public" and mutates and dirty:
-            out.append(_skip_row(name, "skipped on the real site: an earlier test could not clean up after itself, so no more test data is created there", True, tc))
+            out.append(_blocked_row(name, "an earlier test could not clean up after itself, so no more test data is created on the real site", True, tc))
         else:
             env = dict(shared) if tc.get("needsSetup") else {"rand": _s.token_hex(4), "ts": str(int(time.time())), "mode": mode, "base": base}
             if not tc.get("needsSetup"):
@@ -1495,7 +1537,7 @@ def suite_record(rows: list[dict], target: str | None, base: str, mode: str) -> 
     ran = [r for r in rows if not r.get("skipped")]
     return {"ok": all(r["ok"] or r.get("ignored") for r in ran), "at": int(time.time() * 1000), "target": target, "base": base, "mode": mode,
             "rows": [{"name": r["name"][10:] if str(r["name"]).startswith("scenario: ") else r["name"], "ok": bool(r["ok"]), "detail": str(r["detail"])[:900],
-                      "mutates": bool(r.get("mutates")), "skipped": bool(r.get("skipped")), "cleanup": r.get("cleanup", ""),
+                      "mutates": bool(r.get("mutates")), "skipped": bool(r.get("skipped")), "blocked": bool(r.get("blocked")), "cleanup": r.get("cleanup", ""),
                       "ignored": bool(r.get("ignored")), "tname": r.get("tname", "")} for r in rows]}
 
 

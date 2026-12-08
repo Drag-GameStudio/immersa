@@ -240,15 +240,30 @@ class Suite(unittest.TestCase):
         self.assertEqual(len(logins), 1)                                    # one sign-up for all five tests
         self.assertTrue(res[-1]["name"].endswith("remove the shared test account"))
 
+    def test_a_failed_setup_blocks_dependent_tests_and_they_count_as_failed(self):
+        bad = {"setup": [{"method": "POST", "path": "/nope", "expect": 200}], "teardown": [{"method": "DELETE", "path": "/me", "expect": [200, 204, 404]}], "tests": [
+            {"name": "needs it", "needsSetup": True, "steps": [{"path": "/me", "auth": "Bearer {{token}}"}]},
+            {"name": "independent", "steps": [{"path": "/"}]}]}
+        res = self.run_suite(bad)
+        blocked = res[1]
+        self.assertTrue(blocked["blocked"] and not blocked["ok"] and not blocked["skipped"])  # failed, not skipped
+        self.assertIn("blocked", blocked["detail"])
+        rec = DT.suite_record(res, "local", "http://x", "local")
+        self.assertFalse(rec["ok"])
+        self.assertTrue(any(r["blocked"] for r in rec["rows"]))
+        ran = [r for r in rec["rows"] if not r["skipped"]]
+        self.assertEqual(len(ran), len(rec["rows"]) - sum(1 for r in rec["rows"] if r["skipped"]))
+        self.assertGreaterEqual(len(ran), 3)  # the setup, the blocked test and the independent one all count
+
     def test_failed_or_disabled_setup_skips_dependent_tests(self):
         bad = {"setup": [{"method": "POST", "path": "/nope", "expect": 200}], "teardown": [{"method": "DELETE", "path": "/me", "expect": [200, 204, 404]}], "tests": [
             {"name": "needs it", "needsSetup": True, "steps": [{"path": "/me", "auth": "Bearer {{token}}"}]},
             {"name": "independent", "steps": [{"path": "/"}]}]}
         res = self.run_suite(bad)
         self.assertFalse(res[0]["ok"])
-        self.assertTrue(res[1]["skipped"] and res[2]["ok"])
+        self.assertTrue(res[1]["blocked"] and res[2]["ok"])  # the setup FAILED: the dependent test is blocked = failed
         off = self.run_suite_mode({**bad, "setup": self.SIGNUP}, "local", {"mutate": False, "cleanup": False})
-        self.assertTrue(res[1]["skipped"] and off[0]["skipped"] and off[1]["skipped"] and off[2]["ok"])
+        self.assertTrue(off[0]["skipped"] and off[1]["skipped"] and off[2]["ok"])  # switched off on purpose: those stay skipped
 
     def test_the_real_site_never_gets_test_data_that_nothing_removes(self):
         """The incident: scenarios created accounts/groups on the real database and nothing deleted them."""
@@ -266,7 +281,7 @@ class Suite(unittest.TestCase):
         # a failed cleanup stops further test data on the real site
         bad_clean = [{"method": "DELETE", "path": "/no-such-route", "expect": 200}]
         res = self.run_suite_mode({**suite, "tests": [t(name="first", cleanup=bad_clean), t(name="second", cleanup=self.CLEAN)]}, "public", None)
-        self.assertTrue(res[0]["cleanup"].startswith("failed") and res[1]["skipped"] and "earlier test" in res[1]["detail"])
+        self.assertTrue(res[0]["cleanup"].startswith("failed") and res[1]["blocked"] and not res[1]["ok"] and "earlier test" in res[1]["detail"])  # a cleanup failed: blocked = failed
 
     def test_test_token_is_stable_private_and_sent_with_every_request(self):
         w = Path(tempfile.mkdtemp()) / "a" / "b"
