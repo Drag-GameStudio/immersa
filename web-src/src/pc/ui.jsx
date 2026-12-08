@@ -53,6 +53,8 @@ function TestToast() {
   const L = state.testLive;
   const [gone, setGone] = useState(null);
   const [, tick] = useState(0);
+  const [dx, setDx] = useState(0), [drag, setDrag] = useState(false), [fly, setFly] = useState(false);
+  const x0 = useRef(null);
   useEffect(() => { if (!L || L.ended) return; const t = setInterval(() => tick(x => x + 1), 1000); return () => clearInterval(t); }, [L?.startedAt, L?.ended]);
   useEffect(() => { if (L?.ended && L.ok) { const t = setTimeout(() => setGone(L.startedAt), 10000); return () => clearTimeout(t); } }, [L?.ended, L?.ok, L?.startedAt]);
   if (!L || gone === L.startedAt) return null;
@@ -61,16 +63,22 @@ function TestToast() {
   const total = Math.max(L.total || 0, rows.length), done = rows.length;
   const secs = Math.round(((L.endedAt || Date.now()) - L.startedAt) / 1000);
   const where = L.target === 'local' ? 'on this PC' : L.target ? 'on the server' : '';
-  const open = () => { C.setWorld('devops'); C.setDevTab('tests'); setGone(L.startedAt); };
+  const open = () => { C.setWorld('devops'); C.setDevTab('tests'); dismiss(); };
   const st = !L.ended ? 'run' : L.ok ? 'ok' : 'bad';
+  const dismiss = () => { setFly(true); setTimeout(() => { setGone(L.startedAt); setFly(false); setDx(0); }, 220); }; // the run itself goes on, only the card leaves
+  const down = e => { if (e.target.closest('button')) return; x0.current = e.clientX; setDrag(true); try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* no active pointer */ } };
+  const move = e => { if (x0.current != null) setDx(Math.max(0, e.clientX - x0.current)); }; // swipe to the right, the way it came in
+  const up = () => { if (x0.current == null) return; x0.current = null; setDrag(false); if (dx > 70) dismiss(); else setDx(0); };
   const bad = ran.filter(c => !c.ok && !c.ignored).slice(0, 3);
   return (
-    <div className={'toast test-toast tt-' + st} role="status" aria-live="polite">
+    <div className={'toast test-toast tt-' + st} role="status" aria-live="polite" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+      onKeyDown={e => { if (e.key === 'Escape') dismiss(); }}
+      style={{ transform: `translateX(${fly ? 420 : dx}px)`, opacity: fly ? 0 : Math.max(0.35, 1 - dx / 260), transition: drag ? 'none' : 'transform .22s var(--ease), opacity .22s', touchAction: 'pan-y' }}>
       <div className="tt-head">
         <b>{st === 'run' ? 'Running tests' : st === 'ok' ? 'All tests passed' : `${failed || 'Some'} test${failed === 1 ? '' : 's'} failed`}</b>
         <span className="muted small">{where}</span>
         <span style={{ flex: 1 }} />
-        {L.ended && <button className="ghost tt-x" title="Dismiss" onClick={() => setGone(L.startedAt)}><Ico n="cross" size={12} /></button>}
+        <button className="ghost tt-x" title="Dismiss (or swipe it to the right)" onClick={dismiss}><Ico n="cross" size={12} /></button>
       </div>
       <div className="tt-bar"><i style={{ width: (L.ended ? 100 : total ? Math.min(100, (done / total) * 100) : 12) + '%' }} /></div>
       <div className="tt-nums">
