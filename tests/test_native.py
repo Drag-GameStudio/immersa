@@ -183,7 +183,7 @@ class Live(Fixture):
         self.assertEqual(a[a.index("--output-format") + 1], "stream-json")
         self.assertIn("-p", a)
         self.assertNotIn("--resume", a)
-        self.assertIn("acceptEdits", a)  # works directly in the project, like Claude Code
+        self.assertIn("bypassPermissions", a)  # works directly in the project, like Claude Code
 
     def test_saved_conversation_is_resumed_after_a_restart(self):
         out = self.ask(self.project(sessionId="OLD"), "hi")
@@ -234,10 +234,34 @@ class Live(Fixture):
         self.assertEqual(N.reap(), ["p1"])
         self.assertNotIn("p1", N.SESSIONS)
 
+    def test_everything_is_allowed_for_an_editable_project(self):
+        self.ask(self.project(), "hi")
+        a = self.spawned[0]
+        self.assertEqual(a[a.index("--permission-mode") + 1], "bypassPermissions")  # no command ever waits for an approval nobody can give
+        self.assertNotIn("acceptEdits", a)
+
+    def test_a_restarted_conversation_is_told_to_read_files_again(self):
+        out = self.ask(self.project(sessionId="OLD"), "continue")
+        self.assertIn("Read a file again before you Edit it", out)
+        new = self.ask(self.project(), "hello")  # a brand-new conversation has nothing to re-read
+        self.assertNotIn("Read a file again", new)
+
+    def test_denied_tools_are_logged(self):
+        events = []
+        real_act = N.activity
+
+        async def spy(pid, kind, k, t):
+            events.append((k, t))
+        denied = FAKE.replace('"duration_ms": 5}', '"duration_ms": 5, "permission_denials": [{"tool_name": "Bash", "tool_input": {"command": "rm x"}}]}')
+        self.fake.write_text(denied, encoding="utf-8")
+        with mock.patch.object(N, "activity", side_effect=spy):
+            self.ask(self.project(), "hi")
+        self.assertTrue(any(k == "error" and "denied: Bash" in t for k, t in events))
+
     def test_readonly_project_cannot_edit(self):
         self.ask(self.project(meta={"readonly": True}), "hi")
         a = self.spawned[0]
-        self.assertNotIn("acceptEdits", a)
+        self.assertNotIn("bypassPermissions", a)
         self.assertIn("--disallowedTools", a)
 
     def test_errors_are_raised_and_the_process_stays(self):

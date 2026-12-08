@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass, field
 
 from shared.client import activity, call
-from shared.config import CLAUDE_CMD, CLAUDE_EXTRA, LOGS
+from shared.config import CLAUDE_CMD, CLAUDE_EXTRA, HOME, LOGS
 from shared.util import stamp
 from shared.winpath import claude_exe
 
@@ -87,11 +87,23 @@ def user_line(text: str) -> bytes:
     return (json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text}]}}, ensure_ascii=False) + "\n").encode("utf-8")
 
 
-def outgoing(text: str, *, fresh: bool, rules: str, world: str, recent: str, hint: str = "", knowledge: str = "") -> str:
+RESUMED = ("[Immersa: this conversation was restarted after an interruption or a restart of the program. Files may have changed on disk since you last read them, "
+           "also by your own earlier edits: Read a file again before you Edit it, and do not assume an earlier edit was or was not applied - check.]")
+
+
+def perms(mode: str) -> list[str]:
+    """Permissions of the native chat. It is the user's own conversation on his own computer and nobody can answer a question in a background process, so everything
+    is allowed (a command that "needs approval" would only fail). A read-only (imported) project keeps its read-only tools."""
+    if mode == "read":
+        return R.perm_args("read")
+    return ["--permission-mode", "bypassPermissions", "--add-dir", str(HOME)]
+
+
+def outgoing(text: str, *, fresh: bool, rules: str, world: str, recent: str, hint: str = "", knowledge: str = "", resumed: bool = False) -> str:
     """What is really sent. A slash command goes through untouched (it is Claude Code's own); anything else gets the database context in front."""
     if text.lstrip().startswith("/"):
         return text.strip()
-    head = []
+    head = [RESUMED] if resumed else []
     if fresh and rules:
         head.append(rules)
     if fresh and knowledge:  # what earlier work already did (a running conversation remembers it by itself)
@@ -109,7 +121,7 @@ def spawn(p: dict, mode: str, model: str | None, loop: asyncio.AbstractEventLoop
     exe = claude_exe(CLAUDE_CMD)
     sid = p.get("sessionId")
     args = [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-            *(["--resume", sid] if sid else []), *R.perm_args(mode), *R.lean_args(mode, None, exe), *(["--model", model] if model else []), *CLAUDE_EXTRA]
+            *(["--resume", sid] if sid else []), *perms(mode), *R.lean_args(mode, None, exe), *(["--model", model] if model else []), *CLAUDE_EXTRA]
     proc = subprocess.Popen(args, cwd=p["workDir"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             env={**os.environ, "PYTHONIOENCODING": "utf-8", **R.ECON_ENV, "CLAUDE_CODE_PROMPT_CACHE_TTL": R.cache_ttl("chat", True),
                                  **({"MAX_THINKING_TOKENS": cap} if (cap := EC.thinking_cap(mode, "medium")) else {})}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -137,6 +149,7 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
         close(pid)  # the process died, the access changed, or the chat was reset ("New chat" / compacted): a new conversation
         lv = None
     fresh = lv is None and not p.get("sessionId")
+    resumed = lv is None and bool(p.get("sessionId"))  # a conversation continued in a new process: Claude's memory of which files it read is gone
     if lv is None:
         try:
             lv = spawn(p, mode, model, asyncio.get_running_loop())
@@ -149,7 +162,7 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
     while not lv.q.empty():  # nothing from an earlier answer may leak into this one
         lv.q.get_nowait()
     try:
-        lv.proc.stdin.write(user_line(outgoing(text, fresh=fresh, rules=rules, world=world, recent=recent, hint=hint, knowledge=knowledge)))
+        lv.proc.stdin.write(user_line(outgoing(text, fresh=fresh, rules=rules, world=world, recent=recent, hint=hint, knowledge=knowledge, resumed=resumed)))
         lv.proc.stdin.flush()
     except OSError:
         close(pid)
@@ -228,6 +241,9 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
         elif t == "result":
             result = ev.get("result") if isinstance(ev.get("result"), str) else ""
             is_err = bool(ev.get("is_error")) or (ev.get("subtype") not in (None, "success"))
+            denied = ev.get("permission_denials") or []
+            if denied:  # should not happen with every permission granted; if it does, the log says exactly which tool and why
+                await act("error", "🚫 denied: " + "; ".join(f"{d.get('tool_name')} {str(d.get('tool_input'))[:120]}" for d in denied[:5]))
             u = ev.get("usage") or {}
             ctx = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
             run.usage.update({"in": ctx, "out": int(u.get("output_tokens") or 0), "cost": ev.get("total_cost_usd")})

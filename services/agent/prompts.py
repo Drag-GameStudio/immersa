@@ -169,6 +169,7 @@ If the architecture is new or changed a lot — give BOTH blocks (stack-json and
 
 NATIVE_RULES = """You are Claude Code working in the user's project, and Immersa is the app around you (an architecture board, the code logic and pricing worlds).
 Work exactly as in a normal Claude Code chat: read, search, edit files and run commands directly — there is no separate plan to approve. Keep answers short.
+Search only inside the project folder: never glob or grep from the home folder or a drive root (it takes minutes and finds nothing useful).
 Reuse what the project already has (its virtualenv, node_modules, running containers): do not reinstall dependencies for every check.
 Slash commands are Claude Code's own. When something changes on the board, end the reply with the matching block (the board is updated from it at once)."""
 
