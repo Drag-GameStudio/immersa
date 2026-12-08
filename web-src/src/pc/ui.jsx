@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ICONS } from '../icons.js';
 import * as C from '../core.js';
 import { state } from '../core.js';
 import { useCoreEvents } from '../hooks.js';
@@ -138,7 +139,8 @@ export function mdToHtml(s) {
   MD.set(s, r); return r;
 }
 function mdRaw(s) {
-  // Line-based markdown for chat messages: paragraphs, real lists, status lines (✓ ⚠ ✕), log blocks and code.
+  const svgIco = n => `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`;
+// Line-based markdown for chat messages: paragraphs, real lists, status lines (✓ ⚠ ✕), log blocks and code.
   const inline = x => x
     .replace(/`([^`\n]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
@@ -163,7 +165,7 @@ function mdRaw(s) {
     if ((m = line.match(ST))) {
       flushPara(); flushList();
       const k = /✓|✔/.test(m[1]) ? 'ok' : /⚠/.test(m[1]) ? 'warn' : m[1] === '·' ? 'skip' : 'bad';
-      out.push(`<div class="msl msl-${k}"><i>${m[1] === '·' ? '–' : m[1].replace('️', '')}</i><span>${inline(m[2])}</span></div>`); continue;
+      out.push(`<div class="msl msl-${k}"><i>${svgIco({ ok: 'check', warn: 'alert', skip: 'minus', bad: 'cross' }[k])}</i><span>${inline(m[2])}</span></div>`); continue;
     }
     if ((m = line.match(/^\s*(?:[-*•])\s+(.+)$/))) { flushPara(); if (list?.t !== 'ul') { flushList(); list = { t: 'ul', items: [] }; } list.items.push(m[1]); continue; }
     if ((m = line.match(/^\s*\d+[.)]\s+(.+)$/))) { flushPara(); if (list?.t !== 'ol') { flushList(); list = { t: 'ol', items: [] }; } list.items.push(m[1]); continue; }

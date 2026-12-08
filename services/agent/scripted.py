@@ -86,7 +86,7 @@ def spec_md(p: dict) -> str:
     L += ["```", ""]
     if b.get("setups"):
         L += ["## Setups and pricing", "", "| Setup | Users | Cost | RPS | Latency |", "|---|---|---|---|---|"]
-        L += [f"| {s['title']}{' ✅' if s['id'] == act else ''} | {s.get('users', '')} | {s.get('monthlyCost', '')} | {s.get('capacityRps', '')} | {s.get('baseLatencyMs', '')} ms |" for s in b["setups"]]
+        L += [f"| {s['title']}{' (selected)' if s['id'] == act else ''} | {s.get('users', '')} | {s.get('monthlyCost', '')} | {s.get('capacityRps', '')} | {s.get('baseLatencyMs', '')} ms |" for s in b["setups"]]
         L.append("")
     tiers = (m.get("devops") or {}).get("tiers") or []
     if tiers:
@@ -99,7 +99,7 @@ def spec_md(p: dict) -> str:
         for e in b["endpoints"]:
             groups.setdefault(e.get("group") or "Other", []).append(e)
         for g, es in groups.items():
-            L += [f"### {g}"] + [f"- `{e['method']} {e['path']}` — {e.get('desc', '')}{' 🔒 sign-in required' if e.get('auth') else ''}" for e in es] + [""]
+            L += [f"### {g}"] + [f"- `{e['method']} {e['path']}` — {e.get('desc', '')}{' (sign-in required)' if e.get('auth') else ''}" for e in es] + [""]
     mods = (m.get("logic") or {}).get("modules") or []
     if mods:
         L += ["## Module logic", ""]

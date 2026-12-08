@@ -220,7 +220,7 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
         except asyncio.TimeoutError:
             waited = time.time() - tool["t"]
             if tool["name"] and waited >= 40:
-                await act("info", f"⏳ {tool['name']} is still running ({int(waited)} s)")
+                await act("info", f"{tool['name']} is still running ({int(waited)} s)")
             continue
         if line is None:  # the stream ended: the process died or was stopped
             if tag == "out":
@@ -277,7 +277,7 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
             is_err = bool(ev.get("is_error")) or (ev.get("subtype") not in (None, "success"))
             denied = ev.get("permission_denials") or []
             if denied:  # should not happen with every permission granted; if it does, the log says exactly which tool and why
-                await act("error", "🚫 denied: " + "; ".join(f"{d.get('tool_name')} {str(d.get('tool_input'))[:120]}" for d in denied[:5]))
+                await act("error", "denied: " + "; ".join(f"{d.get('tool_name')} {str(d.get('tool_input'))[:120]}" for d in denied[:5]))
             u = ev.get("usage") or {}
             ctx = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
             run.usage.update({"in": ctx, "out": int(u.get("output_tokens") or 0), "cost": ev.get("total_cost_usd")})
@@ -285,9 +285,9 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
             if own:  # this message's own calls (the result's numbers may be totals of the whole live conversation)
                 run.usage.update({"in": own[0], "out": own[1], "cost": own[2]})
             if is_err:
-                await act("error", f"❌ {ev.get('subtype') or 'error'}: {result[:300]}")
+                await act("error", f"Error — {ev.get('subtype') or 'error'}: {result[:300]}")
                 if R.is_auth_error(result) and await asyncio.to_thread(R.open_claude_login):
-                    await act("info", "🔑 Claude is signed out — the sign-in window is open. Finish it in the browser, then ask again.")
+                    await act("info", "Claude is signed out — the sign-in window is open. Finish it in the browser, then ask again.")
             else:
                 await act("done", f"✓ {run.title} — {round((ev.get('duration_ms') or 0) / 1000)} s")
     lv.last = time.time()

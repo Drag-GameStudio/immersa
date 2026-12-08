@@ -272,7 +272,7 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
                 waited = time.time() - tool["t"]
                 if tool["name"] and waited >= 40:
                     hint = " — looks stuck; press Stop and ask again" if waited >= 150 and tool["name"] == "Bash" else ""
-                    await act("info", f"⏳ {tool['name']} is still running ({int(waited)} s){hint}")
+                    await act("info", f"{tool['name']} is still running ({int(waited)} s){hint}")
                 continue
             if line is None:
                 open_streams -= 1
@@ -341,9 +341,9 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
                 elif is_err and model and ("model" in result.lower() and ("not" in result.lower() or "invalid" in result.lower())):
                     bad_model = True
                 elif is_err:
-                    await act("error", f"❌ {ev.get('subtype') or 'error'}: {result[:300]}")
+                    await act("error", f"Error — {ev.get('subtype') or 'error'}: {result[:300]}")
                     if is_auth_error(result) and await asyncio.to_thread(open_claude_login):
-                        await act("info", "🔑 Claude is signed out — the sign-in window is open. Finish it in the browser, then ask again.")
+                        await act("info", "Claude is signed out — the sign-in window is open. Finish it in the browser, then ask again.")
                 else:
                     await act("done", f"✓ {title} — {round((ev.get('duration_ms') or 0) / 1000)} s")
         code = await asyncio.to_thread(proc.wait)

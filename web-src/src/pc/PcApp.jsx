@@ -6,7 +6,7 @@ import { ChatPanel, DetailsPanel, EndpointsPanel, WarningsPanel, useWarningToast
 import { Bare, StopBtn, UiProvider, useUi } from './ui.jsx';
 import { OptimizeView } from './Optimize.jsx';
 import { AppSettings, ServersView, CodeView, DevopsView, HubView, LogicView, WorldNav, WorldStage } from './worlds.jsx';
-import { Gear, Home, Mic, Terminal, Visor, Wifi } from './icons.jsx';
+import { Gear, Home, Ico, Mic, Terminal, Visor, Wifi } from './icons.jsx';
 
 const { state } = C;
 
@@ -195,7 +195,7 @@ function ArchInspector({ fit }) {
       <div className="arch-pills">
         <button className="pill" onClick={fit} title="Fit the whole map">⤢</button>
         {b.cards.length > 1 && <button className="pill" onClick={() => C.emit('arrange')} title="Arrange the cards neatly by their links — fewer crossing arrows">▦ Arrange</button>}
-        {!!b.warnings.length && <button className={'pill warn' + (tab === 'risks' ? ' on' : '')} onClick={() => setTab(t => t === 'risks' ? null : 'risks')}>⚠ Risks · {b.warnings.length}</button>}
+        {!!b.warnings.length && <button className={'pill warn' + (tab === 'risks' ? ' on' : '')} onClick={() => setTab(t => t === 'risks' ? null : 'risks')}><Ico n="alert" size={13} /> Risks · {b.warnings.length}</button>}
         {!!b.endpoints.length && <button className={'pill' + (tab === 'api' ? ' on' : '')} onClick={() => setTab(t => t === 'api' ? null : 'api')}>Requests · {b.endpoints.length}</button>}
       </div>
       <div className={'inspector' + (open ? ' open' : '')}>
@@ -353,7 +353,7 @@ function Settings({ first }) {
       <p className="muted">{first ? 'Choose where projects live. ' : ''}Each project is its own folder inside, with its own version history (Git).</p>
       <div className="crumb">{cur}{pending ? '  (will be created)' : ''}</div>
       <div className="row" style={{ marginTop: 8 }}>
-        <button disabled={!list?.parent || pending} onClick={() => go(list.parent)}>⬆ Up</button>
+        <button disabled={!list?.parent || pending} onClick={() => go(list.parent)}><Ico n="up" size={13} /> Up</button>
         {list?.drives.map(d => <button key={d} onClick={() => go(d)}>{d}</button>)}
         {list && <button onClick={() => go(list.home)}><Home /></button>}
         <span style={{ flex: 1 }} />

@@ -4,7 +4,7 @@ import * as C from '../core.js';
 import { useCoreEvents } from '../hooks.js';
 import { Bare, Loader, StopBtn, useUi } from './ui.jsx';
 import { HistoryPanel, SimPanel } from './panels.jsx';
-import { Gear, Home, Mic, Terminal, Visor } from './icons.jsx';
+import { Gear, Home, Ico, Mic, Terminal, Visor } from './icons.jsx';
 import { Tour, tourDone } from './Tour.jsx';
 import { ArchPanel, ServerStats } from './Arch.jsx';
 import { DomainPanel } from './Domain.jsx';
@@ -303,10 +303,10 @@ const ProjectTile = memo(function ProjectTile({ p, i, cur, onOpen }) {
       <div className="pt-sum">{p.summary || (p.cards ? '' : 'Empty — describe your idea')}</div>
       <div className="pt-dots">{(p.categories || []).map((c, k) => <i key={k} style={{ background: C.COLORS[c] || C.COLORS.other }} />)}</div>
       <div className="pt-stats">
-        <span>{`${p.cards} component${p.cards === 1 ? '' : 's'}`}</span><span>{`${p.modules || 0} module${p.modules === 1 ? '' : 's'}`}</span>{p.warnings ? <span className="w">⚠ {p.warnings}</span> : null}
+        <span>{`${p.cards} component${p.cards === 1 ? '' : 's'}`}</span><span>{`${p.modules || 0} module${p.modules === 1 ? '' : 's'}`}</span>{p.warnings ? <span className="w"><Ico n="alert" size={12} /> {p.warnings}</span> : null}
         {p.prices?.length ? <span className="price">{p.prices.map(money).join(' · ')}</span> : null}
       </div>
-      <div className="pt-foot">{p.missing ? '⚠ folder not found' : C.ago(p.updatedAt)}</div>
+      <div className="pt-foot">{p.missing ? <><Ico n="alert" size={12} /> folder not found</> : C.ago(p.updatedAt)}</div>
     </div>
   );
 });
@@ -330,7 +330,7 @@ function FolderPicker({ onPick, pickLabel }) {
     <>
       <div className="crumb">{list.path}</div>
       <div className="row" style={{ marginTop: 8 }}>
-        <button disabled={!list.parent} onClick={() => go(list.parent)}>⬆ Up</button>
+        <button disabled={!list.parent} onClick={() => go(list.parent)}><Ico n="up" size={13} /> Up</button>
         {list.drives.map(d => <button key={d} onClick={() => go(d)}>{d}</button>)}
         <button onClick={() => go(list.home)}><Home /></button>
         <span style={{ flex: 1 }} />
@@ -383,7 +383,7 @@ export function AppSettings({ onRoot, tab: tab0 = 'general', focus = null, why =
       </label>
       {i && <div className="set-row"><span><b>Headset</b><br /><small className="muted">{i.ips.map(ip => `https://${ip}:${i.httpsPort || 8443}`).join('  ·  ')}</small></span>{i.pin && <b className="pin">PIN {i.pin}</b>}</div>}
       {onRoot && <div className="set-row"><span><b>Projects folder</b><br /><small className="muted">{i?.projectsRoot}</small></span><button onClick={onRoot}>Change</button></div>}
-      {i?.fullAccess && <div className="set-row"><span><b>⚠ Full PC access</b><br /><small className="muted">Claude can work across the whole computer — but only changes things after you approve a plan.</small></span></div>}
+      {i?.fullAccess && <div className="set-row"><span><b><Ico n="alert" size={14} /> Full PC access</b><br /><small className="muted">Claude can work across the whole computer — but only changes things after you approve a plan.</small></span></div>}
       <div className="row" style={{ marginTop: 10 }}>
         <button onClick={() => C.speak('Hi! This is how my voice sounds.')} disabled={!s.voice}>▶ Test voice</button>
         <span style={{ flex: 1 }} />
@@ -443,7 +443,7 @@ function BackupPanel() {
         <span><b>Include keys</b><br /><small className="muted">API keys from Settings → Keys and the SSH keys that open your servers. Without them, servers must be re-added. Passwords are never saved anywhere.</small></span>
         <input type="checkbox" checked={secrets} onChange={e => setSecrets(e.target.checked)} />
       </label>
-      {secrets && <p className="small" style={{ color: '#d29922', margin: '4px 0' }}>⚠ With keys the file gives access to your servers. Keep it private: do not put it in Git, e-mail or a chat.</p>}
+      {secrets && <p className="small" style={{ color: '#d29922', margin: '4px 0' }}>With keys the file gives access to your servers. Keep it private: do not put it in Git, e-mail or a chat.</p>}
       <div className="row"><button className="primary-btn" disabled={busy} onClick={doExport}>Export settings</button>
         {saved && <span className="muted small">Saved: <code>{saved}</code></span>}</div>
 
@@ -592,7 +592,7 @@ export function LogicView() {
                           {f.purpose && <div className="muted">{f.purpose}</div>}
                           {!!f.steps?.length && <ol>{f.steps.map((s, k) => <li key={k}>{s}</li>)}</ol>}
                           {!!f.calls?.length && <div className="calls">→ {f.calls.map(c => <span key={c} className="cchip" onClick={() => jump(c)}>{c}</span>)}</div>}
-                          {!!f.errors?.length && <div className="errs">⚠ {f.errors.join(' · ')}</div>}
+                          {!!f.errors?.length && <div className="errs"><Ico n="alert" size={13} /> {f.errors.join(' · ')}</div>}
                         </div>
                       ))}
                     </>}
@@ -632,7 +632,7 @@ export function ServersView() {
         <h2><span className="wstep">S</span>Servers</h2>
         <span className="muted">Every connected server, its state and what runs on it</span>
         <span style={{ flex: 1 }} />
-        <button className="primary-btn" onClick={() => C.setWorld('optimize')}>⚡ Optimize a server</button>
+        <button className="primary-btn" onClick={() => C.setWorld('optimize')}><Ico n="bolt" size={14} /> Optimize a server</button>
       </div>
       <div className="dv-body"><HostsPanel /></div>
     </div>
@@ -793,7 +793,7 @@ function FileLinks({ cm, i, onSel, mods }) {
       <div className="fl-head"><i style={{ background: C.LANG_COLORS[f.l] }} /><b>{f.p}</b><span className="muted">{f.n ? `${f.n} lines · ` : ''}{(f.s / 1024).toFixed(1)} KB</span><button className="ghost" onClick={() => onSel(null)}>✕</button></div>
       {!!mods.length && <div className="lk"><h4>Logic modules</h4>{mods.map(m => <div key={m.id} className="lrow" onClick={() => C.setWorld('logic')}>{m.name} <span className="muted">— {m.purpose}</span></div>)}</div>}
       <div className="lk-grid">
-        {L('⬅ Imports', cm.out[i], F)}
+        {L('← Imports', cm.out[i], F)}
         {L('Used by', cm.inn[i], F)}
         {L('Calls API', calls, (c, k) => <div key={k} className={'lrow' + (c.to < 0 ? ' miss' : '')} onClick={() => c.to >= 0 && onSel(cm.routes[c.to].f)}>
           <span className="m" style={{ color: C.METHOD_COLORS[c.method] }}>{c.method}</span>{c.path}<small>{c.to >= 0 ? ` → ${cm.files[cm.routes[c.to].f].p}` : ' → route not found'}</small></div>)}

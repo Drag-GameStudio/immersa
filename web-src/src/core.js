@@ -3,11 +3,11 @@
 export const COLORS = { platform: '#a371f7', frontend: '#58a6ff', backend: '#3fb950', database: '#d29922', engine: '#f778ba',
   ai: '#ff7b72', auth: '#79c0ff', hosting: '#56d4dd', tools: '#8b949e', assets: '#e3b341', other: '#6e7681' };
 export const LINK_COLORS = { http: '#58a6ff', ws: '#a371f7', sql: '#d29922', queue: '#f778ba', sdk: '#3fb950', file: '#8b949e', cdn: '#56d4dd' };
-export const SEV = { critical: { color: '#ff4d4f', label: 'CRITICAL', icon: '⛔' }, high: { color: '#ff7b72', label: 'HIGH', icon: '🔴' },
-  medium: { color: '#d29922', label: 'MEDIUM', icon: '🟠' }, low: { color: '#8b949e', label: 'LOW', icon: '⚪' } };
+export const SEV = { critical: { color: '#ff4d4f', label: 'CRITICAL', icon: 'octagon' }, high: { color: '#ff7b72', label: 'HIGH', icon: 'alert' },
+  medium: { color: '#d29922', label: 'MEDIUM', icon: 'alert' }, low: { color: '#8b949e', label: 'LOW', icon: 'ring' } };
 export const METHOD_COLORS = { GET: '#3fb950', POST: '#58a6ff', PUT: '#d29922', PATCH: '#e3b341', DELETE: '#ff7b72', WS: '#a371f7' };
-export const KIND = { start: ['#58a6ff', '▶'], info: ['#8b949e', '·'], text: ['#e6edf3', '💬'], tool: ['#d2a8ff', '🔧'],
-  think: ['#6e7681', '…'], error: ['#ff7b72', '⚠'], done: ['#3fb950', '✓'] };
+export const KIND = { start: ['#58a6ff', 'play'], info: ['#8b949e', 'dot'], text: ['#e6edf3', 'chat'], tool: ['#d2a8ff', 'wrench'],
+  think: ['#6e7681', 'dot'], error: ['#ff7b72', 'alert'], done: ['#3fb950', 'check'] };
 
 // ---------------- события ----------------
 const listeners = {};
@@ -31,13 +31,13 @@ export const state = {
 
 // ---------------- миры ----------------
 export const WORLDS = [
-  { id: 'hub', icon: '◎', title: 'Home', step: 0, color: '#64d2ff', hint: 'Your projects' },
+  { id: 'hub', icon: 'home', title: 'Home', step: 0, color: '#64d2ff', hint: 'Your projects' },
   { id: 'arch', icon: '1', title: 'Architecture', step: 1, color: '#0a84ff', hint: 'What the system is made of' },
   { id: 'logic', icon: '2', title: 'Logic', step: 2, color: '#bf5af2', hint: 'How each part works, step by step' },
   { id: 'code', icon: '3', title: 'Code', step: 3, color: '#ff9f0a', hint: 'Every file and how they connect' },
   { id: 'devops', icon: '4', title: 'DevOps', step: 4, color: '#30d158', hint: 'Servers, deploy, containers and tests' },
   { id: 'servers', icon: 'S', title: 'Servers', color: '#64d2ff', hint: 'All connected servers and their state', global: true, pcOnly: true },
-  { id: 'optimize', icon: '⚡', title: 'Optimize', color: '#ffd60a', hint: 'One shared database and cache for all apps on a server', global: true, pcOnly: true },
+  { id: 'optimize', icon: 'bolt', title: 'Optimize', color: '#ffd60a', hint: 'One shared database and cache for all apps on a server', global: true, pcOnly: true },
 ];
 // Which chat belongs to what is on screen: Architecture / Logic / Code -> architecture chat; DevOps -> DevOps chat, its Tests tab -> Tests chat; Servers / Optimize -> DevOps chat.
 export const chatChannel = () => (state.world === 'devops' ? (state.devTab === 'tests' ? 'tests' : 'devops') : state.world === 'servers' || state.world === 'optimize' ? 'devops' : 'arch');

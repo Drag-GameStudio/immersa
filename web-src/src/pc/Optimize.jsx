@@ -2,6 +2,7 @@
 // The wizard only asks Claude to change an app after the user ticks that app. A backup is always taken first.
 import { useEffect, useRef, useState } from 'react';
 import * as C from '../core.js';
+import { Ico } from './icons.jsx';
 import { Loader, useUi } from './ui.jsx';
 
 const pct = (a, b) => (b ? Math.min(100, Math.round((a / b) * 100)) : 0);
@@ -178,7 +179,7 @@ export function OptimizeView() {
   return (
     <div className="wview dv">
       <div className="wv-head">
-        <h2><span className="wstep">⚡</span>Optimize a server</h2>
+        <h2><span className="wstep"><Ico n="bolt" size={15} /></span>Optimize a server</h2>
         <span className="muted">One database and one cache for all your apps instead of a copy in each</span>
         <span style={{ flex: 1 }} />
         <button className="mini" onClick={() => C.setWorld('servers')}>← Servers</button>

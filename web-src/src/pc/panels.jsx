@@ -3,7 +3,7 @@ import * as C from '../core.js';
 import { useCoreEvent, useCoreEvents } from '../hooks.js';
 import { PlanActions } from './worlds.jsx';
 import { Bare, Panel, StopBtn, mdToHtml, useUi } from './ui.jsx';
-import { Clip, Gear, Home, Key, Mic, Terminal, Visor } from './icons.jsx';
+import { Clip, Gear, Home, Ico, Key, Mic, Terminal, Visor } from './icons.jsx';
 import { KeyDialog } from './Secrets.jsx';
 
 const { state } = C;
@@ -243,7 +243,7 @@ function Sheet({ title, footer, bodyRef, children, term, drop, fresh }) {
 // ======================= LIVE =======================
 const Ev = memo(function Ev({ e }) {
   const [col, ic] = C.KIND[e.kind] || C.KIND.info;
-  return <div className="ev" style={{ color: col }}><span className="tm">{new Date(e.ts).toLocaleTimeString()}</span>{ic} {e.text}</div>;
+  return <div className="ev" style={{ color: col }}><span className="tm">{new Date(e.ts).toLocaleTimeString()}</span><Ico n={ic} size={12} style={{ marginRight: 5 }} />{e.text}</div>;
 });
 export function LivePanel() {
   useCoreEvents('activity', 'activityReset');
@@ -272,7 +272,7 @@ export function WarningsPanel() {
         const sv = C.SEV[w.severity];
         return (
           <div key={w.id} className="warn" style={{ '--sc': sv.color }} onClick={() => { flashCards(w.cards); if (w.cards[0]) setSelectedId(w.cards[0]); }}>
-            <div className="h"><span>{sv.icon}</span><span className="sv">{sv.label}</span><span className="tp">{w.type}</span></div>
+            <div className="h"><span><Ico n={sv.icon} size={14} /></span><span className="sv">{sv.label}</span><span className="tp">{w.type}</span></div>
             <div style={{ fontWeight: 650, marginTop: 3 }}>{w.title}</div>
             <p>{w.detail}</p>
             {w.fix && <p className="fx">{w.fix}</p>}
@@ -342,7 +342,7 @@ export function SimPanel() {
         <span className="k">Status</span><span className="v" style={{ color: col }}>{m.status}</span>
       </div>
       <div className="row">
-        <button className="pri" onClick={() => { C.sim.running = !C.sim.running; if (C.sim.running) C.resetSim(); tick(x => x + 1); }}>{C.sim.running ? '⏸ Pause' : '▶ Run'}</button>
+        <button className="pri" onClick={() => { C.sim.running = !C.sim.running; if (C.sim.running) C.resetSim(); tick(x => x + 1); }}>{C.sim.running ? <><Ico n="pause" size={13} /> Pause</> : <><Ico n="play" size={13} /> Run</>}</button>
         <button onClick={() => { C.resetSim(); tick(x => x + 1); }}>Reset</button>
       </div>
     </Panel>
@@ -379,7 +379,7 @@ export function DetailsPanel() {
       {out.length ? out.map((l, i) => <div key={i}>→ <span className="tag" onClick={() => setSelectedId(l.to)}>{C.cardName(l.to)}</span><span className="muted">{l.label}</span></div>) : <span className="muted">—</span>}
       <h4>Called by</h4>
       {inn.length ? inn.map((l, i) => <div key={i}>← <span className="tag" onClick={() => setSelectedId(l.from)}>{C.cardName(l.from)}</span><span className="muted">{l.label}</span></div>) : <span className="muted">—</span>}
-      {!!ws.length && <><h4>Risks</h4>{ws.map(w => <div key={w.id} style={{ color: C.SEV[w.severity].color }}>{C.SEV[w.severity].icon} {w.title}</div>)}</>}
+      {!!ws.length && <><h4>Risks</h4>{ws.map(w => <div key={w.id} style={{ color: C.SEV[w.severity].color }}><Ico n={C.SEV[w.severity].icon} size={13} style={{ marginRight: 5 }} />{w.title}</div>)}</>}
       <h4>In code</h4>
       <div className="row">
         <button onClick={() => C.setWorld('logic')} disabled={!C.modulesOfCard(c.id).length}>Modules · {C.modulesOfCard(c.id).length}</button>
@@ -413,7 +413,7 @@ export function HistoryPanel() {
       <button onClick={closeModal}>Close</button></>);
   };
   const restore = c => setModal(<>
-    <h3 style={{ marginTop: 0 }}>⏪ Restore project?</h3>
+    <h3 style={{ marginTop: 0 }}>Restore project?</h3>
     <p>To version <code>{c.short}</code>: <b>{c.subject}</b></p>
     <p className="muted">Project files and architecture will match this version. The current state is saved as a version first — you can undo the restore.</p>
     <div className="row">
@@ -437,7 +437,7 @@ export function HistoryPanel() {
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="s">{c.subject}</div>
             <div className="m"><code>{c.short}</code> · {C.ago(c.ts)}{c.files ? <> · {c.files} file(s) <span className="plus">+{c.plus}</span> <span className="minus">−{c.minus}</span></> : null}{i === 0 && <> · <b style={{ color: '#58a6ff' }}>current</b></>}</div>
-            <div className="a"><button onClick={() => show(c.hash)}>Changes</button>{i > 0 && <button onClick={() => restore(c)}>⏪ Restore to here</button>}</div>
+            <div className="a"><button onClick={() => show(c.hash)}>Changes</button>{i > 0 && <button onClick={() => restore(c)}><Ico n="restore" size={13} /> Restore to here</button>}</div>
           </div>
         </div>
       ))}
@@ -450,7 +450,7 @@ export function useWarningToasts() {
   const { toast, flashCards, setSelectedId } = useUi();
   useCoreEvent('newWarnings', useRef(ws => {
     C.beep(660, 0.15); setTimeout(() => C.beep(990, 0.18), 160);
-    ws.slice(0, 4).forEach((w, i) => setTimeout(() => toast(`${C.SEV[w.severity].icon} ${C.SEV[w.severity].label}`, w.title, C.SEV[w.severity].color,
+    ws.slice(0, 4).forEach((w, i) => setTimeout(() => toast(C.SEV[w.severity].label, w.title, C.SEV[w.severity].color,
       () => { flashCards(w.cards); if (w.cards[0]) setSelectedId(w.cards[0]); }), i * 350));
   }).current);
 }

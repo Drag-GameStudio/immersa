@@ -2,6 +2,7 @@
 // They also run automatically on this PC in Docker BEFORE every deploy to a server. Settings say, per place, whether tests may create data and whether it is removed again.
 import { useEffect, useState } from 'react';
 import * as C from '../core.js';
+import { Ico } from './icons.jsx';
 import { useCoreEvents } from '../hooks.js';
 import { useUi } from './ui.jsx';
 
@@ -28,7 +29,7 @@ const col = r => (!r || r.skipped ? '#8b949e' : r.ok ? '#3fb950' : r.ignored ? '
 const Mark = ({ r }) => <b style={{ width: 92, textAlign: 'center', color: col(r) }} title={r?.skipped ? 'skipped' : r ? (r.ok ? 'passed' : r.ignored ? 'failed, but ignored by you' : 'failed') : 'not run yet'}>{!r ? '·' : r.skipped ? '–' : r.ok ? '✓' : r.ignored ? '~' : '✗'}</b>;
 const cleanupNote = (a, b) => {
   const c = [a, b].filter(Boolean).map(r => r.cleanup);
-  return c.some(x => x?.startsWith('failed')) ? ' · ⚠ cleanup failed' : c.includes('done') ? ' · removed afterwards' : c.includes('off') ? ' · not removed (cleanup off)' : '';
+  return c.some(x => x?.startsWith('failed')) ? ' · cleanup failed' : c.includes('done') ? ' · removed afterwards' : c.includes('off') ? ' · not removed (cleanup off)' : '';
 };
 
 // Shown when tests failed on this PC: let Claude fix them, or stop them from blocking the deploy.
@@ -197,7 +198,7 @@ function Board({ suite, runs, toast }) {
         <span style={{ flex: 1 }} />
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search checks…" style={{ minWidth: 160 }} />
       </div>
-      {!shown.length && <p className="muted small" style={{ marginTop: 10 }}>{flt === 'bad' ? 'No problems 🎉' : 'Nothing found.'}</p>}
+      {!shown.length && <p className="muted small" style={{ marginTop: 10 }}>{flt === 'bad' ? 'No problems' : 'Nothing found.'}</p>}
       {order.map(g => {
         const its = shown.filter(x => x.g === g), bad = its.filter(x => x.st === 'bad').length, ok = its.filter(x => x.st === 'ok').length;
         const closed = shut[g] ?? (bad === 0 && flt === 'all' && !q);
@@ -283,10 +284,10 @@ export function TestsPanel() {
 
       <div className="row">
         <button className="primary-btn" disabled={busy || !count} onClick={run} title={count ? 'Runs every saved test against the running site' : 'No saved tests yet'}>▶ Run tests</button>
-        <button className="ghost-btn" disabled={busy} onClick={write} title={deployed ? cost('tests').trim() : 'Deploy the project first: tests are written against the running site'}>{count ? '✍ Rewrite with Claude' : '✍ Write tests with Claude'}</button>
-        <button className="ghost-btn" disabled={busy || !count || !deployed} onClick={more} title={'Claude finds what the saved tests do not cover yet (endpoints without a test, code changed after the tests were written) and ADDS tests for it. Existing tests stay untouched. If nothing is new, it costs nothing.' + cost('moretests')}>➕ Add tests for latest changes</button>
-        <button className="ghost-btn" disabled={busy || !!sweeping || !count} onClick={() => sweep('local')} title="Deletes the test users and other rows the tests left in the database on this PC (only rows with the tests' own unique names; real data is never touched)">{sweeping === 'local' ? <><i className="lt-spin" /> Cleaning…</> : '🧹 Clean test data (PC)'}</button>
-        {dep.oracle?.ok && <button className="ghost-btn" disabled={busy || !!sweeping || !count} onClick={() => sweep('oracle')} title="The same on the server">{sweeping === 'oracle' ? <><i className="lt-spin" /> Cleaning…</> : '🧹 Clean test data (server)'}</button>}
+        <button className="ghost-btn" disabled={busy} onClick={write} title={deployed ? cost('tests').trim() : 'Deploy the project first: tests are written against the running site'}>{count ? 'Rewrite with Claude' : 'Write tests with Claude'}</button>
+        <button className="ghost-btn" disabled={busy || !count || !deployed} onClick={more} title={'Claude finds what the saved tests do not cover yet (endpoints without a test, code changed after the tests were written) and ADDS tests for it. Existing tests stay untouched. If nothing is new, it costs nothing.' + cost('moretests')}><Ico n="plus" size={13} /> Add tests for latest changes</button>
+        <button className="ghost-btn" disabled={busy || !!sweeping || !count} onClick={() => sweep('local')} title="Deletes the test users and other rows the tests left in the database on this PC (only rows with the tests' own unique names; real data is never touched)">{sweeping === 'local' ? <><i className="lt-spin" /> Cleaning…</> : <><Ico n="trash" size={13} /> Clean test data (PC)</>}</button>
+        {dep.oracle?.ok && <button className="ghost-btn" disabled={busy || !!sweeping || !count} onClick={() => sweep('oracle')} title="The same on the server">{sweeping === 'oracle' ? <><i className="lt-spin" /> Cleaning…</> : <><Ico n="trash" size={13} /> Clean test data (server)</>}</button>}
         <span className="muted small">
           {count ? `${count} saved test${count === 1 ? '' : 's'}${suite.at ? ' · written ' + ago(suite.at) : ''} · file .immersa_cache/deploy/tests.json` : 'No saved tests yet.'}
         </span>

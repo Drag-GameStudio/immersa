@@ -195,6 +195,6 @@ async def restore(pid: str, b: RestoreIn):
             except (ValueError, OSError):
                 pass
         await call("projects", "POST", f"/projects/{pid}/messages",
-                   json={"role": "system", "text": f"⏪ Project restored to version {short}: {subj}"})
+                   json={"role": "system", "text": f"Project restored to version {short}: {subj}"})
         h = await snapshot_now(await project(pid), f"Restore to {short}: {subj}")
     return {"hash": h}
