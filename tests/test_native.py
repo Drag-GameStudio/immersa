@@ -45,6 +45,8 @@ class Fixture(unittest.TestCase):
         real = N.subprocess.Popen
 
         def popen(args, **kw):
+            if "--input-format" not in args:  # Popen is the shared subprocess module: other callers (resolving the claude path on Windows, probes) are not chat processes
+                return real(args, **kw)
             self.spawned.append(list(args))
             return real([sys.executable, str(self.fake)], **kw)
         self.calls = []
