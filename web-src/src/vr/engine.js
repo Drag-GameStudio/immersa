@@ -175,6 +175,10 @@ const FADE_TEX = (() => {
 })();
 // The icons of the PC UI, drawn on a canvas: the same outline paths (icons.js) through Path2D, so VR and PC show one icon set instead of emoji.
 const iconPaths = {};
+// Buttons get an icon by what they say, so the labels stay plain words (no emoji, no symbol typed into the text).
+const ICON_FOR = [[/^Send$/, 'up'], [/^(Talk|Ask about this)/, 'mic'], [/^Stop/, 'stop'], [/^(Close|Clear selection|Remove|Delete)/, 'cross'], [/^Up$/, 'up'], [/^Import/, 'import'], [/^Optimize/, 'bolt'],
+  [/^Arrange/, 'grid'], [/^Home$/, 'home'], [/^Risks/, 'alert'], [/^(New project|Add)/, 'plus'], [/^(Refresh|Rescan|Restore)/, 'restore'], [/^Details$/, 'search']];
+const iconFor = label => (ICON_FOR.find(([r]) => r.test(label)) || [])[1];
 function drawIco(ctx, name, x, y, size, color, lw = 1.7) {
   const d = ICONS[name]; if (!d) return false;
   const p = iconPaths[name] || (iconPaths[name] = new Path2D(d));
@@ -291,14 +295,16 @@ class Win {
         ctx.font = FONT(size, true);
         let x = PAD, rowY = y;
         for (const it of b.items) {
-          const bw = Math.min(inner, ctx.measureText(it.label).width + 34);
+          const ico = it.icon === null ? null : (it.icon || iconFor(it.label)), iw = ico ? Math.round(size * 0.95) + 9 : 0;
+          const bw = Math.min(inner, ctx.measureText(it.label).width + 34 + iw);
           if (x + bw > W - PAD && x > PAD) { x = PAD; rowY += bh + gap; }
           const bx = x, by = rowY;
           push((c, hov) => {
             const fill = it.danger ? '#ff453a' : it.active ? '#0a84ff' : hov && !it.disabled ? 'rgba(118,118,128,0.42)' : 'rgba(118,118,128,0.26)';
             rrect(c, bx, by, bw, bh, bh / 2, fill);
             c.globalAlpha = it.disabled ? 0.35 : 1; c.font = FONT(size, true); c.fillStyle = '#ffffff';
-            c.fillText(it.label, bx + 17, by + bh / 2 + size * 0.36); c.globalAlpha = 1;
+            if (ico) drawIco(c, ico, bx + 15, by + bh / 2 - size * 0.475, size * 0.95, '#ffffff', 1.9);
+            c.fillText(it.label, bx + 17 + iw, by + bh / 2 + size * 0.36); c.globalAlpha = 1;
           }, by, by + bh);
           if (!it.disabled) regions.push({ id: it.id, x: bx, y: by, w: bw, h: bh, op: ops.length - 1 });
           x += bw + gap;

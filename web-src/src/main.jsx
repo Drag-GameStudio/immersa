@@ -4,6 +4,8 @@ import './pc/pc.css';
 import './pc/worlds.css';
 import './pc/calm.css';
 import './pc/apple.css';
+import './pc/theme.css';
+import './theme.js';
 
 // Код разделён: ПК-режим не грузит three.js, VR-режим не грузит панели ПК.
 const PcApp = lazy(() => import('./pc/PcApp.jsx'));

@@ -1,0 +1,7 @@
+/* Light theme: the dark design, inverted. Pictures, video and anything marked .keep-colors are turned back so photos and the chosen accent colours stay true. */
+html[data-theme="light"] { filter: invert(.96) hue-rotate(180deg) saturate(1.12); background: #fff; }
+html[data-theme="light"] img, html[data-theme="light"] video, html[data-theme="light"] .keep-colors, html[data-theme="light"] .att img { filter: invert(1) hue-rotate(180deg); }
+html[data-theme="light"] .pc ::selection { background: rgba(10, 132, 255, .35); }
+html { transition: background-color .3s ease; }
+.theme-btn svg { transition: transform .4s cubic-bezier(.32, .72, 0, 1); } .theme-btn:hover svg { transform: rotate(25deg); }
+@media (prefers-reduced-motion: reduce) { * { animation-duration: .01ms !important; transition-duration: .01ms !important; } }

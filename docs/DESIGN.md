@@ -15,3 +15,8 @@ Sources used: Apple HIG "Design principles" and WWDC17 "Essential Design Princip
 - **No emoji** in the UI. A state is shown by an icon plus colour, never colour alone; where an icon adds nothing (a button that already says "Send") there is no icon.
 - Typographic marks (`->`, `check`, `x`) are fine inside running text; decorative symbols are not.
 - To add an icon: add one path to `ICONS`, keep the same stroke style, run `python3 -m unittest tests.test_design`.
+
+## Themes and VR
+
+- **Dark is the designed theme; light is derived from it** (`web-src/src/pc/theme.css`: the dark design inverted, pictures turned back). The top bar button cycles Auto (follows the system), Light, Dark; the choice is remembered (`web-src/src/theme.js`). Respects `prefers-reduced-motion`.
+- **VR buttons get an icon from what they say** (`ICON_FOR` in `vr/engine.js`): Send, Talk, Stop, Close, Up, Import, Optimize, Arrange, Home, Risks, New, Refresh. Window headers show their icon as well.

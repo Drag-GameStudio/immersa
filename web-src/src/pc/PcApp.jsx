@@ -7,6 +7,7 @@ import { Bare, StopBtn, UiProvider, useUi } from './ui.jsx';
 import { OptimizeView } from './Optimize.jsx';
 import { AppSettings, ServersView, CodeView, DevopsView, HubView, LogicView, WorldNav, WorldStage } from './worlds.jsx';
 import { Gear, Home, Ico, Mic, Terminal, Visor, Wifi } from './icons.jsx';
+import { nextTheme, setTheme, themeMode } from '../theme.js';
 
 const { state } = C;
 
@@ -297,6 +298,7 @@ function TopBar() {
       {state.busy && <StopBtn />}
       {state.project && state.world !== 'hub' && <button className="proj-pill" onClick={() => C.setWorld('hub')} title="Switch project">{state.project.title}</button>}
       {state.project && <button className={'roundbtn' + (C.recording() ? ' rec' : '')} title="Talk to Claude" onClick={mic}>{stt ? <i className="lt-spin" /> : <Mic />}</button>}
+      <ThemeBtn />
       <button className="roundbtn" title="Settings" onClick={() => setModal(<AppSettings onRoot={() => setModal(<Settings />)} />)}><Gear /></button>
       <button className="roundbtn" title="Open in VR headset: address and PIN" onClick={() => setModal(<HeadsetModal />)}><Wifi /></button>
       <a href="/vr" title="Open VR"><button className="roundbtn" title="Open VR"><Visor /></button></a>
@@ -370,4 +372,11 @@ function Settings({ first }) {
       </div>
     </>
   );
+}
+
+function ThemeBtn() {
+  const [m, setM] = useState(themeMode());
+  useEffect(() => { const f = () => setM(themeMode()); window.addEventListener('immersa-theme', f); return () => window.removeEventListener('immersa-theme', f); }, []);
+  const label = { auto: 'Theme: follows your system', light: 'Theme: light', dark: 'Theme: dark' }[m];
+  return <button className="roundbtn theme-btn" title={label + ' (click to change)'} aria-label={label} onClick={() => setTheme(nextTheme(m))}><Ico n={{ auto: 'auto', light: 'sun', dark: 'moon' }[m]} size={17} /></button>;
 }
