@@ -144,7 +144,7 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
             await activity(pid, run.kind, "error", f"Could not start Claude Code: {e}. Is it installed? Run `claude --version` in a terminal.")
             raise R.ClaudeError("Claude Code did not start: " + str(e))
         SESSIONS[pid] = lv
-        await activity(pid, run.kind, "info", "native chat: " + ("continuing the saved conversation" if p.get("sessionId") else "a new conversation"))
+        await activity(pid, run.kind, "info", "native chat: " + ("continuing the saved conversation" if p.get("sessionId") else "a new conversation") + " · no cost limit")
     run.proc = lv.proc
     while not lv.q.empty():  # nothing from an earlier answer may leak into this one
         lv.q.get_nowait()
@@ -178,8 +178,6 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
         if line is None:  # the stream ended: the process died or was stopped
             if tag == "out":
                 close(pid)
-                if run.budget_hit:
-                    raise R.ClaudeError(f"Stopped at the cost limit (~${EC.budget('chat'):.2f}) after {run.usage.get('turns', 0)} steps. What was already changed stays; ask for the rest in smaller steps.")
                 raise R.ClaudeError("Stopped" if run.stopped else "Claude Code stopped unexpectedly — send the message again (the conversation is kept)")
             continue
         if not line.strip():
@@ -209,12 +207,6 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
             if mu:
                 run.usage["ctx"] = sum(int(mu.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
                 EC.count_turn(run.usage, mu, (ev.get("message") or {}).get("id"))
-                cap = EC.budget("chat")
-                if cap and run.usage["est"] > cap and not run.budget_hit and not run.stopped:  # a looping answer is stopped instead of being paid to the end
-                    run.budget_hit = True
-                    await act("error", f"⛔ Stopped: this message reached its cost limit (~${cap:.2f}). Split it into smaller steps, or raise the limit with IMMERSA_RUN_BUDGET_SCALE.")
-                    close(pid)
-                    raise R.ClaudeError(f"Stopped at the cost limit (~${cap:.2f}) after {run.usage.get('turns', 0)} steps. What was already changed stays; ask for the rest in smaller steps.")
             for c in (ev.get("message") or {}).get("content") or []:
                 ct = c.get("type")
                 if ct == "text" and c.get("text", "").strip():

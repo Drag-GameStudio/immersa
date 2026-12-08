@@ -69,15 +69,13 @@ class Meter(unittest.TestCase):
         self.assertEqual((row["turns"], row["cache_read"], row["cache_write"]), (3, 60000, 500))
         self.assertEqual(row["cost"], 0.25)
 
-    def test_a_run_that_reaches_its_cost_cap_is_stopped(self):
-        t0 = time.time()
-        # 100k output tokens per turn = $1.5 per turn on Sonnet; the chat cap is $2: the second turn stops it (the fake would keep running for 30 s)
-        with mock.patch.dict(os.environ, {"IMMERSA_RUN_BUDGET_SCALE": "1"}):  # the caps are opt-in
-            run, res, err = self.run_fake("chat", 80, 100_000)
-        self.assertTrue(run.budget_hit)
-        self.assertIsNone(res)
-        self.assertIn("cost limit", err)
-        self.assertLess(time.time() - t0, 25)
+    def test_a_run_is_never_stopped_for_its_dollar_estimate(self):
+        # 3 turns x 100k output tokens = ~$4.5 at API prices: on a subscription that figure says nothing about the plan, so nothing stops the run
+        with mock.patch.dict(os.environ, {"IMMERSA_RUN_BUDGET_SCALE": "1"}):  # not even when the old switch is set
+            run, res, err = self.run_fake("chat", 3, 100_000)
+        self.assertFalse(run.budget_hit)
+        self.assertIsNone(err)
+        self.assertIsNotNone(res)
 
     def test_caps_are_off_unless_asked_for(self):
         env = {k: v for k, v in os.environ.items() if k != "IMMERSA_RUN_BUDGET_SCALE"}

@@ -118,20 +118,16 @@ class Economy(Fixture):
         self.assertIn(e["CLAUDE_CODE_PROMPT_CACHE_TTL"], ("1h", "3600", "1"))  # a resumed/long conversation: the long cache lifetime
         self.assertTrue(e["MAX_THINKING_TOKENS"].isdigit())
 
-    def test_a_looping_answer_is_stopped_at_the_cost_cap(self):
-        with mock.patch.object(N.EC, "budget", return_value=0.000001):
+    def test_an_answer_is_never_stopped_for_its_dollar_estimate(self):
+        with mock.patch.object(N.EC, "budget", return_value=0.000001):  # even a tiny "limit" does nothing
             run = R.Run("p1", "chat", "Claude")
-            with self.assertRaises(R.ClaudeError) as cm:
-                asyncio.run(self._ask(run, self.project(), "hi"))
-        self.assertIn("cost limit", str(cm.exception))
-        self.assertTrue(run.budget_hit)
+            out = asyncio.run(self._ask(run, self.project(), "hi"))
+        self.assertIn("answer 1|", out)
+        self.assertFalse(run.budget_hit)
 
     def test_one_response_in_several_events_is_counted_once(self):
-        # the three events carry ONE call's usage (~$0.0003); counted per event it would be ~$0.0009 and the cap below would stop the answer
-        with mock.patch.object(N.EC, "budget", return_value=0.0005):
-            run = R.Run("p1", "chat", "Claude")
-            asyncio.run(self._ask(run, self.project(), "hi"))
-        self.assertFalse(run.budget_hit)
+        run = R.Run("p1", "chat", "Claude")  # the three events carry ONE call's usage
+        asyncio.run(self._ask(run, self.project(), "hi"))
         self.assertEqual(run.usage["turns"], 1)
 
     def test_what_the_answer_changed_is_remembered(self):
