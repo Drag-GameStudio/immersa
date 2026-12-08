@@ -992,8 +992,12 @@ async def chan_chat_run(run: Run, p: dict, b: "RunIn") -> None:
     env = {**DT.tool_env(pid, target), "MAX_THINKING_TOKENS": "4000"}
     if p.get("codeFiles") and len(text) > 25 and not re.match(r"^\s*(да|нет|ок|ok|yes|no|go|давай)\b", text, re.I):
         text += await asyncio.to_thread(RAG.hint, p.get("workDir"), text, 4, 3000)  # relevant project passages, so Claude does not have to open files one by one  # operations, not deep design: small thinking budget
-    res = await run_claude(run, p, (ctx + back + "\n\nUser: " if first else "") + text, "tools", model=FAST, session=True, chan=ch, cwd=str(t.w),
-                           tools=DT.CLAUDE_TOOLS, env=env, add_dirs=[str(t.w.parent.parent)], max_turns=30)
+    if NT.NATIVE_ON:  # the same live Claude Code conversation as the main chat, in the folder of the deployment
+        res = await NT.ask(run, p, text, rules=ctx + back, world="", recent="", model=FAST, chan=ch, cwd=str(t.w), tools=DT.CLAUDE_TOOLS, env=env,
+                           add_dirs=[str(t.w.parent.parent)])
+    else:
+        res = await run_claude(run, p, (ctx + back + "\n\nUser: " if first else "") + text, "tools", model=FAST, session=True, chan=ch, cwd=str(t.w),
+                               tools=DT.CLAUDE_TOOLS, env=env, add_dirs=[str(t.w.parent.parent)], max_turns=30)
     display, _, _, _ = extract_blocks(res)
     await message(pid, "assistant", display or res or "Done.", None, run)
     if ch == "tests":
@@ -2315,8 +2319,7 @@ async def _opt_job(sid: str, vs: list[str], allow: dict[str, list[str]]) -> None
 async def chat_new(pid: str, ch: str = "arch"):
     if pid in running:
         raise AppError(409, "Claude is working — press Stop first, then start a new chat")
-    if ch not in ("devops", "tests"):
-        NT.close(pid)  # the live Claude conversation ends together with the main chat
+    NT.close(NT.key_of(pid, ch))  # the live Claude conversation of this chat ends together with the chat
     await call("projects", "POST", f"/projects/{pid}/newchat", params={"ch": ch if ch in ("devops", "tests") else "arch"})
     return {"ok": True}
 

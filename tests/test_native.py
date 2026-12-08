@@ -74,7 +74,7 @@ class Fixture(unittest.TestCase):
         return asyncio.run(self._ask(run, p, text, **kw))
 
     async def _ask(self, run, p, text, **kw):
-        return await N.ask(run, p, text, rules=kw.get("rules", "RULES"), world=kw.get("world", "WORLD"), recent=kw.get("recent", ""))
+        return await N.ask(run, p, text, rules=kw.get("rules", "RULES"), world=kw.get("world", "WORLD"), recent=kw.get("recent", ""), chan=kw.get("chan", "arch"))
 
 
 class Outgoing(unittest.TestCase):
@@ -202,6 +202,37 @@ class Live(Fixture):
         self.assertEqual(len(self.spawned), 2)
         self.assertIn("RULES", out)
 
+    def test_devops_and_tests_chats_are_their_own_native_conversations(self):
+        sessions = {}
+
+        async def fake_call(svc, method, path, **kw):
+            if method == "PUT" and path.endswith("/meta/sessions"):
+                sessions.clear()
+                sessions.update(kw.get("json") or {})
+            self.calls.append((method, path, kw.get("json")))
+            return {}
+        tools = ["Bash", "Edit"]
+
+        async def go():
+            for ch in ("arch", "devops", "tests", "devops"):
+                p = self.project(meta={"sessions": dict(sessions)})
+                await N.ask(R.Run("p1", "chat", "Claude"), p, "hi " + ch, rules="RULES", world="", recent="", chan=ch, cwd=str(self.tmp),
+                            tools=None if ch == "arch" else tools, env={"X": "1"} if ch != "arch" else None)
+        with mock.patch.object(N, "call", side_effect=fake_call):
+            asyncio.run(go())
+        self.assertEqual(len(self.spawned), 3)  # one process per chat; the second DevOps message reused its process
+        self.assertEqual(set(N.SESSIONS), {"p1", "p1:devops", "p1:tests"})
+        self.assertEqual(set(sessions), {"devops", "tests"})  # their sessions are saved per chat; the main chat keeps its own place
+        dv = self.spawned[1]
+        self.assertIn("--allowedTools", dv)
+        self.assertEqual(dv[dv.index("--allowedTools") + 1], "Bash,Edit")
+        self.assertNotIn("bypassPermissions", dv)
+
+    def test_a_devops_chat_resumes_and_new_chat_resets_only_it(self):
+        out = self.ask(self.project(meta={"sessions": {"devops": "D1"}}), "x", chan="devops")
+        self.assertEqual(self.spawned[0][self.spawned[0].index("--resume") + 1], "D1")
+        self.assertNotIn("RULES", out)
+
     def test_a_dead_process_is_replaced_and_the_conversation_resumes(self):
         async def go():
             run = R.Run("p1", "chat", "Claude")
@@ -284,7 +315,8 @@ class Wiring(unittest.TestCase):
         self.assertIn("NT.ask(run, p, ask, rules=native_rules(p)", src)
         self.assertIn("hint=await _hint(p, ask, know=False)", src)
         self.assertIn('"native": NT.NATIVE_ON', src)
-        self.assertIn("NT.close(pid)", src)
+        self.assertIn("NT.close(NT.key_of(pid, ch))", src)
+        self.assertIn("chan=ch, cwd=str(t.w), tools=DT.CLAUDE_TOOLS", src)  # DevOps and Tests chats are native too
         self.assertIn("if NT.NATIVE_ON:", src)
 
     def test_rules_tell_claude_to_act_directly_and_keep_the_board_blocks(self):
