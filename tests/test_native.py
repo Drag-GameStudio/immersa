@@ -28,7 +28,9 @@ for line in sys.stdin:
         continue
     if n == 1:
         print(json.dumps({"type": "system", "subtype": "init", "session_id": "S1", "model": "m"}), flush=True)
-    print(json.dumps({"type": "assistant", "session_id": "S1", "message": {"usage": {"input_tokens": 5, "cache_read_input_tokens": 1000}, "content": [{"type": "text", "text": "thinking about it"}]}}), flush=True)
+    for _ in range(3):  # one API response = several events (thinking, text, tool calls), all with the same id and usage
+        print(json.dumps({"type": "assistant", "session_id": "S1", "message": {"id": "msg_%d" % n, "usage": {"input_tokens": 5, "cache_read_input_tokens": 1000},
+                                                                              "content": [{"type": "text", "text": "thinking about it"}]}}), flush=True)
     print(json.dumps({"type": "result", "subtype": "success", "session_id": "S1", "result": "answer %d|%s" % (n, text),
                       "usage": {"input_tokens": 900000}, "duration_ms": 5}), flush=True)
 '''
@@ -123,6 +125,14 @@ class Economy(Fixture):
                 asyncio.run(self._ask(run, self.project(), "hi"))
         self.assertIn("cost limit", str(cm.exception))
         self.assertTrue(run.budget_hit)
+
+    def test_one_response_in_several_events_is_counted_once(self):
+        # the three events carry ONE call's usage (~$0.0003); counted per event it would be ~$0.0009 and the cap below would stop the answer
+        with mock.patch.object(N.EC, "budget", return_value=0.0005):
+            run = R.Run("p1", "chat", "Claude")
+            asyncio.run(self._ask(run, self.project(), "hi"))
+        self.assertFalse(run.budget_hit)
+        self.assertEqual(run.usage["turns"], 1)
 
     def test_what_the_answer_changed_is_remembered(self):
         from services.agent import knowledge as K

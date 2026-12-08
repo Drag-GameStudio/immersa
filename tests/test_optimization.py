@@ -91,6 +91,47 @@ class Meter(unittest.TestCase):
             self.assertEqual(EC.budget("chat"), 0.0)
 
 
+class Counting(unittest.TestCase):
+    def test_a_call_printed_as_several_events_is_counted_once(self):
+        u = {"model": "claude-sonnet-5-5"}
+        mu = {"input_tokens": 10, "cache_read_input_tokens": 100_000, "output_tokens": 200}
+        for _ in range(3):  # thinking + text + a tool call of the SAME response
+            EC.count_turn(u, mu, "msg_1")
+        one = EC.turn_cost("sonnet", mu)
+        self.assertAlmostEqual(u["est"], one)
+        self.assertEqual(u["turns"], 1)
+        EC.count_turn(u, mu, "msg_2")
+        self.assertAlmostEqual(u["est"], 2 * one)
+        self.assertEqual(u["turns"], 2)
+        EC.count_turn(u, mu, None)  # no id: counted as its own call
+        EC.count_turn(u, mu, None)
+        self.assertEqual(u["turns"], 4)
+
+    def test_the_last_event_of_a_call_has_the_final_usage(self):
+        u = {"model": "sonnet"}
+        EC.count_turn(u, {"output_tokens": 5}, "m")
+        EC.count_turn(u, {"output_tokens": 500}, "m")
+        self.assertAlmostEqual(u["est"], 500 * 15 / 1e6)
+
+    def test_a_message_reports_its_own_calls_not_the_conversation_totals(self):
+        u = {"model": "sonnet"}
+        EC.count_turn(u, {"input_tokens": 10, "cache_read_input_tokens": 1000, "output_tokens": 50}, "a")
+        EC.count_turn(u, {"input_tokens": 10, "cache_read_input_tokens": 1200, "cache_creation_input_tokens": 100, "output_tokens": 70}, "b")
+        tin, tout, cost = EC.own_totals(u)
+        self.assertEqual((tin, tout), (10 + 1000 + 10 + 1200 + 100, 120))
+        self.assertAlmostEqual(cost, round(u["est"], 6))
+        self.assertIsNone(EC.own_totals({}))
+
+    def test_cache_writes_are_priced_by_their_lifetime(self):
+        w5 = EC.turn_cost("sonnet", {"cache_creation_input_tokens": 100_000, "cache_creation": {"ephemeral_5m_input_tokens": 100_000}})
+        w1h = EC.turn_cost("sonnet", {"cache_creation_input_tokens": 100_000, "cache_creation": {"ephemeral_1h_input_tokens": 100_000}})
+        plain = EC.turn_cost("sonnet", {"cache_creation_input_tokens": 100_000})
+        self.assertAlmostEqual(w5, 0.375)   # 1.25x of $3/M
+        self.assertAlmostEqual(w1h, 0.6)    # 2x
+        self.assertAlmostEqual(plain, w5)   # unknown lifetime: the 5-minute price
+        self.assertAlmostEqual(EC.turn_cost("sonnet", {"cache_read_input_tokens": 1_000_000}), 0.3)  # a read is 0.1x
+
+
 class Prices(unittest.TestCase):
     def test_families(self):
         self.assertEqual(EC.family("claude-haiku-5-5"), "haiku")

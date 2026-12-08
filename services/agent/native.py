@@ -40,6 +40,7 @@ class Live:
     q: asyncio.Queue
     mode: str
     sid: str = ""
+    model: str = ""
     last: float = field(default_factory=time.time)
     log: object = None
 
@@ -155,6 +156,7 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
         raise R.ClaudeError("Claude Code is not running — send the message again")
     lv.last = time.time()
     t0 = time.time() * 1000  # files changed after this are what the answer did (knowledge.py)
+    run.usage.setdefault("model", lv.model)
 
     async def act(k: str, t: str):
         t = t if len(t) <= 3000 else t[:3000] + " …"
@@ -200,13 +202,13 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
             await call("projects", "PATCH", f"/projects/{pid}", json={"sessionId": sid})
         t = ev.get("type")
         if t == "system" and ev.get("subtype") == "init":
-            run.usage["model"] = ev.get("model", "")
+            lv.model = ev.get("model", "")  # the live process says it once, at its start: remembered for every later message
+            run.usage["model"] = lv.model
         elif t == "assistant":
             mu = (ev.get("message") or {}).get("usage") or {}  # ONE turn: the real size of the conversation (the result's usage is the sum over every turn of the answer)
             if mu:
                 run.usage["ctx"] = sum(int(mu.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
-                run.usage["turns"] = run.usage.get("turns", 0) + 1
-                run.usage["est"] = run.usage.get("est", 0.0) + EC.turn_cost(run.usage.get("model"), mu)
+                EC.count_turn(run.usage, mu, (ev.get("message") or {}).get("id"))
                 cap = EC.budget("chat")
                 if cap and run.usage["est"] > cap and not run.budget_hit and not run.stopped:  # a looping answer is stopped instead of being paid to the end
                     run.budget_hit = True
@@ -237,6 +239,9 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
             u = ev.get("usage") or {}
             ctx = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
             run.usage.update({"in": ctx, "out": int(u.get("output_tokens") or 0), "cost": ev.get("total_cost_usd")})
+            own = EC.own_totals(run.usage)
+            if own:  # this message's own calls (the result's numbers may be totals of the whole live conversation)
+                run.usage.update({"in": own[0], "out": own[1], "cost": own[2]})
             if is_err:
                 await act("error", f"❌ {ev.get('subtype') or 'error'}: {result[:300]}")
                 if R.is_auth_error(result) and await asyncio.to_thread(R.open_claude_login):
