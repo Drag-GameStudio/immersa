@@ -308,8 +308,7 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
             elif t == "assistant":
                 mu = (ev.get("message") or {}).get("usage") or {}  # ONE turn: the real size of the conversation (the result's usage is the sum over all turns)
                 if mu:
-                    run.usage["turns"] = run.usage.get("turns", 0) + 1
-                    run.usage["est"] = run.usage.get("est", 0.0) + EC.turn_cost(run.usage.get("model"), mu)
+                    EC.count_turn(run.usage, mu, (ev.get("message") or {}).get("id"))
                     cap = EC.budget(kind)
                     if cap and run.usage["est"] > cap and not run.budget_hit and not run.stopped:  # a stuck or looping run: stop it instead of paying to the end
                         run.budget_hit = True

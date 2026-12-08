@@ -117,10 +117,37 @@ def family(model: str | None) -> str:
 
 
 def turn_cost(model: str | None, mu: dict) -> float:
-    """Estimated $ of ONE assistant turn from its usage block."""
+    """Estimated $ of ONE API call from its usage block: fresh input, cache reads (0.1x), cache writes (1.25x for the 5-minute cache, 2x for the 1-hour one), output."""
     pi, pr, pw, po = PRICES[family(model)]
-    return (int(mu.get("input_tokens") or 0) * pi + int(mu.get("cache_read_input_tokens") or 0) * pr
-            + int(mu.get("cache_creation_input_tokens") or 0) * pw + int(mu.get("output_tokens") or 0) * po) / 1e6
+    cc = mu.get("cache_creation") or {}
+    w1h, w5m = int(cc.get("ephemeral_1h_input_tokens") or 0), int(cc.get("ephemeral_5m_input_tokens") or 0)
+    writes = w5m * pw + w1h * pi * 2 if (w1h or w5m) else int(mu.get("cache_creation_input_tokens") or 0) * pw
+    return (int(mu.get("input_tokens") or 0) * pi + int(mu.get("cache_read_input_tokens") or 0) * pr + writes + int(mu.get("output_tokens") or 0) * po) / 1e6
+
+
+def count_turn(usage: dict, mu: dict, mid: str | None) -> float:
+    """Adds one API call to a run's estimate and returns the total so far.
+
+    Claude Code prints ONE API response as several `assistant` events (a thinking block, a text block, every parallel tool call - each carries the same usage).
+    Counting every event charged the same call two or three times (parallel tool calls made it worse): a run was "stopped at the cost limit after 7 steps".
+    A call is counted once, by its message id (the last event of a call has its final usage)."""
+    seen = usage.setdefault("_seen", {})
+    key = mid or f"anon{len(seen)}"
+    seen[key] = turn_cost(usage.get("model"), mu)
+    usage.setdefault("_tok", {})[key] = (sum(int(mu.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")),
+                                         int(mu.get("output_tokens") or 0))
+    usage["turns"] = len(seen)
+    usage["est"] = sum(seen.values())
+    return usage["est"]
+
+
+def own_totals(usage: dict) -> tuple[int, int, float] | None:
+    """(tokens in, tokens out, $ estimate) of this message from its own API calls. A live conversation's `result` event may carry the totals of the whole
+    conversation so far, which would be recorded again with every message; the calls of THIS message are exact."""
+    tok = usage.get("_tok")
+    if not tok:
+        return None
+    return sum(i for i, _ in tok.values()), sum(o for _, o in tok.values()), round(usage.get("est", 0.0), 6)
 
 
 def budget(kind: str) -> float:
