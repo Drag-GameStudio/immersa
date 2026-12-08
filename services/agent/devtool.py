@@ -503,6 +503,11 @@ HELP = """immersa-devops — manage this project's deployment (one command per c
   search <words…>      find the passages of the project's code/docs that matter (BM25 index, offline) — use it BEFORE reading files one by one
   sweep                delete leftover test data (rows with the tests' unique markers, e.g. "Immersa B <hex>") from the stack's Postgres; runs automatically after every test run
   volumes              data volumes (database, files) of this machine: owner, size, who uses them; shows old data that may belong to this project
+  server <command>     FULL ACCESS to the server: runs any shell command there as the deploy user (sudo works), e.g. `immersa-devops server "sudo docker ps"`. Pass the whole command
+                       as ONE quoted argument. Every command is written to .immersa_cache/deploy/server-audit.log. The server is shared with other projects: look first (read-only),
+                       copy a file before changing it, validate before reloading, never remove what belongs to other projects. HTTPS: the shared Caddy `vrsb-edge` keeps
+                       ~/vrsb-edge/Caddyfile and ~/vrsb-edge/sites/<project>.caddy (one file per project); "ambiguous site definition" = two files define the same address
+                       (`grep -rn <address> ~/vrsb-edge`), fix = back up, remove the stale file, `sudo docker exec vrsb-edge caddy validate --config /etc/caddy/Caddyfile`, then reload.
   down                 stop and remove containers (data volumes are kept)
   shared-db create     (server only) own database + login for this app in the server's shared Postgres; saves SHARED_DB_* secrets
   shared-db import <old-postgres-service> [db] [user]   copy the app's current Postgres data into that shared database
@@ -551,11 +556,36 @@ async def oracle_up(p: dict, t: "Target", rest: list[str], holder, on_line, buil
     return 1, f"✗ {why}\n(first release: nothing to roll back to)\n\n{tail}"
 
 
+async def server_shell(w: Path, rest: list[str], holder=None, on_line=None) -> tuple[int, str]:
+    """`immersa-devops server <command>`: any command on the registered server. Written to an audit log next to the deploy files."""
+    import shlex
+    if not rest:
+        return 1, "usage: immersa-devops server \"<shell command>\"  (the whole command as ONE quoted argument)"
+    if not O.state().get("hostId"):
+        return 1, "no server is registered yet: add one in DevOps -> Servers first"
+    command = rest[0] if len(rest) == 1 else shlex.join(rest)
+    log = Path(w) / "server-audit.log"
+
+    def audit(line: str) -> None:
+        try:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with open(log, "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}\n")
+        except OSError:
+            pass
+    audit("RUN  " + command.replace("\n", " ⏎ ")[:2000])
+    code, out = await O.ssh(holder, command, timeout=600, on_line=on_line)
+    audit(f"EXIT {code}")
+    return code, (out[-12000:] if out.strip() else f"(no output, exit code {code})")
+
+
 async def op(p: dict, target: str, args: list[str], holder=None, on_line=None) -> tuple[int, str]:
     t = target_of(p, target)
     cmd, rest = (args[0] if args else "help"), args[1:]
     if cmd in ("help", "-h", "--help"):
         return 0, HELP
+    if cmd == "server":  # full access to the user's own server, through Immersa's own SSH connection (the one deploys use)
+        return await server_shell(t.w, rest, holder, on_line)
     if cmd == "info":
         s = load(t.w)
         return 0, (f"target: {TITLES[t.name]} — {t.describe()}\nentry port on the host: {t.port} (VRSB_PORT)\n"
