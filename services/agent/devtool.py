@@ -981,6 +981,13 @@ def _skip_row(name: str, why: str, mutates: bool = False, tc: dict | None = None
             "group": str((tc or {}).get("group") or ""), "covers": list((tc or {}).get("covers") or [])[:12], "ms": 0}
 
 
+def _blocked_row(name: str, why: str, mutates: bool = False, tc: dict | None = None) -> dict:
+    """A test that could not run because a step it depends on failed (the sign-up, the shared account, a cleanup). It is NOT skipped: it counts as failed,
+    and the Tests tab lists it under "Blocked", so a broken first step can never make a suite look green."""
+    return {"name": f"scenario: {name}", "ok": False, "detail": "blocked: " + why, "level": "fail", "mutates": mutates, "skipped": False, "blocked": True, "cleanup": "",
+            "group": str((tc or {}).get("group") or ""), "covers": list((tc or {}).get("covers") or [])[:12], "ms": 0}
+
+
 def _unresolved(v) -> bool:
     return bool(VAR_RE.search(json.dumps(v, ensure_ascii=False)))
 
@@ -1409,6 +1416,7 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
     base_env.update(_sub(suite.get("vars") or {}, base_env))
     base_env.update(_sub(((suite.get("env") or {}).get(mode) or {}).get("vars") or {}, base_env))
     dirty = False  # a cleanup failed on the real site: no more test data is created there
+    setup_failed = False  # the setup ran and failed: the tests that need the shared account are blocked (they count as failed), not skipped
     if setup_steps:
         if mode == "public" and st_["mutate"] and not teardown_steps:
             setup_ok = False
@@ -1422,11 +1430,12 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
             t0 = time.time()
             async with httpx.AsyncClient(base_url=base, timeout=20, follow_redirects=False, trust_env=False, verify=True, headers=headers) as c:
                 setup_ok, why = await _steps(c, setup_steps, shared, lines0)
+                setup_failed = not setup_ok
                 jar = httpx.Cookies(c.cookies)
             ms0 = (time.time() - t0) * 1000
             out.append({"name": "scenario: setup: shared test account (created once for all tests)", "ok": setup_ok, "level": "ok" if setup_ok else "fail", "mutates": True, "skipped": False,
                         "cleanup": "", "group": "setup", "covers": [], "ms": round(ms0),
-                        "detail": (f"{len(lines0)} step(s) in {ms0:.0f} ms" if setup_ok else why + "\nTests that need the shared account are skipped.") + ("\n  " + "\n  ".join(lines0) if lines0 else "")})
+                        "detail": (f"{len(lines0)} step(s) in {ms0:.0f} ms" if setup_ok else why + "\nTests that need the shared account are blocked: they count as failed.") + ("\n  " + "\n  ".join(lines0) if lines0 else "")})
         if on_result:
             on_result(out[-1])
     for i, tc in enumerate((suite.get("tests") or [])[:MAX_TESTS]):
@@ -1436,13 +1445,16 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
         if only in ("local", "public") and only != mode:
             out.append(_skip_row(name, f"skipped: this test runs only {only}", mutates, tc))
         elif tc.get("needsSetup") and setup_ok is not True:
-            out.append(_skip_row(name, "skipped: the shared test account was not created (see the setup row)", mutates, tc))
+            if setup_failed:
+                out.append(_blocked_row(name, "the shared test account could not be created (see the setup row)", mutates, tc))
+            else:
+                out.append(_skip_row(name, "skipped: the shared test account was not created (see the setup row)", mutates, tc))
         elif mutates and not st_["mutate"]:
             out.append(_skip_row(name, f"skipped: tests that create data are switched off for {'this PC' if mode == 'local' else 'the public site'} (DevOps → Tests → settings)", True, tc))
         elif mode == "public" and not tc.get("needsSetup") and _leaves_data(tc):
             out.append(_skip_row(name, "skipped on the real site: it creates data and has no `cleanup` steps, so the test data would stay in your database (runs on this PC only)", True, tc))
         elif mode == "public" and mutates and dirty:
-            out.append(_skip_row(name, "skipped on the real site: an earlier test could not clean up after itself, so no more test data is created there", True, tc))
+            out.append(_blocked_row(name, "an earlier test could not clean up after itself, so no more test data is created on the real site", True, tc))
         else:
             env = dict(shared) if tc.get("needsSetup") else {"rand": _s.token_hex(4), "ts": str(int(time.time())), "mode": mode, "base": base}
             if not tc.get("needsSetup"):
@@ -1525,7 +1537,7 @@ def suite_record(rows: list[dict], target: str | None, base: str, mode: str) -> 
     ran = [r for r in rows if not r.get("skipped")]
     return {"ok": all(r["ok"] or r.get("ignored") for r in ran), "at": int(time.time() * 1000), "target": target, "base": base, "mode": mode,
             "rows": [{"name": r["name"][10:] if str(r["name"]).startswith("scenario: ") else r["name"], "ok": bool(r["ok"]), "detail": str(r["detail"])[:900],
-                      "mutates": bool(r.get("mutates")), "skipped": bool(r.get("skipped")), "cleanup": r.get("cleanup", ""),
+                      "mutates": bool(r.get("mutates")), "skipped": bool(r.get("skipped")), "blocked": bool(r.get("blocked")), "cleanup": r.get("cleanup", ""),
                       "ignored": bool(r.get("ignored")), "tname": r.get("tname", "")} for r in rows]}
 
 

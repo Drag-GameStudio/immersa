@@ -139,6 +139,7 @@ function explain(detail) {
   return { title: first.slice(0, 160), hint: m2 ? '' : '' };
 }
 
+const blocked = x => [x.rl, x.rp].some(r => r && r.blocked);
 const status = (rl, rp) => {
   const rs = [rl, rp].filter(Boolean).filter(r => !r.skipped);
   if (!rs.length) return 'none';
@@ -181,8 +182,8 @@ function Board({ suite, runs, toast }) {
     const rl = rowOf(runs.local, n), rp = rowOf(runs.public, n);
     return { n, g: groups[i] || 'other', rl, rp, st: status(rl, rp), i };
   });
-  const cnt = { all: items.length, bad: items.filter(x => x.st === 'bad').length, ign: items.filter(x => x.st === 'ign').length };
-  const shown = items.filter(x => (flt === 'all' || x.st === flt) && (!q.trim() || human(x.n).toLowerCase().includes(q.trim().toLowerCase())));
+  const cnt = { all: items.length, bad: items.filter(x => x.st === 'bad').length, ign: items.filter(x => x.st === 'ign').length, blk: items.filter(blocked).length };
+  const shown = items.filter(x => (flt === 'all' || (flt === 'blk' ? blocked(x) : x.st === flt)) && (!q.trim() || human(x.n).toLowerCase().includes(q.trim().toLowerCase())));
   const order = [...new Set(shown.map(x => x.g))].sort((a, b) => (shown.some(x => x.g === a && x.st === 'bad') ? 0 : 1) - (shown.some(x => x.g === b && x.st === 'bad') ? 0 : 1));
   const chip = (k, label) => (
     <button key={k} className={'mini' + (flt === k ? ' on' : '')} onClick={() => setFlt(k)}
@@ -192,7 +193,7 @@ function Board({ suite, runs, toast }) {
   return (
     <div style={{ marginTop: 6 }}>
       <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-        {chip('all', `All ${cnt.all}`)}{chip('bad', `Problems ${cnt.bad}`)}{cnt.ign > 0 && chip('ign', `Ignored ${cnt.ign}`)}
+        {chip('all', `All ${cnt.all}`)}{chip('bad', `Problems ${cnt.bad}`)}{cnt.blk > 0 && chip('blk', `Blocked ${cnt.blk}`)}{cnt.ign > 0 && chip('ign', `Ignored ${cnt.ign}`)}
         <span style={{ flex: 1 }} />
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search checks…" style={{ minWidth: 160 }} />
       </div>

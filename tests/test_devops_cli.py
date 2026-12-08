@@ -164,7 +164,7 @@ class DeployFlow(unittest.TestCase):
 
     def test_chat_channels_reset_and_replay(self):
         i = self.src.index("async def chan_chat_run")
-        body = self.src[i:i + 3200]
+        body = self.src[i:i + 4600]
         self.assertIn("MAX_THINKING_TOKENS", body)
         self.assertIn("max_turns=30", body)
         self.assertIn("RAG.hint", body)
