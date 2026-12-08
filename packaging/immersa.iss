@@ -1,6 +1,6 @@
 ; Inno Setup recipe for Immersa-Setup.exe. Build: iscc /DAppVersion=1.0.0 packaging\immersa.iss  (after PyInstaller made dist\Immersa)
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #error Pass /DAppVersion=<the VERSION file> (packaging\build.ps1 does it)
 #endif
 
 [Setup]

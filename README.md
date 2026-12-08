@@ -209,9 +209,20 @@ MIT. See [LICENSE](LICENSE).
 Branch `exe`: Immersa as a normal Windows program - one `Immersa-Setup.exe`, no Python or git needed to run it.
 
 - Install: run `Immersa-Setup.exe`. It installs to `Program Files\Immersa`, adds Start menu / desktop shortcuts and (optional checkbox) the requirements: Git, Node.js, Docker Desktop, SSH client, Claude Code, firewall rule.
-- Your data (chats, keys, settings) lives in `%LOCALAPPDATA%\Immersa`, so updating = running a newer setup over the old one.
+- Your data (chats, keys, settings) lives in `%LOCALAPPDATA%\Immersa`, so an update never touches it.
+- **Updating needs no installer.** The version badge next to the logo offers **Update now**: the program downloads the new files (about 0.5 MB), checks them with its own self-test, switches to them and restarts its services. Only an update that changes the program itself (a new Python library) comes as an installer, and the program picks the right way by itself. If an update ever misbehaves: `Immersa.exe --reset-update` goes back to the version built into the program.
 - Uninstall: Windows Settings > Apps. It asks whether to delete your data too; it removes only what the installer added; your projects are never deleted.
 - Build (automatic): every push to `main` or `exe` builds it on GitHub Actions (`.github/workflows/build-exe.yml`, tested by starting the built exe). A push to `main` also refreshes the release `latest`, which the site's Download button points to; a `v*` tag makes a named release. Locally: `powershell -File packaging\build.ps1` (needs Python 3.10+ and Inno Setup 6).
+
+### Versions and releases
+
+The version number lives in **one file: `VERSION`** in the repository root (the exe's properties, the installer, the app and CI all read it; `tools/release.py` also refreshes the number printed in this README and on the website).
+
+```
+python tools/release.py patch --push      # 1.0.0 -> 1.0.1   (minor: 1.1.0, major: 2.0.0, or an exact number like 1.4.2)
+```
+
+That changes `VERSION`, commits, tags `v1.0.1` and pushes. GitHub then builds `Immersa-Setup.exe` and `Immersa-update.zip`, and every installed Immersa offers the update by itself. Every push to `main` also publishes a build under the release `latest`; the tag must match `VERSION` or the build stops with a hint.
 
 ### Windows warnings (SmartScreen / antivirus)
 Unsigned programs from a new publisher always show "Windows protected your PC". What the build already does to look less suspicious: onedir (not a self-extracting single file), no UPX packing, file version info and an icon, installer without an admin prompt. The warning itself disappears only with a code-signing certificate: free for open source via SignPath Foundation (signpath.org), or Azure Trusted Signing. If Defender flags a build by mistake, send it to https://www.microsoft.com/wdsi/filesubmission (false positive).

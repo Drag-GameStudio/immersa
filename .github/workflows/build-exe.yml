@@ -16,9 +16,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
-      - name: Stamp the build with its commit (the installed app compares it with main to offer an update)
+      - name: A version tag must match the VERSION file (the one place the version lives)
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
-        run: echo '{"sha":"${{ github.sha }}","builtAt":"'$(date -u +%FT%TZ)'"}' > web/build-info.json
+        run: |
+          [ "${GITHUB_REF_NAME}" = "v$(tr -d '[:space:]' < VERSION)" ] || { echo "Tag ${GITHUB_REF_NAME} does not match VERSION ($(cat VERSION)). Use: python tools/release.py <version>"; exit 1; }
+      - name: Stamp the build with its commit, version and engine id (web/build-info.json; the installed app compares it with the newest release to offer an update)
+        run: python tools/make_update.py stamp --sha ${{ github.sha }}
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
       - name: Build Immersa-Setup.exe
@@ -39,12 +43,16 @@ jobs:
       - name: Portable zip (Immersa.exe window + Immersa-cli.exe console)
         shell: pwsh
         run: Compress-Archive -Path dist\Immersa\* -DestinationPath dist\Immersa-Portable.zip -Force
+      - name: Pack the update (installed copies apply it themselves, without the installer)
+        run: python tools/make_update.py pack --out dist --sha ${{ github.sha }}
       - uses: actions/upload-artifact@v4
         with:
           name: Immersa-Setup
           path: |
             dist/Immersa-Setup.exe
             dist/Immersa-Portable.zip
+            dist/Immersa-update.zip
+            dist/update.json
       # Every push to main: the fresh installer replaces the files of the release "latest" - the site's Download button always gets the newest build.
       - name: Publish release "latest" (push to main)
         if: github.ref == 'refs/heads/main'
@@ -56,16 +64,21 @@ jobs:
         with:
           tag_name: latest
           name: Immersa (latest build)
-          body: Automatic build of the current main branch. Run Immersa-Setup.exe.
+          body: Automatic build of the current main branch. Run Immersa-Setup.exe. Installed copies update themselves from Immersa-update.zip.
           files: |
             dist/Immersa-Setup.exe
             dist/Immersa-Portable.zip
+            dist/Immersa-update.zip
+            dist/update.json
           make_latest: true
       # A version tag (git tag v1.2.0 && git push origin v1.2.0) makes a named release with the same installer.
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/v')
         with:
+          generate_release_notes: true
           files: |
             dist/Immersa-Setup.exe
             dist/Immersa-Portable.zip
-          make_latest: true
+            dist/Immersa-update.zip
+            dist/update.json
+          make_latest: false

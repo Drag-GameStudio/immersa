@@ -19,7 +19,24 @@ if FROZEN:
     ROOT.mkdir(parents=True, exist_ok=True)
 else:
     ROOT = _SRC
-VERSION = "1.0.0"
+_OVL = os.environ.get("IMMERSA_OVERLAY")  # set by Immersa.exe when a downloaded update (no installer) is active: its files replace the built-in ones
+if _OVL and (Path(_OVL) / "VERSION").is_file():
+    RES = Path(_OVL)
+
+
+def _read_version() -> str:
+    """The version lives in ONE place: the VERSION file in the repository root (tools/release.py changes it)."""
+    for base in (RES, _SRC):
+        try:
+            v = (base / "VERSION").read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if re.fullmatch(r"\d+(\.\d+){1,3}", v):
+            return v
+    return "0.0.0"
+
+
+VERSION = _read_version()
 DATA = ROOT / "data"
 LOGS = ROOT / "logs"
 SPECS = ROOT / "specs"

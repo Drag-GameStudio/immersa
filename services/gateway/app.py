@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 
 from shared.app import AppError, make_app
 from shared.client import ServiceError, activity, call
-from shared.config import DATA, FROZEN, FULL_ACCESS, HOME, HTTP_PORT, HTTPS_PORT, INTERNAL_TOKEN, KEYS, ROOT, VERSION, WEB, env_value, set_env
+from shared.config import DATA, FROZEN, FULL_ACCESS, HOME, HTTP_PORT, HTTPS_PORT, INTERNAL_TOKEN, KEYS, RES, ROOT, VERSION, WEB, env_value, set_env
 
 DEFAULT_REPO = "Drag-GameStudio/immersa"
 from shared.util import lan_ips, now_ms
@@ -721,21 +721,29 @@ def _ver(t: str) -> tuple:
 async def version():
     """Current version and the newest tag on GitHub (checked at most every 6 hours; offline = no update shown)."""
     repo = _repo() or (DEFAULT_REPO if FROZEN else None)  # the installer build has no .git: it knows its repository by name
-    if FROZEN and repo:  # the installed program: compare the commit it was built from with main (every push to main publishes a new installer)
-        from shared import updates
+    if FROZEN and repo:  # the installed program: compare the commit it was built from with the newest published build (every push to main publishes one)
+        from shared import hotupdate, updates
         sha = updates.build_sha()
         if sha and time.time() - _upd.get("build_at", 0) > 3600:
             _upd["build_at"] = time.time()
             try:
                 import httpx
                 async with httpx.AsyncClient(timeout=8, follow_redirects=True) as c:
-                    r = await c.get(f"https://api.github.com/repos/{repo}/compare/{sha}...main", headers={"Accept": "application/vnd.github+json"})
-                _upd["build"] = updates.build_update(r.json() if r.status_code == 200 else None, repo)
+                    mr = await c.get(f"https://github.com/{repo}/releases/download/latest/{hotupdate.MANIFEST}")
+                    try:
+                        manifest = mr.json() if mr.status_code == 200 else None
+                    except ValueError:
+                        manifest = None
+                    cmp = None
+                    if not (isinstance(manifest, dict) and str(manifest.get("sha", ""))[:7] == sha[:7]):  # only when something is new: the list of changes
+                        r = await c.get(f"https://api.github.com/repos/{repo}/compare/{sha}...main", headers={"Accept": "application/vnd.github+json"})
+                        cmp = r.json() if r.status_code == 200 else None
+                _upd["build"] = hotupdate.plan(manifest, cmp, hotupdate.build_info(WEB), VERSION, repo)
             except Exception:  # noqa: BLE001 — offline / rate limit: no badge
                 _upd["build"] = {"update": False}
         b = _upd.get("build") or {}
         if b.get("update"):
-            return {"version": VERSION, "latest": b["latest"], "update": True, "url": b["url"], "download": b["download"], "commits": b.get("commits", []), "build": sha[:7]}
+            return {"version": VERSION, "build": sha[:7], **{k: v for k, v in b.items() if k not in ("asset", "sha256", "size")}}
     if repo and time.time() - _upd["at"] > 6 * 3600:
         _upd["at"] = time.time()
         try:
@@ -793,6 +801,39 @@ async def update_installer():
         raise AppError(502, "The downloaded installer is too small to be real — open the release page and download it by hand.")
     subprocess.Popen([str(dest)], creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0), close_fds=True)
     return {"ok": True, "path": str(dest), "mb": round(dest.stat().st_size / 1e6, 1)}
+
+
+@app.post("/api/update/hot")
+async def update_hot():
+    """Installed program: download the update files of the newest release, check them and switch to them (no installer). The services are
+    restarted afterwards by the person (the Restart button). Projects, chats and keys are not part of it."""
+    if not FROZEN:
+        raise AppError(400, "This works in the installed Windows program only. A copy from source updates with the Update button (git).")
+    b = _upd.get("build") or {}
+    if not (b.get("update") and b.get("mode") == "hot" and b.get("asset")):
+        raise AppError(409, "No update without an installer is available. Close this window and open Immersa again to check.")
+    import httpx
+    import tempfile
+    from shared import hotupdate
+    dest = Path(tempfile.gettempdir()) / "Immersa-update-download.zip"
+    try:
+        async with httpx.AsyncClient(timeout=120, follow_redirects=True) as c:
+            async with c.stream("GET", b["asset"]) as r:
+                if r.status_code != 200:
+                    raise AppError(502, f"GitHub answered {r.status_code} for the update. Try again in a minute.")
+                with open(dest, "wb") as f:
+                    async for chunk in r.aiter_bytes(1 << 20):
+                        f.write(chunk)
+    except httpx.HTTPError as e:
+        raise AppError(502, f"Could not download the update: {e}")
+    try:
+        res = await asyncio.to_thread(hotupdate.install_payload, dest, ROOT, sha256=b.get("sha256", ""), engine=hotupdate.build_info(WEB).get("engine", ""), running=RES)
+    except hotupdate.HotError as e:
+        raise AppError(409, str(e))
+    finally:
+        dest.unlink(missing_ok=True)
+    _upd["build_at"], _upd["build"] = 0.0, None
+    return res
 
 
 @app.post("/api/update/restart")

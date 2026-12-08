@@ -18,27 +18,53 @@ export default function PcApp() {
 // "Update Immersa": compares with GitHub at start, lists what is new, updates on request and restarts the services.
 // Installed program (no Git): the new installer is downloaded from the GitHub release and opened.
 function InstallerDialog({ info, onClose }) {
+  const hot = info.mode === 'hot'; // the update is only files: no installer, the program applies it itself
   const [st, setSt] = useState('ask');
   const [err, setErr] = useState('');
-  const go = () => { setSt('working'); C.updateInstaller().then(() => setSt('done')).catch(e => { setErr(e.message); setSt('error'); }); };
+  const [res, setRes] = useState(null);
+  const go = () => {
+    setSt('working');
+    (hot ? C.updateHot() : C.updateInstaller()).then(r => { setRes(r); setSt('done'); }).catch(e => { setErr(e.message); setSt('error'); });
+  };
+  const restart = () => restartAndReload(setSt);
   const cm = info.commits || [];
   return (
     <div className="confirm">
-      <h3>{st === 'done' ? 'Installer opened' : 'Update Immersa'}</h3>
+      <h3>{st === 'done' ? (hot ? 'Updated' : 'Installer opened') : 'Update Immersa'}</h3>
       {st === 'ask' && <>
-        <p className="muted">{info.latest} on GitHub since this version was built. Your projects, chats and keys stay untouched: they are stored outside the program.</p>
+        <p className="muted">{hot
+          ? `${info.latest} is ready. Immersa downloads the new files, checks them and restarts itself, with no installer. Your projects, chats and keys stay untouched: they are stored outside the program.`
+          : `${info.latest} on GitHub since this version was built. This one changes the program itself, so it comes as an installer. Your projects, chats and keys stay untouched.`}</p>
         {cm.length > 0 && <ul className="upd-list">{cm.map(x => <li key={x.sha}><code>{x.sha}</code> {x.title}</li>)}</ul>}
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button className="ghost-btn" onClick={onClose}>Later</button>
           <a className="ghost-btn" href={info.url} target="_blank" rel="noreferrer">Release page</a>
-          <button className="primary-btn" onClick={go}>Download and run installer</button>
+          <button className="primary-btn" onClick={go}>{hot ? 'Update now' : 'Download and run installer'}</button>
         </div>
       </>}
-      {st === 'working' && <p className="muted"><i className="lt-spin" /> Downloading the installer…</p>}
-      {st === 'done' && <><p className="muted">Follow the installer. It will ask to close Immersa, then start the new version.</p><div className="row" style={{ justifyContent: 'flex-end' }}><button className="primary-btn" onClick={onClose}>OK</button></div></>}
+      {st === 'working' && <p className="muted"><i className="lt-spin" /> {hot ? 'Downloading and checking the update…' : 'Downloading the installer…'}</p>}
+      {st === 'done' && !hot && <><p className="muted">Follow the installer. It will ask to close Immersa, then start the new version.</p><div className="row" style={{ justifyContent: 'flex-end' }}><button className="primary-btn" onClick={onClose}>OK</button></div></>}
+      {st === 'done' && hot && (res?.launcherChanged
+        ? <><p className="muted">Version {res.version} is in place. Close Immersa and open it again to finish: this update also changes the starter.</p><div className="row" style={{ justifyContent: 'flex-end' }}><button className="primary-btn" onClick={onClose}>OK</button></div></>
+        : <><p className="muted">Version {res?.version} is in place. Restart to use it: it takes a few seconds and this page reloads by itself.</p><div className="row" style={{ justifyContent: 'flex-end' }}><button className="ghost-btn" onClick={onClose}>Later</button><button className="primary-btn" onClick={restart}>Restart now</button></div></>)}
+      {st === 'restarting' && <p className="muted"><i className="lt-spin" /> Restarting…</p>}
       {st === 'error' && <><p style={{ color: '#ff7b72' }}>{err}</p><div className="row" style={{ justifyContent: 'flex-end' }}><a className="ghost-btn" href={info.url} target="_blank" rel="noreferrer">Open the release page</a><button className="ghost-btn" onClick={onClose}>Close</button></div></>}
     </div>
   );
+}
+
+// restarts the services and reloads this page when they answer again
+async function restartAndReload(setSt) {
+  setSt('restarting');
+  try { await C.updateRestart(); } catch { /* the services may already be going down */ }
+  const t0 = Date.now(); let down = false;
+  const tick = async () => {
+    try { const r = await fetch('/api/version', { cache: 'no-store' }); if (r.status >= 500) throw new Error('down'); if (down || Date.now() - t0 > 12000) return location.reload(); }
+    catch { down = true; }
+    if (Date.now() - t0 > 90000) return location.reload();
+    setTimeout(tick, 1000);
+  };
+  setTimeout(tick, 2500);
 }
 
 function UpdateDialog({ info, onClose }) {
@@ -50,18 +76,7 @@ function UpdateDialog({ info, onClose }) {
     try { const r = await C.updateApply(); if (r.ok) { setRes(r); setSt('done'); } else { setErr(r.error || 'The update failed.'); setSt('error'); } }
     catch (e) { setErr(e.message); setSt('error'); }
   };
-  const restart = async () => {
-    setSt('restarting');
-    try { await C.updateRestart(); } catch { /* the services may already be going down */ }
-    const t0 = Date.now(); let down = false;
-    const tick = async () => {
-      try { const r = await fetch('/api/version', { cache: 'no-store' }); if (r.status >= 500) throw new Error('down'); if (down || Date.now() - t0 > 12000) return location.reload(); }
-      catch { down = true; }
-      if (Date.now() - t0 > 90000) return location.reload();
-      setTimeout(tick, 1000);
-    };
-    setTimeout(tick, 2500);
-  };
+  const restart = () => restartAndReload(setSt);
   const cm = info.commits || [];
   return (
     <div className="confirm">
