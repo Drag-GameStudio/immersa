@@ -299,6 +299,7 @@ function TopBar() {
       {state.project && state.world !== 'hub' && <button className="proj-pill" onClick={() => C.setWorld('hub')} title="Switch project">{state.project.title}</button>}
       {state.project && <button className={'roundbtn' + (C.recording() ? ' rec' : '')} title="Talk to Claude" onClick={mic}>{stt ? <i className="lt-spin" /> : <Mic />}</button>}
       <ThemeBtn />
+      <a href="https://drag-gamestudio.github.io/immersa/" target="_blank" rel="noreferrer" title="Immersa website on GitHub" style={{ display: 'inline-flex' }}><button className="roundbtn" tabIndex={-1} aria-label="Immersa website"><Ico n="globe" size={16} /></button></a>
       <button className="roundbtn" title="Settings" onClick={() => setModal(<AppSettings onRoot={() => setModal(<Settings />)} />)}><Gear /></button>
       <button className="roundbtn" title="Open in VR headset: address and PIN" onClick={() => setModal(<HeadsetModal />)}><Wifi /></button>
       <a href="/vr" title="Open VR"><button className="roundbtn" title="Open VR"><Visor /></button></a>
