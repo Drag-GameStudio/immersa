@@ -39,6 +39,16 @@ class Design(unittest.TestCase):
             self.assertRegex(d, r"^[MmLlHhVvCcSsQqTtAaZz0-9eE\s.,\-]+$", n)
             self.assertTrue(d.startswith("M"), n)
 
+    def test_interface_wiring(self):
+        ui = (SRC / "pc/ui.jsx").read_text(encoding="utf-8")
+        self.assertIn("function TestToast", ui)  # the notification on the right while tests run
+        self.assertIn("<TestToast />", ui)
+        panels = (SRC / "pc/panels.jsx").read_text(encoding="utf-8")
+        self.assertIn("closest('.ls-list')", panels)  # the live list scrolls to its end inside the chat strip
+        worlds = (SRC / "pc/worlds.jsx").read_text(encoding="utf-8")
+        self.assertIn('role="tablist"', worlds)
+        self.assertIn("ArrowRight", worlds)  # keyboard walk through the menu
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -173,6 +173,8 @@ function onTestProgress(m) {
   if (!tlT) tlT = setTimeout(() => { tlT = null; emit('testLive', state.testLive); }, 60); // не чаще ~16 раз в секунду
 }
 
+try { if (localStorage.getItem('immersa-debug')) window.__immersa = { state, onTestProgress }; } catch { /* no storage */ } // a hook for trying the UI by hand (localStorage immersa-debug=1)
+
 export async function selectProject(pid, fromServer) {
   if (!pid) return;
   state.current = pid;

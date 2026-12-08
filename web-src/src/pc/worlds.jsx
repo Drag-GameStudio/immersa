@@ -30,11 +30,28 @@ export function WorldNav() {
     const el = ref.current?.querySelector('.wn.on');
     if (el) setPill({ left: el.offsetLeft, width: el.offsetWidth });
   }, [state.world]);
+  const usable = w => w.id === 'hub' || w.global || !!state.project;
+  const shown = C.WORLDS;
+  useEffect(() => { // Ctrl/Cmd + 1..7 switch the world, like the tabs of a native app
+    const k = e => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || !/^[1-9]$/.test(e.key)) return;
+      const w = shown[+e.key - 1];
+      if (w && usable(w) && !/input|textarea|select/i.test(document.activeElement?.tagName || '')) { e.preventDefault(); C.setWorld(w.id); }
+    };
+    addEventListener('keydown', k); return () => removeEventListener('keydown', k);
+  });
+  const arrows = e => { // arrow keys walk the menu, Home / End jump to the ends
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    const bs = [...ref.current.querySelectorAll('.wn:not(:disabled)')]; const i = bs.indexOf(document.activeElement);
+    if (i < 0) return; e.preventDefault();
+    const n = e.key === 'Home' ? bs[0] : e.key === 'End' ? bs[bs.length - 1] : bs[(i + (e.key === 'ArrowRight' ? 1 : -1) + bs.length) % bs.length];
+    n.focus(); n.click();
+  };
   return (
-    <div id="worldNav" ref={ref}>
+    <div id="worldNav" ref={ref} role="tablist" aria-label="Sections" onKeyDown={arrows}>
       {pill && <div className="wn-pill" style={{ transform: `translateX(${pill.left}px)`, width: pill.width }} />}
       {C.WORLDS.map(w => (
-        <button key={w.id} data-w={w.id} className={'wn' + (state.world === w.id ? ' on' : '')} style={{ '--wc': w.color }} title={w.hint}
+        <button key={w.id} data-w={w.id} className={'wn' + (state.world === w.id ? ' on' : '')} style={{ '--wc': w.color }} title={`${w.hint}  ·  Ctrl+${shown.indexOf(w) + 1}`} role="tab" aria-selected={state.world === w.id} tabIndex={state.world === w.id ? 0 : -1}
           onClick={() => C.setWorld(w.id)} disabled={w.id !== 'hub' && !w.global && !state.project}>
           <span className="wi"><Icon id={w.id} /></span><span className="wt">{w.title}</span>
         </button>

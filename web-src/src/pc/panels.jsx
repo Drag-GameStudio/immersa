@@ -248,11 +248,13 @@ const Ev = memo(function Ev({ e }) {
 export function LivePanel() {
   useCoreEvents('activity', 'activityReset');
   const ref = useRef(null), stick = useRef(true);
-  useLayoutEffect(() => { if (stick.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight; });
+  const box = () => ref.current?.closest('.ls-list') || ref.current; // inside the chat strip the scrolling element is .ls-list (the body itself does not scroll)
+  useLayoutEffect(() => { const el = box(); if (stick.current && el) el.scrollTop = el.scrollHeight; });
   return (
     <Panel id="live" title="Claude — live" icon="" bodyRef={el => {
       ref.current = el;
-      if (el && !el._bound) { el._bound = true; el.addEventListener('scroll', () => { stick.current = atBottom(el); }); }
+      const sc = el && (el.closest('.ls-list') || el);
+      if (sc && !sc._bound) { sc._bound = true; sc.addEventListener('scroll', () => { stick.current = atBottom(sc); }); }
     }}>
       <div className="ev-list">{state.activity.slice(-200).map(e => <Ev key={e.seq} e={e} />)}</div>
     </Panel>

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ICONS } from '../icons.js';
+import { Ico } from './icons.jsx';
 import * as C from '../core.js';
 import { state } from '../core.js';
 import { useCoreEvents } from '../hooks.js';
@@ -32,6 +33,7 @@ export function UiProvider({ children }) {
     <Ctx.Provider value={value}>
       {children}
       <div id="toasts">
+        <TestToast />
         {toasts.map(t => (
           <div key={t.id} className="toast" style={{ '--sc': t.color }} onClick={() => { t.onClick?.(); setToasts(x => x.filter(y => y.id !== t.id)); }}>
             <b>{t.title}</b><div style={{ whiteSpace: 'pre-line' }}>{t.text}</div>
@@ -42,6 +44,46 @@ export function UiProvider({ children }) {
         {modal && <div className={'box ' + modalCls}>{modal}</div>}
       </div>
     </Ctx.Provider>
+  );
+}
+
+// ---------- a notification on the right while tests run: how many passed, how many failed, and the result at the end ----------
+function TestToast() {
+  useCoreEvents('testLive');
+  const L = state.testLive;
+  const [gone, setGone] = useState(null);
+  const [, tick] = useState(0);
+  useEffect(() => { if (!L || L.ended) return; const t = setInterval(() => tick(x => x + 1), 1000); return () => clearInterval(t); }, [L?.startedAt, L?.ended]);
+  useEffect(() => { if (L?.ended && L.ok) { const t = setTimeout(() => setGone(L.startedAt), 10000); return () => clearTimeout(t); } }, [L?.ended, L?.ok, L?.startedAt]);
+  if (!L || gone === L.startedAt) return null;
+  const rows = L.checks.filter(Boolean), skipped = rows.filter(c => c.skipped).length;
+  const ran = rows.filter(c => !c.skipped), failed = ran.filter(c => !c.ok && !c.ignored).length, passed = ran.filter(c => c.ok || c.ignored).length;
+  const total = Math.max(L.total || 0, rows.length), done = rows.length;
+  const secs = Math.round(((L.endedAt || Date.now()) - L.startedAt) / 1000);
+  const where = L.target === 'local' ? 'on this PC' : L.target ? 'on the server' : '';
+  const open = () => { C.setWorld('devops'); C.setDevTab('tests'); setGone(L.startedAt); };
+  const st = !L.ended ? 'run' : L.ok ? 'ok' : 'bad';
+  const bad = ran.filter(c => !c.ok && !c.ignored).slice(0, 3);
+  return (
+    <div className={'toast test-toast tt-' + st} role="status" aria-live="polite">
+      <div className="tt-head">
+        <b>{st === 'run' ? 'Running tests' : st === 'ok' ? 'All tests passed' : `${failed || 'Some'} test${failed === 1 ? '' : 's'} failed`}</b>
+        <span className="muted small">{where}</span>
+        <span style={{ flex: 1 }} />
+        {L.ended && <button className="ghost tt-x" title="Dismiss" onClick={() => setGone(L.startedAt)}><Ico n="cross" size={12} /></button>}
+      </div>
+      <div className="tt-bar"><i style={{ width: (L.ended ? 100 : total ? Math.min(100, (done / total) * 100) : 12) + '%' }} /></div>
+      <div className="tt-nums">
+        <span className="ok"><Ico n="check" size={12} /> {passed} passed</span>
+        <span className={failed ? 'bad' : 'muted'}><Ico n="cross" size={12} /> {failed} failed</span>
+        {skipped > 0 && <span className="muted">{skipped} skipped</span>}
+        <span style={{ flex: 1 }} />
+        <span className="muted">{st === 'run' ? `${done}${total ? ' / ' + total : ''}` : ''} {secs}s</span>
+      </div>
+      {st === 'run' && L.phase && <div className="muted small tt-phase">{L.phase}</div>}
+      {bad.map((c, i) => <div key={i} className="small tt-fail">{String(c.name).replace(/^[a-z]+:\s*/i, '')}</div>)}
+      {L.ended && <div className="tt-act"><button className="mini" onClick={open}>{st === 'ok' ? 'Open results' : 'See what failed'}</button></div>}
+    </div>
   );
 }
 
