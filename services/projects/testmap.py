@@ -36,7 +36,7 @@ JS_TEST_FILE = re.compile(r"(\.(test|spec)\.[cm]?[jt]sx?$)|(^|/)(cypress/e2e|e2e
 JS_FRAMEWORK = {"test", "it", "describe", "expect", "beforeEach", "afterEach", "beforeAll", "afterAll", "async", "await", "if", "for", "while", "switch", "catch", "function", "return"}
 JS_EXT = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"]
 
-_cache: dict[str, tuple[float, dict]] = {}
+_cache: dict[str, tuple[str, dict]] = {}
 
 
 def fx_info(f: Fn) -> tuple[bool, str]:
@@ -869,11 +869,29 @@ def analyze(root: str) -> dict:
             "truncated": len(tests) >= MAX_TESTS, "ms": int((time.time() - t0) * 1000)}
 
 
+def _stamp(root: str) -> str:
+    """A cheap fingerprint of the files the analysis reads: when it changes, the map is read again."""
+    n = size = last = 0
+    for dp, dns, fns in os.walk(root):
+        dns[:] = sorted(d for d in dns if d not in SKIP_DIRS and not d.startswith("."))
+        for fn in fns:
+            if not fn.endswith((".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".ini", ".cfg", ".toml")):
+                continue
+            try:
+                st = os.stat(os.path.join(dp, fn))
+            except OSError:
+                continue
+            n += 1; size += st.st_size; last = max(last, st.st_mtime_ns)
+    return f"{n}:{size}:{last}"
+
+
 def get_map(root: str, force: bool = False) -> dict:
-    now = time.time()
+    stamp = _stamp(root)
     hit = _cache.get(root)
-    if hit and not force and now - hit[0] < 60:
+    if hit and not force and hit[0] == stamp:
         return hit[1]
     d = analyze(root)
-    _cache[root] = (now, d)
+    d["stamp"] = stamp
+    d["at"] = int(time.time())
+    _cache[root] = (stamp, d)
     return d

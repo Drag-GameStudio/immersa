@@ -299,18 +299,19 @@ export async function importProject(path, title, kind) {
 }
 // the map of every automated test and what it calls (read from the code, nothing is run)
 let tmLoading = null;
-export async function loadTestmap(force) {
+export async function loadTestmap(force, check) {
   const pid = state.project?.id; if (!pid) return null;
-  if (!force && state.testmap?.pid === pid) return state.testmap;
+  if (!force && !check && state.testmap?.pid === pid) return state.testmap;
   if (tmLoading) return tmLoading;
-  emit('testmapLoading', true);
+  if (!check) emit('testmapLoading', true);
   tmLoading = (async () => {
     try {
       const d = await api(`/api/p/${pid}/testmap${force ? '?force=true' : ''}`);
       if (state.project?.id !== pid) return null;
+      if (check && state.testmap?.pid === pid && state.testmap.stamp === d.stamp) return state.testmap; // nothing changed in the files
       d.pid = pid; state.testmap = d; emit('testmap', d); return d;
-    } catch (e) { emit('error', e); return null; }
-    finally { tmLoading = null; emit('testmapLoading', false); }
+    } catch (e) { if (!check) emit('error', e); return null; }
+    finally { tmLoading = null; if (!check) emit('testmapLoading', false); }
   })();
   return tmLoading;
 }

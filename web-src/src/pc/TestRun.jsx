@@ -26,6 +26,13 @@ export function TestRunView() {
   const run = useRef(0), speedRef = useRef(1), logRef = useRef(null), canvasRef = useRef(null);
   speedRef.current = speed;
   useEffect(() => { if (!map) C.loadTestmap(); }, [map]);
+  useEffect(() => { // the tests are read again when the tab is opened or the window comes back, if a file changed
+    if (!map) return;
+    C.loadTestmap(false, true);
+    const f = () => { if (!document.hidden) C.loadTestmap(false, true); };
+    window.addEventListener('focus', f); document.addEventListener('visibilitychange', f);
+    return () => { window.removeEventListener('focus', f); document.removeEventListener('visibilitychange', f); };
+  }, [!!map]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { // the first visible test is open; a hidden one is never left selected
     if (!map) return;
     const vis = map.tests.filter(x => showSelf || noCases || roleOf(x, roles) === 'case');
@@ -267,7 +274,7 @@ function Header({ map, nCase, nSelf, onReload }) {
   return (
     <div className="wv-head">
       <h2><span className="wstep">4</span>Test run</h2>
-      <span className="muted">{map ? `${nCase} test cases of the product${nSelf ? ` · ${nSelf} tests of the test program` : ''} · read from the code, nothing is run` : 'reading the tests…'}</span>
+      <span className="muted">{map ? `${nCase} test cases of the product${nSelf ? ` · ${nSelf} tests of the test program` : ''} · read from the code, nothing is run${map.at ? ' · read at ' + new Date(map.at * 1000).toLocaleTimeString() : ''}` : 'reading the tests…'}</span>
       <span style={{ flex: 1 }} />
       {onReload && <button className="ghost-btn" onClick={onReload} title="Read the code again">↻ Rescan</button>}
     </div>

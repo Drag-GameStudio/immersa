@@ -338,12 +338,18 @@ class Robust(unittest.TestCase):
         d = T.analyze(mk({"p.py": "class Report:\n    def export_pdf_report(self):\n        pass\n", "test_r.py": "def test_r(thing):\n    thing.export_pdf_report()\n    thing.click()\n"}))
         self.assertEqual(targets(d, "test_r.py::test_r"), ["Report.export_pdf_report"])  # `click` is too common to guess
 
-    def test_cache_returns_the_same_map_until_forced(self):
+    def test_the_map_is_reused_until_a_file_changes(self):
         root = mk({"test_a.py": "def test_a():\n    pass\n"})
         first = T.get_map(root)
+        self.assertIs(T.get_map(root), first)  # nothing changed: the same map
         Path(root, "test_b.py").write_text("def test_b():\n    pass\n")
-        self.assertIs(T.get_map(root), first)
-        self.assertEqual(len(T.get_map(root, force=True)["tests"]), 2)
+        second = T.get_map(root)
+        self.assertEqual(len(second["tests"]), 2)  # a new file is picked up without a manual rescan
+        self.assertNotEqual(first["stamp"], second["stamp"])
+        Path(root, "test_b.py").write_text("def test_b():\n    pass\n\ndef test_c():\n    pass\n")
+        self.assertEqual(len(T.get_map(root)["tests"]), 3)  # an edit of an existing file too
+        before = T.get_map(root)
+        self.assertIsNot(T.get_map(root, force=True), before)  # a forced rescan always reads again
 
 
 def node_tree(map_: dict, tid: str) -> dict:
