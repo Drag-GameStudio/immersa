@@ -144,14 +144,17 @@ export function describe(snippet, ext, name) {
 
 // the steps of a test, in the order they are written: one row each, with where it is written and by which function
 export function script(map, t) {
-  const rows = []; let n = 0;
+  const rows = []; let n = 0; const stack = [];
   t.steps.forEach((s, i) => {
     if (s.ret) return;
     const to = t.sym(s.to), from = t.sym(s.from);
-    if (s.from === PRE) { rows.push({ i, n: ++n, depth: 1, kind: 'pre', verb: 'Before the test', arg: '', text: s.snippet.replace('runs before the test: ', ''), file: to && to.f, fn: 'prestart', line: 0 }); return; }
+    stack.length = Math.max(0, s.depth - 1);
+    if (s.from !== PRE) stack.push({ name: short(to), defFile: to && to.k !== 'ext' ? to.f : '', defLine: to && to.l, callFile: from && from.f, callLine: s.line, caller: short(from), snippet: s.snippet, ext: !!(to && to.k === 'ext') });
+    const path = stack.slice();
+    if (s.from === PRE) { rows.push({ i, n: ++n, path: [], depth: 1, kind: 'pre', verb: 'Before the test', arg: '', text: s.snippet.replace('runs before the test: ', ''), file: to && to.f, fn: 'prestart', line: 0 }); return; }
     const ext = to && to.k === 'ext';
     const d = describe(s.snippet, ext, to && to.q);
-    rows.push({ i, n: ++n, depth: s.depth, kind: ext ? 'act' : 'call', verb: ext ? d.verb : cap(words(to ? to.q.split(/[.:]+/).pop() : '')), arg: d.arg, text: ext ? (to && to.q) : '',
+    rows.push({ i, n: ++n, path, snippet: s.snippet, depth: s.depth, kind: ext ? 'act' : 'call', verb: ext ? d.verb : cap(words(to ? to.q.split(/[.:]+/).pop() : '')), arg: d.arg, text: ext ? (to && to.q) : '',
       file: ext ? (from && from.f) : (to && to.f), fn: ext ? short(from) : short(to), line: ext ? s.line : (to && to.l) });
   });
   const top = Math.min(...rows.filter(r => r.kind !== 'pre').map(r => r.depth)); // the test's own calls are level 1, whatever the Prestart shifted
@@ -159,34 +162,16 @@ export function script(map, t) {
   return rows;
 }
 
-// ---- the map: the same test, but one node per file (and per outside system) instead of one per function ----
-export function overview(map, t) {
-  const gid = id => { const s = t.sym(id); return id === PRE ? PRE : !s ? id : s.k === 'ext' ? 'ext:' + s.q : s.f ? 'f:' + s.f : id; };
-  const groups = new Map();
-  for (const n of t.nodes) {
-    const id = gid(n.id), g = groups.get(id) || { id, col: n.col, members: [], first: n.id, sym: null };
-    g.col = Math.min(g.col, n.col); g.members.push(n.id); groups.set(id, g);
-  }
-  const rank = [...groups.values()].sort((a, b) => a.col - b.col);
-  // a node's column = the shortest path from the test, so a file used by two layers sits after the first of them
-  const rows = new Map();
-  for (const g of rank) {
-    const s0 = t.sym(g.first);
-    const names = g.members.map(m => t.sym(m)).filter(Boolean).map(s => short(s).split('::').pop());
-    const uniq = [...new Set(names)];
-    g.uses = uniq;
-    g.sym = s0 && s0.k === 'pre' ? s0
-      : s0 && s0.k === 'ext' ? s0
-      : { ...s0, q: (s0.f || s0.q).split('/').pop(), k: s0.k === 'test' || g.members.some(m => t.sym(m)?.k === 'test') ? 'test' : s0.k, y: s0.y, uses: uniq, all: g.members };
-    const r = rows.get(g.col) || 0; g.row = r; rows.set(g.col, r + 1);
-  }
-  const nodes = rank.map(g => ({ id: g.id, first: g.first, sym: g.sym, col: g.col, row: g.row, x: 20 + g.col * COLW, y: 20 + g.row * ROWH, uses: g.uses, members: g.members }));
-  const pos = new Map(nodes.map(n => [n.id, n]));
-  const ed = new Map();
-  for (const e of t.edges) {
-    const a = gid(e.from), b = gid(e.to); if (a === b) continue;
-    const key = a + '>' + b; if (!ed.has(key)) ed.set(key, { key, from: a, to: b, n: 0 }); ed.get(key).n += e.n;
-  }
-  const maxCol = Math.max(0, ...nodes.map(n => n.col)), maxRow = Math.max(1, ...rows.values());
-  return { nodes, pos, edges: [...ed.values()], width: 40 + (maxCol + 1) * COLW, height: 40 + maxRow * ROWH, idOf: gid };
+
+// ---- the steps chain: only the actions, one after another, no jumps back into other blocks ----
+const PER = 3;
+export function chainView(map, t) {
+  const rows = script(map, t);
+  const leaves = rows.filter((r, k) => !(r.kind === 'act' && /^fixture /.test(r.snippet || '')) && (r.kind === 'pre' || !rows[k + 1] || rows[k + 1].depth <= r.depth));
+  const nodes = leaves.map((r, k) => ({ ...r, id: 'c' + r.i, k, x: 20 + (k % PER) * COLW, y: 20 + Math.floor(k / PER) * (ROWH + 36), group: r.path && r.path[0] ? r.path[0].name : '' }));
+  const edges = nodes.slice(1).map((n, k) => ({ key: nodes[k].id + '>' + n.id, from: nodes[k].id, to: n.id }));
+  const rowsN = Math.ceil(nodes.length / PER);
+  return { nodes, pos: new Map(nodes.map(n => [n.id, n])), edges, width: 40 + Math.min(nodes.length, PER) * COLW, height: 40 + rowsN * (ROWH + 36),
+    // the step being played -> the action it belongs to (the next action at or after it)
+    activeFor: cur => { const n = nodes.find(x => x.i >= cur); return n ? n.id : nodes.length ? nodes[nodes.length - 1].id : null; } };
 }

@@ -165,8 +165,8 @@ class Roles(unittest.TestCase):
         self.assertIn("PrestartDetail", jsx)
         self.assertIn("SimpleList", jsx)
         self.assertIn("tr-mode", jsx)
-        self.assertIn("FlowView", jsx)
-        self.assertIn("overview(map, t)", jsx)
+        self.assertIn("chainView(map, t)", jsx)
+        self.assertIn("ChainDetail", jsx)
         self.assertIn("const [showSelf, setShowSelf] = useState(false)", jsx)
 
 
@@ -454,28 +454,39 @@ class SimpleView(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
-class MapView(unittest.TestCase):
-    def over(self, files, tid):
+class StepsChain(unittest.TestCase):
+    def chain(self, files, tid):
         d = T.analyze(mk(files))
-        js = ("import {tree, overview} from %s;\nconst [m, id] = JSON.parse(process.argv[1]);\nconst o = overview(m, tree(m, id));\n"
-              "console.log(JSON.stringify({nodes: o.nodes.map(n => [n.id, n.col, n.uses || null]), edges: o.edges.map(e => [e.from, e.to, e.n])}));" % json.dumps((SRC / "testgraph.js").as_uri()))
+        js = ("import {tree, chainView} from %s;\nconst [m, id] = JSON.parse(process.argv[1]);\nconst c = chainView(m, tree(m, id));\n"
+              "console.log(JSON.stringify({nodes: c.nodes.map(n => ({verb: n.verb, arg: n.arg, kind: n.kind, fn: n.fn, file: n.file, line: n.line, group: n.group, path: n.path.map(p => p.name), x: n.x, y: n.y})), edges: c.edges.length}));" % json.dumps((SRC / "testgraph.js").as_uri()))
         out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([d, tid])], capture_output=True, text=True, timeout=60)
         assert out.returncode == 0, out.stderr
         return json.loads(out.stdout)
 
-    def test_functions_of_one_file_become_one_node_and_outside_systems_one_each(self):
-        files = {"pages.py": "from playwright.sync_api import sync_playwright\ndef open_menu(page):\n    page.click('m')\ndef save(page):\n    page.click('s')\n",
-                 "tests/test_p.py": "from pages import open_menu, save\nfrom playwright.sync_api import Page\ndef test_p(page: Page):\n    open_menu(page)\n    save(page)\n"}
-        o = self.over(files, "tests/test_p.py::test_p")
-        ids = [n[0] for n in o["nodes"]]
-        self.assertEqual(sorted(ids), ["ext:playwright", "f:pages.py", "f:tests/test_p.py"])
-        pages = next(n for n in o["nodes"] if n[0] == "f:pages.py")
-        self.assertEqual(sorted(pages[2]), ["open_menu", "save"])
-        self.assertIn(["f:tests/test_p.py", "f:pages.py", 2], o["edges"])  # two calls, one arrow
+    FILES = {"pages.py": "def open_menu(page):\n    page.click('menu')\ndef save(page):\n    page.click('Save')\n    page.fill('#n', 'x')\n",
+             "steps.py": "from pages import open_menu, save\ndef create(page):\n    open_menu(page)\n    save(page)\n",
+             "tests/test_p.py": "from steps import create\nfrom playwright.sync_api import Page\ndef test_p(page: Page):\n    create(page)\n    page.goto('/done')\n"}
 
-    def test_a_prestart_stays_its_own_node(self):
-        o = self.over(PRESTART, "tests/ui/test_b.py::test_b2")
-        self.assertIn("__prestart", [n[0] for n in o["nodes"]])
+    def test_only_the_actions_are_in_the_chain_in_the_order_they_happen(self):
+        c = self.chain(self.FILES, "tests/test_p.py::test_p")
+        self.assertEqual([(n["verb"], n["arg"]) for n in c["nodes"]], [("Click", "menu"), ("Click", "Save"), ("Type into", "#n"), ("Open", "/done")])
+        self.assertEqual(c["edges"], 3)  # one line from each step to the next, nothing goes back
+
+    def test_each_step_knows_where_it_is_written_and_how_the_test_gets_there(self):
+        c = self.chain(self.FILES, "tests/test_p.py::test_p")
+        save = c["nodes"][1]
+        self.assertEqual((save["file"], save["fn"], save["line"]), ("pages.py", "save", 4))
+        self.assertEqual(save["path"], ["create", "save", "playwright"])
+        self.assertEqual(save["group"], "create")
+
+    def test_the_chain_wraps_into_rows(self):
+        c = self.chain(self.FILES, "tests/test_p.py::test_p")
+        ys = sorted({n["y"] for n in c["nodes"]})
+        self.assertEqual(len(ys), 2)  # four steps, three per row
+
+    def test_a_prestart_is_the_first_step(self):
+        c = self.chain(PRESTART, "tests/ui/test_b.py::test_b2")
+        self.assertEqual(c["nodes"][0]["kind"], "pre")
 
 
 class Wiring(unittest.TestCase):

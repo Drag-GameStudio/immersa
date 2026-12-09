@@ -1,10 +1,10 @@
 // Test run: every automated test of the project and what it calls. A visual walkthrough read from the code - nothing is executed.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as C from '../core.js';
 import { useCoreEvents } from '../hooks.js';
 import { Ico } from './icons.jsx';
 import { Loader } from './ui.jsx';
-import { PRE, SIZE, chain, dirName, flows, groupTests, layerColor, overview, roleOf, script, short, tree } from '../testgraph.js';
+import { PRE, SIZE, chain, dirName, flows, groupTests, layerColor, chainView, roleOf, script, short, tree } from '../testgraph.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const where = s => (s && s.f ? `${s.f}${s.l ? ':' + s.l : ''}` : s ? s.q : '');
@@ -17,7 +17,7 @@ export function TestRunView() {
   const rkey = 'tr-roles:' + (C.state.project?.id || '');
   const [roles, setRoles] = useState(() => { try { return JSON.parse(localStorage.getItem(rkey) || '{}'); } catch { return {}; } });
   const [showSelf, setShowSelf] = useState(false);
-  const [mode, setModeS] = useState(() => { try { return ['simple', 'flow', 'map'].includes(localStorage.getItem('tr-mode')) ? localStorage.getItem('tr-mode') : 'graph'; } catch { return 'graph'; } });
+  const [mode, setModeS] = useState(() => { try { return ['simple', 'steps'].includes(localStorage.getItem('tr-mode')) ? localStorage.getItem('tr-mode') : 'graph'; } catch { return 'graph'; } });
   const setMode = m => { setModeS(m); try { localStorage.setItem('tr-mode', m); } catch { /* no storage */ } };
   const simpleRef = useRef(null);
   const setRole = (f, r) => setRoles(o => { const n = { ...o, [f]: r }; try { localStorage.setItem(rkey, JSON.stringify(n)); } catch { /* no storage */ } return n; });
@@ -31,7 +31,8 @@ export function TestRunView() {
   }, [map, roles, showSelf]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { run.current++; }, []);
   const t = useMemo(() => (map && sel ? tree(map, sel) : null), [map, sel]);
-  const ov = useMemo(() => (t && t.nodes.length ? overview(map, t) : null), [t, map]);
+  const ch = useMemo(() => (t && t.nodes.length ? chainView(map, t) : null), [t, map]);
+  const [cn, setCn] = useState(null);
   const noCases = !!map && !map.tests.some(x => roleOf(x, roles) === 'case');
   const keep = x => showSelf || noCases || roleOf(x, roles) === 'case';
   const groups = useMemo(() => (map ? groupTests(map.tests, q, keep) : []), [map, q, roles, showSelf]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -66,7 +67,7 @@ export function TestRunView() {
   }, [cur]);
   useEffect(() => { // the canvas follows the running step
     const el = canvasRef.current, tr = t; if (!el || !tr || cur < 0) return;
-    const vw = mode === 'map' && ov ? ov : tr, s = tr.steps[cur], n = s && vw.pos.get(vw.idOf ? vw.idOf(s.to) : s.to); if (!n) return;
+    const s = tr.steps[cur], n = mode === 'steps' && ch ? ch.pos.get(ch.activeFor(cur)) : s && tr.pos.get(s.to); if (!n) return;
     const outX = n.x < el.scrollLeft + 10 || n.x + SIZE.NW > el.scrollLeft + el.clientWidth - 10;
     const outY = n.y < el.scrollTop + 10 || n.y + SIZE.NH > el.scrollTop + el.clientHeight - 10;
     if (outX || outY) el.scrollTo({ left: outX ? Math.max(0, n.x - 150) : el.scrollLeft, top: outY ? Math.max(0, n.y - el.clientHeight / 2) : el.scrollTop, behavior: 'smooth' }); // only when the step leaves the view
@@ -78,13 +79,15 @@ export function TestRunView() {
 
   if (!map) return <div className="wview truns"><Header /><Loader text="Reading the tests (nothing is run)" /></div>;
   const visible = groups.flatMap(g => g.items);
-  const view = mode === 'map' && ov ? ov : t, idOf = view && view.idOf ? view.idOf : x => x;
+  const chainMode = mode === 'steps' && !!ch, view = chainMode ? ch : t, activeId = chainMode && cur >= 0 ? ch.activeFor(cur) : null;
+  const idOf = x => x;
   const step = t && cur >= 0 ? t.steps[cur] : null;
   const lit = new Set(), litEdges = new Set();
-  if (t && cur >= 0) for (let i = 0; i <= cur; i++) { const s = t.steps[i]; if (!s.ret) { lit.add(idOf(s.from)); lit.add(idOf(s.to)); litEdges.add(idOf(s.from) + '>' + idOf(s.to)); } }
-  const nowId = step ? idOf(step.to) : null;
+  if (t && cur >= 0) for (let i = 0; i <= cur; i++) { const s = t.steps[i]; if (!s.ret) { lit.add(s.from); lit.add(s.to); litEdges.add(s.from + '>' + s.to); } }
+  const nowId = chainMode ? activeId : step ? step.to : null;
+  if (chainMode && cur >= 0) { lit.clear(); litEdges.clear(); const ai = ch.nodes.findIndex(x => x.id === activeId); ch.nodes.forEach((x, k) => { if (k <= ai) lit.add(x.id); if (k > 0 && k <= ai) litEdges.add(ch.nodes[k - 1].id + '>' + x.id); }); }
   const ctr = id => { const n = view.pos.get(id); return n ? [n.x + SIZE.NW / 2, n.y + SIZE.NH / 2] : [0, 0]; };
-  const [px, py] = view && view.nodes.length ? ctr(nowId || idOf(sel)) : [0, 0];
+  const [px, py] = view && view.nodes.length ? ctr(nowId || (chainMode ? view.nodes[0].id : sel)) : [0, 0];
   return (
     <div className="wview truns">
       <Header map={map} nCase={nCase} nSelf={nSelf} onReload={() => C.loadTestmap(true)} />
@@ -127,10 +130,9 @@ export function TestRunView() {
               <div className="tr-bar">
                 <div><b>{test.name}</b><small className="muted"> {test.f}:{test.l}</small>{test.why && <small className="tr-why"> · {roleOf(test, roles) === 'self' ? 'program test' : 'product test'}: {test.why}</small>}</div>
                 <span style={{ flex: 1 }} />
-                <div className="seg mini" title="Graph: every call as a node. Map: a few nodes, one per file.  Flow: a simple top-to-bottom scheme of the steps. List: the same steps as plain lines.">
+                <div className="seg mini" title="Graph: every call as a node. Steps: only the actions of the test, one after another. List: the same steps as plain lines.">
                   <button className={mode === 'graph' ? 'on' : ''} onClick={() => setMode('graph')}>Graph</button>
-                  <button className={mode === 'map' ? 'on' : ''} onClick={() => setMode('map')}>Map</button>
-                  <button className={mode === 'flow' ? 'on' : ''} onClick={() => setMode('flow')}>Flow</button>
+                  <button className={mode === 'steps' ? 'on' : ''} onClick={() => setMode('steps')}>Steps</button>
                   <button className={mode === 'simple' ? 'on' : ''} onClick={() => setMode('simple')}>List</button>
                 </div>
                 <label className="small muted">Speed <select value={speed} onChange={e => setSpeed(+e.target.value)}><option value={0.5}>0.5×</option><option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option></select></label>
@@ -138,27 +140,32 @@ export function TestRunView() {
                 <button className="primary-btn" onClick={() => (playing ? stop() : playOne())}><Ico n={playing ? 'stop' : 'play'} size={13} /> {playing ? 'Stop' : 'Play this test'}</button>
               </div>
             )}
-            {(mode === 'simple' || mode === 'flow') && t && (
+            {(mode === 'simple') && t && (
               <div className="tr-canvas tr-simple" ref={simpleRef}>
-                {mode === 'flow'
-                  ? <FlowView rows={script(map, t)} cur={cur} onJump={i => { stop(); setCur(i); }} onOpen={openCode} />
-                  : <SimpleList rows={script(map, t)} cur={cur} onJump={i => { stop(); setCur(i); }} onOpen={openCode} />}
+                <SimpleList rows={script(map, t)} cur={cur} onJump={i => { stop(); setCur(i); }} onOpen={openCode} />
                 {t.truncated && <p className="muted small" style={{ padding: '0 20px 12px' }}>The test is long: only the first {t.steps.length / 2 | 0} steps are listed.</p>}
               </div>
             )}
-            <div className="tr-canvas" ref={canvasRef} style={mode === 'simple' || mode === 'flow' ? { display: 'none' } : undefined}>
+            <div className="tr-canvas" ref={canvasRef} style={mode === 'simple' ? { display: 'none' } : undefined}>
               {view && view.nodes.length > 0 && (
                 <svg width={Math.max(view.width, 600)} height={Math.max(view.height, 120)}>
                   {view.edges.map(e => {
                     const a = view.pos.get(e.from), b = view.pos.get(e.to); if (!a || !b) return null;
                     const x1 = a.x + SIZE.NW, y1 = a.y + SIZE.NH / 2, x2 = b.x, y2 = b.y + SIZE.NH / 2, mx = (x1 + x2) / 2;
                     const on = litEdges.has(e.key);
-                    return <path key={e.key} className={'tr-edge' + (on ? ' on' : '')} d={x2 > x1 ? `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}` : `M${x1},${y1} C${x1 + 60},${y1 - 40} ${x2 - 60},${y2 - 40} ${x2},${y2}`} />;
+                    return <path key={e.key} className={'tr-edge' + (on ? ' on' : '')} d={chainMode && b.y > a.y ? `M${a.x + SIZE.NW / 2},${a.y + SIZE.NH} C${a.x + SIZE.NW / 2},${a.y + SIZE.NH + 34} ${b.x + SIZE.NW / 2},${b.y - 34} ${b.x + SIZE.NW / 2},${b.y}` : x2 > x1 ? `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}` : `M${x1},${y1} C${x1 + 60},${y1 - 40} ${x2 - 60},${y2 - 40} ${x2},${y2}`} />;
                   })}
-                  {view.nodes.map(n => (
-                    <g key={n.id} className={'tr-node' + (n.sym.k === 'pre' ? ' pre' : '') + (lit.has(n.id) || n.id === idOf(sel) ? ' lit' : '') + (n.id === nowId ? ' now' : '') + (node === n.id ? ' pick' : '')} transform={`translate(${n.x},${n.y})`}
-                      onClick={() => { setNode(n.first || n.id); setSide('node'); }}>
-                      <title>{n.sym.k === 'pre' ? 'Shared by the tests: ' + n.sym.items.map(i => short(map.syms[i.id])).join(', ') : n.uses ? where(n.sym).split(':')[0] + '\nused: ' + n.uses.join(', ') : where(n.sym)}</title>
+                  {view.nodes.map(n => chainMode ? (
+                    <g key={n.id} className={'tr-node ' + n.kind + (lit.has(n.id) ? ' lit' : '') + (n.id === nowId ? ' now' : '') + (cn && cn.id === n.id ? ' pick' : '')} transform={`translate(${n.x},${n.y})`} onClick={() => { setCn(n); setSide('node'); }}>
+                      <title>{`${n.verb}${n.arg ? ' «' + n.arg + '»' : ''}\n${n.file || ''}${n.line ? ':' + n.line : ''} · ${n.fn}`}</title>
+                      <rect width={SIZE.NW} height={SIZE.NH} rx="9" style={{ '--lc': n.kind === 'act' ? '#3fb950' : n.kind === 'pre' ? '#e3b341' : '#58a6ff' }} />
+                      <text x="10" y="16" className="t1">{(n.verb + (n.arg ? ' «' + n.arg + '»' : '')).slice(0, 27)}</text>
+                      <text x="10" y="30" className="t2">{(n.kind === 'pre' ? n.text : n.fn).slice(0, 34)}</text>
+                    </g>
+                  ) : (
+                    <g key={n.id} className={'tr-node' + (n.sym.k === 'pre' ? ' pre' : '') + (lit.has(n.id) || (!chainMode && n.id === sel) ? ' lit' : '') + (chainMode ? ' ' + n.kind : '') + (n.id === nowId ? ' now' : '') + (node === n.id ? ' pick' : '')} transform={`translate(${n.x},${n.y})`}
+                      onClick={() => { if (chainMode) setCn(n); else setNode(n.id); setSide('node'); }}>
+                      <title>{n.sym.k === 'pre' ? 'Shared by the tests: ' + n.sym.items.map(i => short(map.syms[i.id])).join(', ') : where(n.sym)}</title>
                       {n.sym.k === 'pre' && <rect className="stack" x="6" y="-6" width={SIZE.NW} height={SIZE.NH} rx="9" style={{ '--lc': layerColor(n.sym) }} />}
                       <rect width={SIZE.NW} height={SIZE.NH} rx="9" style={{ '--lc': layerColor(n.sym) }} />
                       <text x="10" y="16" className="t1">{short(n.sym).slice(0, 27)}</text>
@@ -176,12 +183,13 @@ export function TestRunView() {
           <div className="tr-side">
             <div className="seg mini">
               <button className={side === 'steps' ? 'on' : ''} onClick={() => setSide('steps')}>Steps</button>
-              <button className={side === 'node' ? 'on' : ''} onClick={() => setSide('node')} disabled={!node}>Details</button>
+              <button className={side === 'node' ? 'on' : ''} onClick={() => setSide('node')} disabled={!(chainMode ? cn : node)}>Details</button>
               <button className={side === 'cov' ? 'on' : ''} onClick={() => setSide('cov')}>Coverage</button>
             </div>
             <div className="tr-sidebody" ref={logRef}>
               {side === 'steps' && t && <Steps t={t} map={map} cur={cur} onJump={i => { stop(); setCur(i); }} />}
-              {side === 'node' && node && (node === PRE ? <PrestartDetail map={map} t={t} onOpen={openCode} /> : <Detail map={map} id={node} onOpen={openCode} />)}
+              {side === 'node' && chainMode && cn && <ChainDetail r={cn} onOpen={openCode} />}
+              {side === 'node' && !chainMode && node && (node === PRE ? <PrestartDetail map={map} t={t} onOpen={openCode} /> : <Detail map={map} id={node} onOpen={openCode} />)}
               {side === 'cov' && <Coverage map={map} onOpen={openCode} />}
             </div>
           </div>
@@ -208,47 +216,25 @@ function SimpleList({ rows, cur, onJump, onOpen }) {
   );
 }
 
-// the simple scheme: one card per top-level step, arrows between them, the actions of a step listed inside it
-function FlowView({ rows, cur, onJump, onOpen }) {
-  const box = useRef(null), [dot, setDot] = useState(null);
-  const cards = [];
-  rows.forEach(r => { if (r.depth <= 1 || !cards.length) cards.push({ head: r, kids: [] }); else cards[cards.length - 1].kids.push(r); });
-  useLayoutEffect(() => {
-    const el = box.current?.querySelector('.fl-line.on, .fl-head.on'), b = box.current;
-    if (!el || !b || cur < 0) { setDot(null); return; }
-    setDot(el.getBoundingClientRect().top - b.getBoundingClientRect().top + el.getBoundingClientRect().height / 2);
-  }, [cur, rows]);
-  if (!rows.length) return <p className="muted" style={{ padding: 20 }}>This test calls nothing that Immersa could follow.</p>;
-  const sent = r => <><b>{r.verb}</b>{r.arg && <span className="tr-arg"> «{r.arg}»</span>}{r.text && <span className="muted">{r.kind === 'pre' ? ' ' : ' · '}{r.text}</span>}</>;
-  const via = r => r.kind !== 'pre' && <div className="tr-via muted"><a onClick={e => { e.stopPropagation(); onOpen(r.file); }}>{r.file}{r.line ? ':' + r.line : ''}</a> · <code>{r.fn}</code></div>;
+function ChainDetail({ r, onOpen }) {
   return (
-    <div className="tr-flow" ref={box}>
-      {dot != null && <i className="fl-dot" style={{ top: dot }} />}
-      <div className="fl-start">Test starts</div>
-      {cards.map((c, k) => {
-        const active = c.head.i === cur || c.kids.some(x => x.i === cur), past = !active && c.kids.concat(c.head).every(x => x.i < cur);
-        return (
-          <div key={c.head.i}>
-            <div className="fl-arrow" />
-            <div className={'fl-card ' + c.head.kind + (active ? ' active' : '') + (past ? ' past' : '')}>
-              <div className={'fl-head' + (c.head.i === cur ? ' on' : '')} onClick={() => onJump(c.head.i)}>
-                <span className="n">{k + 1}</span>
-                <div><div className="tr-sent">{sent(c.head)}</div>{via(c.head)}</div>
-              </div>
-              {c.kids.length > 0 && (
-                <div className="fl-kids">
-                  {c.kids.map(r => (
-                    <div key={r.i} className={'fl-line ' + r.kind + (r.i === cur ? ' on' : '') + (r.i < cur ? ' past' : '')} style={{ paddingLeft: Math.min(r.depth - 2, 4) * 14 }} onClick={() => onJump(r.i)}>
-                      <div className="tr-sent">{r.kind === 'act' ? '→ ' : '· '}{sent(r)}</div>{via(r)}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        );
-      })}
-      <div className="fl-arrow" /><div className="fl-start end">Test ends</div>
+    <div className="tr-detail">
+      <h4>{r.verb}{r.arg && <span className="tr-arg"> «{r.arg}»</span>}</h4>
+      {r.kind === 'pre'
+        ? <p className="muted small">What runs before the test: {r.text}.</p>
+        : <>
+          <div className="tr-dsec">Where it is written</div>
+          <div className="tr-via"><a onClick={() => onOpen(r.callFile || r.file)}>{r.callFile || r.file}{r.callLine ? ':' + r.callLine : ''}</a> · <code>{r.kind === 'act' ? r.fn : r.path.length ? r.path[r.path.length - 1].caller : r.fn}</code></div>
+          {r.snippet && <pre className="tr-code">{r.snippet}</pre>}
+          <div className="tr-dsec">{r.kind === 'act' ? 'Where it goes' : 'Where the logic is'}</div>
+          {r.kind === 'act'
+            ? <p className="small">Outside the project: <b>{r.text}</b>. The call is made from <code>{r.fn}</code>.</p>
+            : <div className="tr-via"><a onClick={() => onOpen(r.file)}>{r.file}{r.line ? ':' + r.line : ''}</a> · <code>{r.fn}</code></div>}
+          {r.path.length > 1 && <>
+            <div className="tr-dsec">How the test gets here</div>
+            <ol className="tr-path">{r.path.map((p, k) => <li key={k} style={{ paddingLeft: k * 12 }}><b>{p.name}</b><small className="muted"> {p.callFile}{p.callLine ? ':' + p.callLine : ''}</small></li>)}</ol>
+          </>}
+        </>}
     </div>
   );
 }
