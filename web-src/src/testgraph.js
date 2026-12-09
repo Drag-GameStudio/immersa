@@ -154,5 +154,7 @@ export function script(map, t) {
     rows.push({ i, n: ++n, depth: s.depth, kind: ext ? 'act' : 'call', verb: ext ? d.verb : cap(words(to ? to.q.split(/[.:]+/).pop() : '')), arg: d.arg, text: ext ? (to && to.q) : '',
       file: ext ? (from && from.f) : (to && to.f), fn: ext ? short(from) : short(to), line: ext ? s.line : (to && to.l) });
   });
+  const top = Math.min(...rows.filter(r => r.kind !== 'pre').map(r => r.depth)); // the test's own calls are level 1, whatever the Prestart shifted
+  if (Number.isFinite(top)) rows.forEach(r => { if (r.kind !== 'pre') r.depth -= top - 1; });
   return rows;
 }

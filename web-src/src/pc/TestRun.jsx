@@ -1,5 +1,5 @@
 // Test run: every automated test of the project and what it calls. A visual walkthrough read from the code - nothing is executed.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as C from '../core.js';
 import { useCoreEvents } from '../hooks.js';
 import { Ico } from './icons.jsx';
@@ -17,7 +17,7 @@ export function TestRunView() {
   const rkey = 'tr-roles:' + (C.state.project?.id || '');
   const [roles, setRoles] = useState(() => { try { return JSON.parse(localStorage.getItem(rkey) || '{}'); } catch { return {}; } });
   const [showSelf, setShowSelf] = useState(false);
-  const [mode, setModeS] = useState(() => { try { return localStorage.getItem('tr-mode') === 'simple' ? 'simple' : 'graph'; } catch { return 'graph'; } });
+  const [mode, setModeS] = useState(() => { try { return ['simple', 'flow'].includes(localStorage.getItem('tr-mode')) ? localStorage.getItem('tr-mode') : 'graph'; } catch { return 'graph'; } });
   const setMode = m => { setModeS(m); try { localStorage.setItem('tr-mode', m); } catch { /* no storage */ } };
   const simpleRef = useRef(null);
   const setRole = (f, r) => setRoles(o => { const n = { ...o, [f]: r }; try { localStorage.setItem(rkey, JSON.stringify(n)); } catch { /* no storage */ } return n; });
@@ -125,22 +125,25 @@ export function TestRunView() {
               <div className="tr-bar">
                 <div><b>{test.name}</b><small className="muted"> {test.f}:{test.l}</small>{test.why && <small className="tr-why"> · {roleOf(test, roles) === 'self' ? 'program test' : 'product test'}: {test.why}</small>}</div>
                 <span style={{ flex: 1 }} />
-                <div className="seg mini" title="Graph: nodes and arrows. Simple: the test as a list of plain steps.">
+                <div className="seg mini" title="Graph: every call as a node. Flow: a simple top-to-bottom scheme of the steps. List: the same steps as plain lines.">
                   <button className={mode === 'graph' ? 'on' : ''} onClick={() => setMode('graph')}>Graph</button>
-                  <button className={mode === 'simple' ? 'on' : ''} onClick={() => setMode('simple')}>Simple</button>
+                  <button className={mode === 'flow' ? 'on' : ''} onClick={() => setMode('flow')}>Flow</button>
+                  <button className={mode === 'simple' ? 'on' : ''} onClick={() => setMode('simple')}>List</button>
                 </div>
                 <label className="small muted">Speed <select value={speed} onChange={e => setSpeed(+e.target.value)}><option value={0.5}>0.5×</option><option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option></select></label>
                 <button className="ghost-btn" onClick={() => openCode(test.f)}>Open in Code</button>
                 <button className="primary-btn" onClick={() => (playing ? stop() : playOne())}><Ico n={playing ? 'stop' : 'play'} size={13} /> {playing ? 'Stop' : 'Play this test'}</button>
               </div>
             )}
-            {mode === 'simple' && t && (
+            {mode !== 'graph' && t && (
               <div className="tr-canvas tr-simple" ref={simpleRef}>
-                <SimpleList rows={script(map, t)} cur={cur} onJump={i => { stop(); setCur(i); }} onOpen={openCode} />
+                {mode === 'flow'
+                  ? <FlowView rows={script(map, t)} cur={cur} onJump={i => { stop(); setCur(i); }} onOpen={openCode} />
+                  : <SimpleList rows={script(map, t)} cur={cur} onJump={i => { stop(); setCur(i); }} onOpen={openCode} />}
                 {t.truncated && <p className="muted small" style={{ padding: '0 20px 12px' }}>The test is long: only the first {t.steps.length / 2 | 0} steps are listed.</p>}
               </div>
             )}
-            <div className="tr-canvas" ref={canvasRef} style={mode === 'simple' ? { display: 'none' } : undefined}>
+            <div className="tr-canvas" ref={canvasRef} style={mode !== 'graph' ? { display: 'none' } : undefined}>
               {t && t.nodes.length > 0 && (
                 <svg width={Math.max(t.width, 600)} height={Math.max(t.height, 120)}>
                   {t.edges.map(e => {
@@ -199,6 +202,51 @@ function SimpleList({ rows, cur, onJump, onOpen }) {
         </li>
       ))}
     </ol>
+  );
+}
+
+// the simple scheme: one card per top-level step, arrows between them, the actions of a step listed inside it
+function FlowView({ rows, cur, onJump, onOpen }) {
+  const box = useRef(null), [dot, setDot] = useState(null);
+  const cards = [];
+  rows.forEach(r => { if (r.depth <= 1 || !cards.length) cards.push({ head: r, kids: [] }); else cards[cards.length - 1].kids.push(r); });
+  useLayoutEffect(() => {
+    const el = box.current?.querySelector('.fl-line.on, .fl-head.on'), b = box.current;
+    if (!el || !b || cur < 0) { setDot(null); return; }
+    setDot(el.getBoundingClientRect().top - b.getBoundingClientRect().top + el.getBoundingClientRect().height / 2);
+  }, [cur, rows]);
+  if (!rows.length) return <p className="muted" style={{ padding: 20 }}>This test calls nothing that Immersa could follow.</p>;
+  const sent = r => <><b>{r.verb}</b>{r.arg && <span className="tr-arg"> «{r.arg}»</span>}{r.text && <span className="muted">{r.kind === 'pre' ? ' ' : ' · '}{r.text}</span>}</>;
+  const via = r => r.kind !== 'pre' && <div className="tr-via muted"><a onClick={e => { e.stopPropagation(); onOpen(r.file); }}>{r.file}{r.line ? ':' + r.line : ''}</a> · <code>{r.fn}</code></div>;
+  return (
+    <div className="tr-flow" ref={box}>
+      {dot != null && <i className="fl-dot" style={{ top: dot }} />}
+      <div className="fl-start">Test starts</div>
+      {cards.map((c, k) => {
+        const active = c.head.i === cur || c.kids.some(x => x.i === cur), past = !active && c.kids.concat(c.head).every(x => x.i < cur);
+        return (
+          <div key={c.head.i}>
+            <div className="fl-arrow" />
+            <div className={'fl-card ' + c.head.kind + (active ? ' active' : '') + (past ? ' past' : '')}>
+              <div className={'fl-head' + (c.head.i === cur ? ' on' : '')} onClick={() => onJump(c.head.i)}>
+                <span className="n">{k + 1}</span>
+                <div><div className="tr-sent">{sent(c.head)}</div>{via(c.head)}</div>
+              </div>
+              {c.kids.length > 0 && (
+                <div className="fl-kids">
+                  {c.kids.map(r => (
+                    <div key={r.i} className={'fl-line ' + r.kind + (r.i === cur ? ' on' : '') + (r.i < cur ? ' past' : '')} style={{ paddingLeft: Math.min(r.depth - 2, 4) * 14 }} onClick={() => onJump(r.i)}>
+                      <div className="tr-sent">{r.kind === 'act' ? '→ ' : '· '}{sent(r)}</div>{via(r)}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })}
+      <div className="fl-arrow" /><div className="fl-start end">Test ends</div>
+    </div>
   );
 }
 

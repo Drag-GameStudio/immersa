@@ -405,3 +405,25 @@ button:active:not(:disabled) { transform: scale(.96); }
 .truns .tr-via { font-size: 11.5px; margin-top: 2px; overflow-wrap: anywhere; }
 .truns .tr-via a { color: #8fb4ff; cursor: pointer; text-decoration: underline dotted; }
 .truns .tr-via code { font: 11.5px ui-monospace, Consolas, monospace; color: #9fb0c8; }
+
+.truns .tr-flow { position: relative; max-width: 620px; margin: 6px auto; padding: 8px 0 24px; display: flex; flex-direction: column; align-items: stretch; }
+.truns .fl-start { align-self: center; padding: 4px 16px; border-radius: 999px; background: #162235; color: #9fb0c8; font-size: 12px; }
+.truns .fl-start.end { background: #12301f; color: #7ee787; }
+.truns .fl-arrow { height: 22px; margin: 0 auto; width: 2px; background: #2b3b52; position: relative; }
+.truns .fl-arrow::after { content: ''; position: absolute; left: -4px; bottom: -1px; border: 5px solid transparent; border-top: 7px solid #2b3b52; border-bottom: 0; }
+.truns .fl-card { border: 1px solid #22324a; border-radius: 12px; background: #0f1826; opacity: .65; transition: opacity .25s, box-shadow .25s, border-color .25s; overflow: hidden; }
+.truns .fl-card.past { opacity: .9; }
+.truns .fl-card.active { opacity: 1; border-color: #3fb950; box-shadow: 0 0 0 1px #3fb95055, 0 0 18px #3fb95022; }
+.truns .fl-card.pre { border-style: dashed; border-color: #e3b34188; }
+.truns .fl-card.act { border-color: #2d6a3f; }
+.truns .fl-head { display: flex; gap: 10px; padding: 10px 12px; cursor: pointer; }
+.truns .fl-head .n { color: #6e7f99; font: 11px ui-monospace, monospace; min-width: 18px; padding-top: 3px; text-align: right; }
+.truns .fl-head.on { background: #13233a; }
+.truns .fl-card.act .tr-sent b { color: #7ee787; }
+.truns .fl-card.pre .tr-sent b { color: #e3b341; }
+.truns .fl-kids { border-top: 1px solid #1b2a40; padding: 4px 8px 8px 40px; background: #0b121d; }
+.truns .fl-line { padding: 4px 6px; border-radius: 7px; cursor: pointer; opacity: .6; }
+.truns .fl-line.past { opacity: .9; }
+.truns .fl-line.on { opacity: 1; background: #13233a; }
+.truns .fl-line.act .tr-sent b { color: #7ee787; }
+.truns .fl-dot { position: absolute; left: -22px; width: 14px; height: 14px; margin-top: -7px; border-radius: 50%; background: #3fb950; box-shadow: 0 0 12px #3fb950; transition: top .45s ease; pointer-events: none; }

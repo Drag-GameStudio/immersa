@@ -165,6 +165,7 @@ class Roles(unittest.TestCase):
         self.assertIn("PrestartDetail", jsx)
         self.assertIn("SimpleList", jsx)
         self.assertIn("tr-mode", jsx)
+        self.assertIn("FlowView", jsx)
         self.assertIn("const [showSelf, setShowSelf] = useState(false)", jsx)
 
 
@@ -439,6 +440,11 @@ class SimpleView(unittest.TestCase):
         self.assertEqual((click["file"], click["fn"], click["line"]), ("pages.py", "Main.save", 5))
         call = next(r for r in rows if r["kind"] == "call" and r["fn"] == "Main.save")
         self.assertEqual((call["verb"], call["file"]), ("Save", "pages.py"))
+
+    def test_the_tests_own_calls_are_level_one_even_with_a_prestart(self):
+        rows = node_script(T.analyze(mk(PRESTART)), "tests/ui/test_b.py::test_b2")
+        self.assertEqual(rows[0]["kind"], "pre")
+        self.assertEqual(min(r["depth"] for r in rows if r["kind"] != "pre"), 1)
 
     def test_unknown_methods_are_turned_into_words_and_rows_are_numbered_in_order(self):
         from_js = node_script({"tests": [], "syms": {"t": {"f": "a.py", "q": "t", "l": 1, "k": "test", "y": "a.py"}, "e": {"f": "", "q": "oracledb", "l": 0, "k": "ext", "y": ""}},
