@@ -25,7 +25,7 @@ KINDS: dict[str, dict] = {
     "lib": {"title": "Library / package", "web": False, "hint": "code other programs import: public API, no entry point of its own"},
     "worker": {"title": "Worker / pipeline", "web": False, "hint": "takes jobs from a queue, a stream or files and processes them"},
     "ml": {"title": "ML / data science", "web": False, "hint": "data in, trained model or analysis out; notebooks and training scripts"},
-    "tests": {"title": "Autotests", "web": False, "hint": "automated tests for another system (UI / API / load / e2e): show suites, test cases, fixtures and helpers, the system under test as an external card, and reports as output"},
+    "tests": {"title": "Autotests", "web": False, "hint": "automated tests for another system (UI / API / load / e2e): show suites, test cases, fixtures and helpers, the system under test as an external card, and reports as output. Link every suite to what it exercises with a call link whose label says what is checked; the Test run tab walks these links"},
     "app": {"title": "Desktop, mobile or game", "web": False, "hint": "has its own window or screen and an event loop"},
     "other": {"title": "Other", "web": False, "hint": "anything else"},
 }

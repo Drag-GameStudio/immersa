@@ -1,4 +1,5 @@
 // Общее ядро для VR и ПК: API, PIN, живой поток (SSE), проекты, симуляция, запись голоса.
+import * as AT from './autotest.js';
 
 export const COLORS = { platform: '#a371f7', frontend: '#58a6ff', backend: '#3fb950', database: '#d29922', engine: '#f778ba',
   ai: '#ff7b72', auth: '#79c0ff', hosting: '#56d4dd', tools: '#8b949e', assets: '#e3b341', other: '#6e7681',
@@ -48,6 +49,8 @@ export const KINDS = { web: 'Web app / API', bot: 'Bot', script: 'Script or job'
   ml: 'ML / data science', tests: 'Autotests', app: 'Desktop, mobile or game', other: 'Other' };
 const WEB_ONLY = ['devops', 'servers', 'optimize'];
 export const projectKind = () => state.project?.kind || '';
+export const isTests = () => projectKind() === 'tests';
+export const testRun = () => AT.scenarios(board());
 export const isWeb = () => { const k = projectKind(); return !k || k === 'web'; };
 export const visibleWorlds = () => WORLDS.filter(w => isWeb() || !WEB_ONLY.includes(w.id));
 export function setKind(k) { // the person corrects the guess: it is saved in the board and wins over any later guess

@@ -199,7 +199,7 @@ export default function Graph({ fitRef }) {
     const spawn = (path, o = {}) => {
       path = (path || []).filter(id => C.cardById(id));
       if (path.length < 2) return null;
-      const p = { path, hop: 0, t: 0, dur: o.dur || 450, fail: o.fail ?? -1, color: o.color || '#3fb950', r: o.r || 5, trace: !!o.trace, lat: o.lat || 0 };
+      const p = { path, hop: 0, t: 0, dur: o.dur || 450, fail: o.fail ?? -1, color: o.color || '#3fb950', r: o.r || 5, trace: !!o.trace, lat: o.lat || 0, linger: o.linger ?? 2500, onDone: o.onDone };
       S.packets.push(p); return p;
     };
     S.spawn = spawn;
@@ -234,7 +234,7 @@ export default function Graph({ fitRef }) {
           if (p.hop === p.fail) { C.sim.failed++; S.packets.splice(i, 1); continue; }
           if (p.hop >= p.path.length - 1) {
             if (!p.trace) { C.sim.served++; C.sim.lats.push(p.lat); if (C.sim.lats.length > 400) C.sim.lats.shift(); }
-            else setTimeout(() => setTrace(null), 2500);
+            else { const d = p.onDone, lg = p.linger; setTimeout(() => { setTrace(null); d && d(); }, lg); }
             S.packets.splice(i, 1); continue;
           }
         }
@@ -258,6 +258,12 @@ export default function Graph({ fitRef }) {
     const e = C.board().endpoints[i]; if (!e) return;
     const p = sim.current.spawn?.(e.flow, { color: '#ffffff', r: 8, dur: 1100, trace: true });
     if (p) setTrace({ i, path: p.path, e, hop: 0 });
+  }), [setTrace]);
+
+  // visual run of an autotest scenario: the same animation, nothing is executed
+  useEffect(() => C.on('traceScenario', ({ s, onDone, linger }) => {
+    const p = sim.current.spawn?.(s.path, { color: '#3fb950', r: 8, dur: 750, trace: true, linger: linger ?? 1800, onDone });
+    if (p) setTrace({ i: -1, test: s, path: p.path, hop: 0 }); else onDone && onDone();
   }), [setTrace]);
 
   const onPath = trace ? new Set(trace.path) : null;
@@ -287,6 +293,20 @@ export default function Graph({ fitRef }) {
 
 function TraceBar({ trace }) {
   const { e, path, hop } = trace, done = hop >= path.length - 1;
+  if (trace.test) {
+    const t = trace.test;
+    return (
+      <div id="trace" className="on">
+        <b style={{ color: '#3fb950' }}>TEST</b> {C.cardName(t.suite)} <span className="muted">→ {C.cardName(t.target)}</span> <span className="muted">· visual walkthrough, nothing is executed</span><br />
+        {path.map((id, k) => (
+          <span key={k}>{k > 0 && ' → '}<span style={{ opacity: k <= hop ? 1 : 0.4, fontWeight: k === hop ? 700 : 400, color: k === hop ? '#58a6ff' : undefined }}>{C.cardName(id)}</span></span>
+        ))}
+        <br />
+        {done ? <span style={{ color: '#3fb950' }}>the suite reaches {C.cardName(t.target)} in {path.length - 1} steps</span>
+          : <span className="muted">{C.cardName(path[hop])} → {C.cardName(path[hop + 1])}: {t.via[hop] || C.linkLabel(path[hop], path[hop + 1])}</span>}
+      </div>
+    );
+  }
   return (
     <div id="trace" className="on">
       <b style={{ color: C.METHOD_COLORS[e.method] || '#fff' }}>{e.method}</b> <code>{e.path}</code> {e.auth ? '· auth' : ''} — {e.desc}<br />
