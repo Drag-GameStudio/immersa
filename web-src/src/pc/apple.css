@@ -709,3 +709,13 @@ html, body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent
 .kind-chip { appearance: none; -webkit-appearance: none; border: 1px solid var(--line, rgba(255,255,255,.14)); background: var(--fill); color: var(--text-2, var(--text)); border-radius: 99px; padding: 5px 12px; font: 500 12px var(--font); max-width: 200px; cursor: default; }
 .kind-chip:hover { color: var(--text); }
 .kind-chip:focus-visible { outline: 2px solid rgba(10, 132, 255, .85); outline-offset: 2px; }
+
+/* ---------- import: what is it? ---------- */
+.kind-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; max-height: 340px; overflow: auto; padding: 2px; }
+.kp { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: var(--r-sm, 10px); border: 1px solid var(--line, rgba(255,255,255,.12)); background: var(--fill); cursor: default; }
+.kp:first-child { grid-column: 1 / -1; }
+.kp input { margin-top: 3px; accent-color: #0a84ff; }
+.kp b { display: block; font: 600 13px var(--font); color: var(--text); }
+.kp small { display: block; margin-top: 2px; font: 400 12px var(--font); color: var(--muted, #8b949e); }
+.kp.on { border-color: rgba(10, 132, 255, .8); background: rgba(10, 132, 255, .12); }
+.kp:has(input:focus-visible) { outline: 2px solid rgba(10, 132, 255, .85); outline-offset: 2px; }

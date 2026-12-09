@@ -200,6 +200,10 @@ def exec_prompt(p: dict, plan: dict) -> str:
 def kind_hint(p: dict) -> str:
     """A guess of what kind of code the folder is (shared/kinds.py), for the AI to confirm - it may be any code, not only a web app."""
     from shared import kinds as KD
+    chosen = KD.valid((p.get("board") or {}).get("kind")) if (p.get("board") or {}).get("kindBy") == "user" else ""
+    if chosen:  # the person said what it is
+        extra = "" if KD.KINDS[chosen]["web"] else " It is not a web app: describe its real entry points, modules, data and external services, and leave endpoints and setups empty."
+        return f"The user says this project is: {KD.KINDS[chosen]['title']}. Use `\"kind\": \"{chosen}\"` and build the architecture for that kind of code.{extra}\n"
     try:
         k, why = KD.detect(p.get("workDir") or "")
     except OSError:

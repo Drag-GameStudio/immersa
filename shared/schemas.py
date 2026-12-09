@@ -179,7 +179,9 @@ def normalize_board(b: dict | None) -> dict:
     warnings.sort(key=lambda w: SEVS.index(w["severity"]))
 
     from .kinds import valid as _valid_kind
-    return {"title": str(b.get("title") or ""), "summary": str(b.get("summary") or ""), "kind": _valid_kind(b.get("kind")), "cards": cards, "links": links,
+    kind = _valid_kind(b.get("kind"))
+    return {"title": str(b.get("title") or ""), "summary": str(b.get("summary") or ""), "kind": kind, "kindBy": ("user" if b.get("kindBy") == "user" else "ai") if kind else "",
+            "cards": cards, "links": links,
             "setups": setups, "endpoints": endpoints, "warnings": warnings[:20],
             "activeSetup": b.get("activeSetup") if b.get("activeSetup") in SETUP_IDS else "mid"}
 
@@ -201,4 +203,6 @@ def merge_positions(new: dict, old: dict) -> dict:
         o = prev.get(clean_id(c.get("id")))
         if o:
             c["pos"], c["rot"], c["pos2d"] = o.get("pos"), o.get("rot"), o.get("pos2d")
+    if old.get("kindBy") == "user" and old.get("kind"):  # what the person chose (at import or in the top bar) is never changed by the AI's architecture
+        new["kind"], new["kindBy"] = old["kind"], "user"
     return new

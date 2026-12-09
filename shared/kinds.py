@@ -25,6 +25,7 @@ KINDS: dict[str, dict] = {
     "lib": {"title": "Library / package", "web": False, "hint": "code other programs import: public API, no entry point of its own"},
     "worker": {"title": "Worker / pipeline", "web": False, "hint": "takes jobs from a queue, a stream or files and processes them"},
     "ml": {"title": "ML / data science", "web": False, "hint": "data in, trained model or analysis out; notebooks and training scripts"},
+    "tests": {"title": "Tests / automation", "web": False, "hint": "a test suite or automation (UI / API / load tests, scenarios) for another system"},
     "app": {"title": "Desktop, mobile or game", "web": False, "hint": "has its own window or screen and an event loop"},
     "other": {"title": "Other", "web": False, "hint": "anything else"},
 }
@@ -38,6 +39,8 @@ CODE_EXT = {".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".java", ".kt", "
             ".ipynb", ".gd", ".dart", ".scala", ".r", ".jl"}
 
 # words in manifests (dependency names) -> kind. Checked as whole words, case-insensitive.
+TEST_DEPS = ("pytest", "unittest2", "nose", "robotframework", "robotframework-seleniumlibrary", "selenium", "playwright", "@playwright/test", "cypress", "puppeteer", "jest",
+             "mocha", "vitest", "testcafe", "webdriverio", "locust", "k6", "behave", "pytest-bdd", "gatling", "newman", "supertest", "karate")
 SIGNALS: dict[str, tuple[str, ...]] = {
     "app": ("pygame", "pyqt5", "pyqt6", "pyside2", "pyside6", "kivy", "tkinter", "wxpython", "electron", "tauri", "flutter", "react-native", "expo", "libgdx",
             "raylib", "sdl2", "arcade", "panda3d", "ursina"),
@@ -70,7 +73,7 @@ def _scan(root: Path, limit: int = 600) -> tuple[list[str], str, dict]:
     """File names (relative), the text of the manifests, and a few facts about the folder. Cheap: manifests only, no source parsing beyond a peek."""
     names: list[str] = []
     manifest = ""
-    facts = {"html": False, "main_py": False, "dockerfile_expose": False, "notebooks": 0, "code": 0, "scripts_bin": False, "lib_pkg": False}
+    facts = {"tests": 0, "html": False, "main_py": False, "dockerfile_expose": False, "notebooks": 0, "code": 0, "scripts_bin": False, "lib_pkg": False}
     for dirpath, dirs, files in os.walk(root):
         dirs[:] = [d for d in dirs if d not in SKIP and not d.startswith(".")]
         depth = len(Path(dirpath).relative_to(root).parts)
@@ -84,6 +87,8 @@ def _scan(root: Path, limit: int = 600) -> tuple[list[str], str, dict]:
             ext = os.path.splitext(f)[1].lower()
             if ext in CODE_EXT:
                 facts["code"] += 1
+                if re.search(r"(^|/)(test_[^/]*|[^/]*_test|[^/]*\.(test|spec))\.[a-z]+$|(^|/)(tests?|specs?|e2e|cypress|__tests__)/", rel.lower()):
+                    facts["tests"] += 1
             if ext == ".ipynb":
                 facts["notebooks"] += 1
             if f.lower() == "index.html":
@@ -143,6 +148,9 @@ def detect(root: Path | str) -> tuple[str, str]:
             return kind, "uses " + ", ".join(hits[:4])
     if f["notebooks"] >= 2:
         return "ml", "Jupyter notebooks"
+    tdeps = sorted({w for w in TEST_DEPS if w in words})
+    if f["code"] and (f["tests"] / f["code"] >= 0.6 or (tdeps and f["tests"] / f["code"] >= 0.3)):
+        return "tests", "mostly test files" + (" (" + ", ".join(tdeps[:3]) + ")" if tdeps else "")
     if f["scripts_bin"]:
         return "cli", "declares a command in its package file"
     if f["lib_pkg"] and not f["main_py"]:

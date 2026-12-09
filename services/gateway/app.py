@@ -205,10 +205,18 @@ async def import_project(request: Request):
     b = await request.json()
     if not is_local(request) and not FULL_ACCESS:
         raise AppError(403, "Import is only available on the PC itself")
-    p = await call("projects", "POST", "/projects/import", json={"path": b.get("path") or "", "title": b.get("title")})
+    p = await call("projects", "POST", "/projects/import", json={"path": b.get("path") or "", "title": b.get("title"), "kind": b.get("kind") or None})
     if b.get("analyze", True) and not p.get("restored") and (p.get("created") or not p.get("cards")):
         await _safe(call("agent", "POST", "/runs", json={"pid": p["id"], "kind": "analyze"}))
     return p
+
+
+@app.get("/api/import/detect")
+async def import_detect(request: Request, path: str):
+    """What the folder looks like (web app, bot, script, tests...), for the Import dialog."""
+    if not is_local(request) and not FULL_ACCESS:
+        raise AppError(403, "Import is only available on the PC itself")
+    return await call("projects", "GET", "/detect-kind", params={"path": path})
 
 
 @app.get("/api/deploy/tools")

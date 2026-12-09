@@ -475,6 +475,18 @@ async def put_meta(pid: str, key: str, request: Request, by: str | None = None):
 class ImportIn(BaseModel):
     path: str
     title: str | None = None
+    kind: str | None = None  # what the person says it is (web, bot, tests...); empty = Immersa decides from the folder and the AI confirms
+
+
+@app.get("/detect-kind")  # not under /projects/: "/projects/{pid}" would swallow it
+async def detect_kind(path: str):
+    """A guess of what the folder is, shown in the Import dialog before anything is linked."""
+    d = Path(path).expanduser()
+    if not d.is_absolute() or not d.is_dir():
+        raise AppError(400, f"Folder not found: {path}")
+    from .codemap import count_code
+    k, why = await asyncio.to_thread(KD.detect, d)
+    return {"kind": k, "reason": why, "title": KD.KINDS[k]["title"] if k else "", "codeFiles": await asyncio.to_thread(count_code, str(d.resolve()))}
 
 
 @app.post("/projects/import")
@@ -505,6 +517,10 @@ async def import_project(b: ImportIn):
         else:
             p = insert_project((b.title or d.name)[:60], d, meta={"readonly": False, "imported": True})
         created = True
+    chosen = KD.valid(b.kind)
+    if chosen and p["board"].get("kind") != chosen:  # the person said what it is: it is kept, whatever the AI's architecture says later
+        p["board"]["kind"], p["board"]["kindBy"] = chosen, "user"
+        save(p)
     set_setting("current", p["id"])
     await publish({"type": "projects"})
     await publish({"type": "current", "pid": p["id"]})

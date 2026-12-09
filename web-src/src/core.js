@@ -45,14 +45,14 @@ export const WORLDS = [
 // What the code IS. Immersa works on any code; the tabs that only make sense for a web app (DevOps, Servers, Optimize) are shown for web apps
 // and for projects whose kind is not known yet - never for a bot, a script, a library...
 export const KINDS = { web: 'Web app / API', bot: 'Bot', script: 'Script or job', cli: 'Command-line tool', lib: 'Library / package', worker: 'Worker / pipeline',
-  ml: 'ML / data science', app: 'Desktop, mobile or game', other: 'Other' };
+  ml: 'ML / data science', tests: 'Tests / automation', app: 'Desktop, mobile or game', other: 'Other' };
 const WEB_ONLY = ['devops', 'servers', 'optimize'];
 export const projectKind = () => state.project?.kind || '';
 export const isWeb = () => { const k = projectKind(); return !k || k === 'web'; };
 export const visibleWorlds = () => WORLDS.filter(w => isWeb() || !WEB_ONLY.includes(w.id));
 export function setKind(k) { // the person corrects the guess: it is saved in the board and wins over any later guess
   if (!state.project || !(k in KINDS)) return;
-  state.project.board.kind = k; state.project.kind = k; state.project.kindSource = 'board';
+  state.project.board.kind = k; state.project.board.kindBy = 'user'; state.project.kind = k; state.project.kindSource = 'board';
   saveBoardSoon(); emit('project', state.project, false);
   if (!visibleWorlds().some(w => w.id === state.world)) setWorld('arch');
 }
@@ -289,8 +289,9 @@ export const setReadonly = ro => api(`/api/p/${state.project.id}/readonly`, { re
 export const loadFile = path => api(`/api/p/${state.project.id}/file?path=${encodeURIComponent(path)}`);
 export const logic = () => state.project?.meta?.logic?.modules || [];
 export const devops = () => state.project?.meta?.devops || null;
-export async function importProject(path, title) {
-  const r = await api('/api/import', { path, title });
+export const detectKind = path => api('/api/import/detect?path=' + encodeURIComponent(path));
+export async function importProject(path, title, kind) {
+  const r = await api('/api/import', { path, title, ...(kind ? { kind } : {}) });
   await selectProject(r.id, true);
   return r;
 }

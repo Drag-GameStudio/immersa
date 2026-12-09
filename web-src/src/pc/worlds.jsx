@@ -363,24 +363,61 @@ function FolderPicker({ onPick, pickLabel }) {
 function ImportModal() {
   const { closeModal, toast } = useUi();
   const [busy, setBusy] = useState(false);
-  const pick = async path => {
+  const [path, setPath] = useState(null);   // the chosen folder
+  const [guess, setGuess] = useState(null); // what Immersa thinks it is
+  const [kind, setKind] = useState('');     // '' = decide automatically
+  const pick = async p => {
+    setPath(p); setGuess(null); setKind('');
+    try { setGuess(await C.detectKind(p)); } catch { setGuess({ kind: '', reason: '', title: '' }); }
+  };
+  const go = async () => {
     setBusy(true);
     try {
-      const r = await C.importProject(path);
+      const r = await C.importProject(path, undefined, kind || undefined);
       closeModal(); C.setWorld('arch');
       toast('Import', r.created ? `“${r.title}” is linked read-only. Claude is reading the code and mapping its architecture and logic…` : `“${r.title}” was already imported — opened it.`, '#5ee7ff');
     } catch (e) { setBusy(false); toast('Import', e.message, '#ff7b72'); }
   };
+  const auto = guess?.kind ? `Automatically: looks like ${guess.title.toLowerCase()} (${guess.reason})` : 'Automatically: Claude decides when it reads the code';
   return (
     <>
       <h3 style={{ marginTop: 0 }}>Import an existing project</h3>
-      <p className="muted">Pick the project folder. It is linked <b>read-only</b>: Immersa and Claude never change it —
-        Claude reads the code and builds the architecture, logic and file map. You can allow edits later in the Code world.</p>
-      {busy ? <p>Linking…</p> : <FolderPicker onPick={pick} pickLabel="Import this folder" />}
-      <div className="row" style={{ marginTop: 10 }}><button onClick={closeModal}>Cancel</button></div>
+      {!path && <>
+        <p className="muted">Pick the project folder. It is linked <b>read-only</b>: Immersa and Claude never change it —
+          Claude reads the code and builds the architecture, logic and file map. You can allow edits later in the Code world.</p>
+        <FolderPicker onPick={pick} pickLabel="Choose this folder" />
+      </>}
+      {path && <>
+        <div className="crumb">{path}</div>
+        <p className="muted" style={{ margin: '10px 0 6px' }}>What is it? Immersa works on any code. The choice decides which tabs and panels the project gets.</p>
+        <div className="kind-pick" role="radiogroup" aria-label="What is it">
+          <label className={'kp' + (kind === '' ? ' on' : '')}><input type="radio" name="kind" checked={kind === ''} onChange={() => setKind('')} />
+            <span><b>Detect automatically</b><small>{guess ? auto : 'Looking at the folder…'}</small></span></label>
+          {Object.entries(C.KINDS).map(([id, title]) => (
+            <label key={id} className={'kp' + (kind === id ? ' on' : '')}><input type="radio" name="kind" checked={kind === id} onChange={() => setKind(id)} />
+              <span><b>{title}</b><small>{KIND_NOTE[id]}</small></span></label>
+          ))}
+        </div>
+      </>}
+      <div className="row" style={{ marginTop: 12, justifyContent: 'flex-end' }}>
+        <button onClick={path && !busy ? () => setPath(null) : closeModal}>{path ? 'Back' : 'Cancel'}</button>
+        {path && <button className="primary-btn" disabled={busy} onClick={go}>{busy ? 'Linking…' : 'Import'}</button>}
+      </div>
     </>
   );
 }
+const KIND_NOTE = {
+  web: 'Routes, a front end, a place to run. Gets DevOps, servers and load tests',
+  bot: 'Reacts to chat events: Telegram, Discord, Slack',
+  script: 'Runs, does the job, exits; maybe on a schedule',
+  cli: 'Commands with arguments and options',
+  lib: 'Code that other programs import',
+  worker: 'Takes jobs from a queue, a stream or files',
+  ml: 'Data in, model or analysis out; notebooks',
+  tests: 'A test suite or automation for another system',
+  app: 'Desktop or mobile app, a game',
+  other: 'Anything else',
+};
 
 export function AppSettings({ onRoot, tab: tab0 = 'general', focus = null, why = '' }) {
   useCoreEvents('settings');
