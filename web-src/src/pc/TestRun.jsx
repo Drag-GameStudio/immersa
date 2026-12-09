@@ -21,6 +21,8 @@ export function TestRunView() {
   const setMode = m => { setModeS(m); try { localStorage.setItem('tr-mode', m); } catch { /* no storage */ } };
   const simpleRef = useRef(null);
   const setRole = (f, r) => setRoles(o => { const n = { ...o, [f]: r }; try { localStorage.setItem(rkey, JSON.stringify(n)); } catch { /* no storage */ } return n; });
+  const modeRef = useRef('graph');
+  modeRef.current = mode;
   const run = useRef(0), speedRef = useRef(1), logRef = useRef(null), canvasRef = useRef(null);
   speedRef.current = speed;
   useEffect(() => { if (!map) C.loadTestmap(); }, [map]);
@@ -36,7 +38,7 @@ export function TestRunView() {
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(f); ro.observe(el); return () => ro.disconnect();
   }, [map, mode]);
-  const t = useMemo(() => (map && sel ? tree(map, sel) : null), [map, sel]);
+  const t = useMemo(() => (map && sel ? tree(map, sel, mode !== 'graph') : null), [map, sel, mode]);
   const [cw, setCw] = useState(800);
   const ch = useMemo(() => (t && t.nodes.length ? chainView(map, t, Math.floor((cw - 24) / SIZE.COLW)) : null), [t, map, cw]);
   const [cn, setCn] = useState(null);
@@ -49,13 +51,14 @@ export function TestRunView() {
 
   const stop = () => { run.current++; setPlaying(false); };
   const walk = async (id, my) => {
-    const tr = tree(map, id);
+    const tr = tree(map, id, modeRef.current !== 'graph'), quick = modeRef.current !== 'graph';
     setSel(id); setNode(null); setSide('steps'); setCur(-1);
     await sleep(350 / speedRef.current);
     for (let i = 0; i < tr.steps.length; i++) {
       if (run.current !== my) return false;
+      if (quick && tr.steps[i].ret) continue; // the report views only move forward
       setCur(i);
-      await sleep((tr.steps[i].ret ? 260 : 620) / speedRef.current);
+      await sleep((quick ? 380 : tr.steps[i].ret ? 260 : 620) / speedRef.current);
     }
     await sleep(300 / speedRef.current);
     if (run.current !== my) return false;
@@ -92,7 +95,7 @@ export function TestRunView() {
   const lit = new Set(), litEdges = new Set();
   if (t && cur >= 0) for (let i = 0; i <= cur; i++) { const s = t.steps[i]; if (!s.ret) { lit.add(s.from); lit.add(s.to); litEdges.add(s.from + '>' + s.to); } }
   const nowId = chainMode ? activeId : step ? step.to : null;
-  if (chainMode && cur >= 0) { lit.clear(); litEdges.clear(); const ai = ch.nodes.findIndex(x => x.id === activeId); ch.nodes.forEach((x, k) => { if (k <= ai) lit.add(x.id); if (k > 0 && k <= ai) litEdges.add(ch.nodes[k - 1].id + '>' + x.id); }); }
+  if (chainMode && cur >= 0) { lit.clear(); litEdges.clear(); const ai = ch.nodes.findIndex(x => x.id === activeId); ch.nodes.forEach((x, k) => { if (k <= ai) lit.add(x.id); }); ch.edges.forEach(e => { if (lit.has(e.from) && lit.has(e.to)) litEdges.add(e.key); }); }
   const ctr = id => { const n = view.pos.get(id); return n ? [n.x + SIZE.NW / 2, n.y + SIZE.NH / 2] : [0, 0]; };
   const [px, py] = view && view.nodes.length ? ctr(nowId || (chainMode ? view.nodes[0].id : sel)) : [0, 0];
   return (
@@ -162,6 +165,7 @@ export function TestRunView() {
                     const on = litEdges.has(e.key);
                     return <path key={e.key} className={'tr-edge' + (on ? ' on' : '')} d={chainMode && b.y > a.y ? `M${a.x + SIZE.NW / 2},${a.y + SIZE.NH} C${a.x + SIZE.NW / 2},${a.y + SIZE.NH + 34} ${b.x + SIZE.NW / 2},${b.y - 34} ${b.x + SIZE.NW / 2},${b.y}` : x2 > x1 ? `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}` : `M${x1},${y1} C${x1 + 60},${y1 - 40} ${x2 - 60},${y2 - 40} ${x2},${y2}`} />;
                   })}
+                  {chainMode && ch.sections.map(sc => <text key={sc.num} x="20" y={sc.y} className="tr-sec"><tspan>{sc.num}. {sc.title}</tspan>{sc.sub && <tspan className="tr-sec2" dx="12">{sc.sub}</tspan>}</text>)}
                   {view.nodes.map(n => chainMode ? (
                     <g key={n.id} className={'tr-node ' + (n.kind === 'cfg' ? 'pre' : n.kind) + (lit.has(n.id) ? ' lit' : '') + (n.id === nowId ? ' now' : '') + (cn && cn.id === n.id ? ' pick' : '')} transform={`translate(${n.x},${n.y})`} onClick={() => { setCn(n); setSide('node'); }}>
                       <title>{`${n.label}\n${n.kind === 'cfg' ? n.sub : (n.file || '') + (n.line ? ':' + n.line : '') + ' · ' + n.fn}`}</title>

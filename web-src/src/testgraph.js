@@ -14,7 +14,8 @@ export function preSym(items) {
 export const short = s => (s ? (s.q.includes('::') ? s.q : s.q.split('.').slice(-2).join('.')) : '?');
 export const dirName = s => (s && s.y ? s.y.split('/').slice(-2).join('/') : s && s.k === 'ext' ? 'outside' : '(root)');
 
-export function tree(map, testId) {
+export function tree(map, testId, full = false) {
+  const LIM = full ? { n: 900, s: 8000, d: 18 } : { n: MAX_NODES, s: MAX_STEPS, d: MAX_DEPTH }; // the report views walk the whole test, the graph only draws a part
   const nodes = new Map(), edges = new Map(), steps = [], order = [];
   let truncated = false;
   const test = (map.tests || []).find(x => x.id === testId);
@@ -25,7 +26,7 @@ export function tree(map, testId) {
   const symOf = id => (id === PRE ? preNode : map.syms[id]);
   const add = (id, depth) => {
     if (nodes.has(id)) return nodes.get(id);
-    if (nodes.size >= MAX_NODES) { truncated = true; return null; }
+    if (nodes.size >= LIM.n) { truncated = true; return null; }
     const n = { id, sym: symOf(id) || { q: id, f: '', l: 0, k: 'func', y: '' }, col: depth, row: 0 };
     nodes.set(id, n); order.push(n); return n;
   };
@@ -35,7 +36,7 @@ export function tree(map, testId) {
     expanded.add(id);
     for (const [to, line, snippet] of map.calls[id] || []) {
       if (preSet.has(to)) continue; // shared setup: it is the Prestart node, not a part of this test
-      if (steps.length >= MAX_STEPS) { truncated = true; return; }
+      if (steps.length >= LIM.s) { truncated = true; return; }
       const again = nodes.has(to);
       const t = add(to, depth + 1);
       if (!t) continue;
@@ -43,7 +44,7 @@ export function tree(map, testId) {
       if (!edges.has(key)) edges.set(key, { key, from: id, to, line, snippet, n: 0 });
       edges.get(key).n++;
       steps.push({ from: id, to, line, snippet, ret: false, depth: depth + 1 });
-      if (!stack.has(to) && depth + 1 < MAX_DEPTH && !again) {
+      if (!stack.has(to) && depth + 1 < LIM.d && !again) {
         stack.add(to); visit(to, depth + 1, stack); stack.delete(to);
       }
       steps.push({ from: to, to: id, line, snippet: '', ret: true, depth });
@@ -183,7 +184,7 @@ export function describe(snippet, ext, name) {
   if (/^(wait|wait_for\w*|wait_until|sleep|until)$/.test(method)) return one('Wait', L[0]);
   if (/^(expect|assert\w*|verify\w*|should\w*|to_have\w*|to_be\w*)$/.test(method)) return one('Check', L[0]);
   if (/^(execute|executemany|query|fetchone|fetchall|cursor|exec)$/.test(method)) return one('Run SQL', (L[0] || '').replace(/\s+/g, ' ').slice(0, 40));
-  if (/^(connect|login|log_in|sign_in|authenticate)$/.test(method)) return one('Sign in / connect', L[0]);
+  if (/^(connect|login|log_in|sign_in|authenticate)$/.test(method)) return one('Sign in / connect', '');
   if (/^screenshot$/.test(method)) return one('Take a screenshot', '');
   if (/^(close|quit)$/.test(method)) return one('Close', '');
   if (/^(get|post|put|patch|delete|request|send)$/.test(method)) return one('Send ' + (/^(get|post|put|patch|delete)$/.test(method) ? method.toUpperCase() : 'request'), L[0]);
@@ -202,7 +203,7 @@ export function script(map, t) {
     if (s.from === PRE) { rows.push({ i, n: ++n, path: [], depth: 1, kind: 'pre', verb: 'Before the test', arg: '', text: s.snippet.replace('runs before the test: ', ''), file: to && to.f, fn: 'prestart', line: 0 }); return; }
     const ext = to && to.k === 'ext';
     const d = describe(s.snippet, ext, to && to.q);
-    rows.push({ i, n: ++n, path, snippet: s.snippet, depth: s.depth, kind: ext ? 'act' : 'call', verb: ext ? d.verb : cap(words(to ? to.q.split(/[.:]+/).pop() : '')), arg: d.arg, rest: ext ? d.rest : '', known: ext && d.known, text: ext ? (to && to.q) : '',
+    rows.push({ i, n: ++n, path, snippet: s.snippet, depth: s.depth, kind: ext ? 'act' : 'call', verb: ext ? d.verb : cap(words(to ? to.q.split(/[.:]+/).pop() : '')), arg: !ext && /^‹/.test(d.arg) ? '' : d.arg, rest: ext ? d.rest : '', known: ext && d.known, text: ext ? (to && to.q) : '',
       file: ext ? (from && from.f) : (to && to.f), fn: ext ? short(from) : short(to), line: ext ? s.line : (to && to.l) });
   });
   const top = Math.min(...rows.filter(r => r.kind !== 'pre').map(r => r.depth)); // the test's own calls are level 1, whatever the Prestart shifted
@@ -216,20 +217,42 @@ const quote = a => (!a ? '' : /^‹/.test(a) ? a : '«' + a + '»');
 const nice = fn => cap(String(fn || '').split('.').map(words).join(' · '));
 export const labelOf = r => [r.verb, quote(r.arg), r.rest].filter(Boolean).join(' ');
 export function chainView(map, t, per = 3) {
-  const PER = Math.max(1, per | 0);
+  const PER = Math.max(1, per | 0), HEAD = 30, GAP = 22;
   const rows = script(map, t);
-  const leaves = rows.filter((r, k) => !(r.kind === 'act' && /^fixture /.test(r.snippet || '')) && (r.kind === 'pre' || !rows[k + 1] || rows[k + 1].depth <= r.depth));
-  const acts = leaves.filter(r => r.kind === 'act' && r.known);
-  // what the test really does in the system (open, find, click, type, check) is the chain; the plumbing around it is one "configuration" node
-  const main = acts.length ? leaves.filter(r => r.kind === 'pre' || (r.kind === 'act' && r.known)) : leaves;
-  const cfg = acts.length ? leaves.filter(r => r.kind !== 'pre' && !(r.kind === 'act' && r.known)) : [];
-  const list = main.map(r => ({ ...r, label: r.kind === 'pre' ? r.verb : labelOf(r), sub: r.kind === 'pre' ? r.text : nice(r.fn), group: r.path && r.path[0] ? r.path[0].name : '' }));
-  if (cfg.length) list.splice(list.findIndex(r => r.kind === 'pre') + 1, 0, { i: -1, n: 0, kind: 'cfg', verb: 'Configuration', arg: '', rest: '', label: 'Configuration', sub: cfg.length + ' helper steps', items: cfg.map(r => ({ ...r, label: labelOf(r) })), path: [], depth: 1, text: '' });
-  const nodes = list.map((r, k) => ({ ...r, id: r.kind === 'cfg' ? 'cfg' : 'c' + r.i, k, x: 20 + (k % PER) * COLW, y: 20 + Math.floor(k / PER) * (ROWH + 36) }));
-  const edges = nodes.slice(1).map((n, k) => ({ key: nodes[k].id + '>' + n.id, from: nodes[k].id, to: n.id }));
-  const rowsN = Math.ceil(nodes.length / PER);
+  const leaf = (r, k) => !rows[k + 1] || rows[k + 1].depth <= r.depth;
+  const skip = r => r.kind === 'act' && /^fixture /.test(r.snippet || '');
+  const secs = [], cfg = []; let cur = null;
+  const pre = rows.find(r => r.kind === 'pre');
+  rows.forEach((r, k) => {
+    if (r.kind === 'pre' || skip(r)) return;
+    if (r.kind === 'act' && !r.known) { cfg.push({ ...r, label: labelOf(r) }); return; } // plumbing: reading data, logging, helpers
+    if (r.kind === 'call' && !leaf(r, k)) { // a step of the test that has substeps: it becomes a section of the report
+      if (r.depth === 1) { cur = { title: labelOf(r), sub: `${r.file || ''}${r.line ? ':' + r.line : ''} · ${r.fn}`, file: r.file, nodes: [] }; secs.push(cur); }
+      return;
+    }
+    const node = { ...r, label: labelOf(r), sub: nice(r.fn), group: r.path && r.path[0] ? r.path[0].name : '' };
+    if (r.depth === 1 && (!cur || cur.file !== undefined)) { cur = { title: 'In the test', sub: '', nodes: [] }; secs.push(cur); }
+    if (!cur) { cur = { title: 'In the test', sub: '', nodes: [] }; secs.push(cur); }
+    cur.nodes.push(node);
+  });
+  const before = { title: 'Before the test', sub: '', nodes: [] };
+  if (pre) before.nodes.push({ ...pre, label: pre.verb, sub: pre.text });
+  if (cfg.length) before.nodes.push({ i: -1, n: 0, kind: 'cfg', verb: 'Configuration', arg: '', rest: '', label: 'Configuration', sub: cfg.length + ' helper steps', items: cfg, path: [], depth: 1, text: '' });
+  const sections = [...(before.nodes.length ? [before] : []), ...secs.filter(x => x.nodes.length)];
+  const nodes = [], edges = [], heads = []; let y = 20, wide = 1;
+  sections.forEach((sc, si) => {
+    heads.push({ num: si + 1, title: sc.title, sub: sc.sub, y: y + 12, file: sc.file });
+    y += HEAD;
+    sc.nodes.forEach((n, k) => {
+      const id = n.kind === 'cfg' ? 'cfg' : 'c' + n.i, node = { ...n, id, x: 20 + (k % PER) * COLW, y: y + Math.floor(k / PER) * (ROWH + 30), sec: si };
+      nodes.push(node);
+      if (k > 0) edges.push({ key: nodes[nodes.length - 2].id + '>' + id, from: nodes[nodes.length - 2].id, to: id });
+    });
+    wide = Math.max(wide, Math.min(sc.nodes.length, PER));
+    y += Math.ceil(sc.nodes.length / PER) * (ROWH + 30) + GAP;
+  });
   const real = nodes.filter(n => n.kind !== 'cfg');
-  return { nodes, pos: new Map(nodes.map(n => [n.id, n])), edges, width: 40 + Math.min(nodes.length, PER) * COLW, height: 40 + rowsN * (ROWH + 36),
+  return { nodes, sections: heads, pos: new Map(nodes.map(n => [n.id, n])), edges, width: 40 + wide * COLW, height: y + 10,
     // the step being played -> the action it belongs to (the next action at or after it)
     activeFor: cur => { const n = real.find(x => x.i >= cur); return n ? n.id : real.length ? real[real.length - 1].id : null; } };
 }

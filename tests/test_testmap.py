@@ -458,7 +458,7 @@ class StepsChain(unittest.TestCase):
     def chain(self, files, tid):
         d = T.analyze(mk(files))
         js = ("import {tree, chainView} from %s;\nconst [m, id] = JSON.parse(process.argv[1]);\nconst c = chainView(m, tree(m, id));\n"
-              "console.log(JSON.stringify({nodes: c.nodes.map(n => ({verb: n.verb, arg: n.arg, label: n.label, kind: n.kind, fn: n.fn, file: n.file, line: n.line, group: n.group, path: n.path.map(p => p.name), x: n.x, y: n.y})), edges: c.edges.length}));" % json.dumps((SRC / "testgraph.js").as_uri()))
+              "console.log(JSON.stringify({sections: c.sections.map(x => [x.num, x.title]), nodes: c.nodes.map(n => ({sec: n.sec, verb: n.verb, arg: n.arg, label: n.label, kind: n.kind, fn: n.fn, file: n.file, line: n.line, group: n.group, path: n.path.map(p => p.name), x: n.x, y: n.y})), edges: c.edges.length}));" % json.dumps((SRC / "testgraph.js").as_uri()))
         out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([d, tid])], capture_output=True, text=True, timeout=60)
         assert out.returncode == 0, out.stderr
         return json.loads(out.stdout)
@@ -470,7 +470,7 @@ class StepsChain(unittest.TestCase):
     def test_only_the_actions_are_in_the_chain_in_the_order_they_happen(self):
         c = self.chain(self.FILES, "tests/test_p.py::test_p")
         self.assertEqual([(n["verb"], n["arg"]) for n in c["nodes"]], [("Click", "menu"), ("Click", "Save"), ("Type", "x"), ("Go to page", "/done")])
-        self.assertEqual(c["edges"], 3)  # one line from each step to the next, nothing goes back
+        self.assertEqual(c["edges"], 2)  # arrows only inside a step of the report, nothing goes back
 
     def test_names_say_which_page_is_opened_and_what_is_searched(self):
         d = {"names": ["goto", "get_by_role", "locator", "fill", "expect", "request"]}
@@ -501,6 +501,24 @@ class StepsChain(unittest.TestCase):
         self.assertEqual((save["file"], save["fn"], save["line"]), ("pages.py", "save", 4))
         self.assertEqual(save["path"], ["create", "save", "playwright"])
         self.assertEqual(save["group"], "create")
+
+    def test_the_report_has_a_section_per_step_of_the_test(self):
+        c = self.chain(self.FILES, "tests/test_p.py::test_p")
+        self.assertEqual(c["sections"], [[1, "Create"], [2, "In the test"]])
+        self.assertEqual([n["sec"] for n in c["nodes"]], [0, 0, 0, 1])
+
+    def test_a_long_test_is_not_cut_in_the_report_views(self):
+        n = 120
+        files = {"h.py": "".join("def f%d(page):\n    page.click('b%d')\n" % (i, i) for i in range(n)),
+                 "tests/test_l.py": "from h import %s\nfrom playwright.sync_api import Page\ndef test_l(page: Page):\n" + "".join("    f%d(page)\n" % i for i in range(n))}
+        files["tests/test_l.py"] = files["tests/test_l.py"] % ", ".join("f%d" % i for i in range(n))
+        d = T.analyze(mk(files))
+        js = ("import {tree} from %s;\nconst [m, id] = JSON.parse(process.argv[1]);\nconsole.log(JSON.stringify([tree(m, id).truncated, tree(m, id, true).truncated, tree(m, id, true).steps.length]));" % json.dumps((SRC / "testgraph.js").as_uri()))
+        out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([d, "tests/test_l.py::test_l"])], capture_output=True, text=True, timeout=60)
+        assert out.returncode == 0, out.stderr
+        got = json.loads(out.stdout)
+        self.assertEqual(got[:2], [True, False])
+        self.assertGreater(got[2], 4 * n - 10)  # every call and every return, none cut
 
     def test_the_chain_wraps_into_rows(self):
         c = self.chain(self.FILES, "tests/test_p.py::test_p")
