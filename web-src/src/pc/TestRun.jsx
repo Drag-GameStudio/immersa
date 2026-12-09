@@ -4,7 +4,7 @@ import * as C from '../core.js';
 import { useCoreEvents } from '../hooks.js';
 import { Ico } from './icons.jsx';
 import { Loader } from './ui.jsx';
-import { PRE, SIZE, chain, dirName, flows, groupTests, layerColor, chainView, roleOf, script, short, tree } from '../testgraph.js';
+import { PRE, SIZE, chain, dirName, flows, groupTests, layerColor, chainView, labelOf, roleOf, script, short, tree } from '../testgraph.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const where = s => (s && s.f ? `${s.f}${s.l ? ':' + s.l : ''}` : s ? s.q : '');
@@ -30,8 +30,15 @@ export function TestRunView() {
     if (vis.length && !vis.some(x => x.id === sel)) { stop(); setSel(vis[0].id); setCur(-1); setNode(null); }
   }, [map, roles, showSelf]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { run.current++; }, []);
+  useEffect(() => { // the chain wraps to the width of the canvas
+    const el = canvasRef.current; if (!el) return;
+    const f = () => setCw(el.clientWidth || 800); f();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(f); ro.observe(el); return () => ro.disconnect();
+  }, [map, mode]);
   const t = useMemo(() => (map && sel ? tree(map, sel) : null), [map, sel]);
-  const ch = useMemo(() => (t && t.nodes.length ? chainView(map, t) : null), [t, map]);
+  const [cw, setCw] = useState(800);
+  const ch = useMemo(() => (t && t.nodes.length ? chainView(map, t, Math.floor((cw - 24) / SIZE.COLW)) : null), [t, map, cw]);
   const [cn, setCn] = useState(null);
   const noCases = !!map && !map.tests.some(x => roleOf(x, roles) === 'case');
   const keep = x => showSelf || noCases || roleOf(x, roles) === 'case';
@@ -156,11 +163,11 @@ export function TestRunView() {
                     return <path key={e.key} className={'tr-edge' + (on ? ' on' : '')} d={chainMode && b.y > a.y ? `M${a.x + SIZE.NW / 2},${a.y + SIZE.NH} C${a.x + SIZE.NW / 2},${a.y + SIZE.NH + 34} ${b.x + SIZE.NW / 2},${b.y - 34} ${b.x + SIZE.NW / 2},${b.y}` : x2 > x1 ? `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}` : `M${x1},${y1} C${x1 + 60},${y1 - 40} ${x2 - 60},${y2 - 40} ${x2},${y2}`} />;
                   })}
                   {view.nodes.map(n => chainMode ? (
-                    <g key={n.id} className={'tr-node ' + n.kind + (lit.has(n.id) ? ' lit' : '') + (n.id === nowId ? ' now' : '') + (cn && cn.id === n.id ? ' pick' : '')} transform={`translate(${n.x},${n.y})`} onClick={() => { setCn(n); setSide('node'); }}>
-                      <title>{`${n.verb}${n.arg ? ' «' + n.arg + '»' : ''}\n${n.file || ''}${n.line ? ':' + n.line : ''} · ${n.fn}`}</title>
-                      <rect width={SIZE.NW} height={SIZE.NH} rx="9" style={{ '--lc': n.kind === 'act' ? '#3fb950' : n.kind === 'pre' ? '#e3b341' : '#58a6ff' }} />
-                      <text x="10" y="16" className="t1">{(n.verb + (n.arg ? ' «' + n.arg + '»' : '')).slice(0, 27)}</text>
-                      <text x="10" y="30" className="t2">{(n.kind === 'pre' ? n.text : n.fn).slice(0, 34)}</text>
+                    <g key={n.id} className={'tr-node ' + (n.kind === 'cfg' ? 'pre' : n.kind) + (lit.has(n.id) ? ' lit' : '') + (n.id === nowId ? ' now' : '') + (cn && cn.id === n.id ? ' pick' : '')} transform={`translate(${n.x},${n.y})`} onClick={() => { setCn(n); setSide('node'); }}>
+                      <title>{`${n.label}\n${n.kind === 'cfg' ? n.sub : (n.file || '') + (n.line ? ':' + n.line : '') + ' · ' + n.fn}`}</title>
+                      <rect width={SIZE.NW} height={SIZE.NH} rx="9" style={{ '--lc': n.kind === 'act' ? '#3fb950' : n.kind === 'pre' || n.kind === 'cfg' ? '#e3b341' : '#58a6ff' }} />
+                      <text x="10" y="16" className="t1">{n.label.length > 27 ? n.label.slice(0, 26) + '…' : n.label}</text>
+                      <text x="10" y="30" className="t2">{(n.sub || '').slice(0, 34)}</text>
                     </g>
                   ) : (
                     <g key={n.id} className={'tr-node' + (n.sym.k === 'pre' ? ' pre' : '') + (lit.has(n.id) || (!chainMode && n.id === sel) ? ' lit' : '') + (chainMode ? ' ' + n.kind : '') + (n.id === nowId ? ' now' : '') + (node === n.id ? ' pick' : '')} transform={`translate(${n.x},${n.y})`}
@@ -219,8 +226,13 @@ function SimpleList({ rows, cur, onJump, onOpen }) {
 function ChainDetail({ r, onOpen }) {
   return (
     <div className="tr-detail">
-      <h4>{r.verb}{r.arg && <span className="tr-arg"> «{r.arg}»</span>}</h4>
-      {r.kind === 'pre'
+      <h4>{r.label || labelOf(r)}</h4>
+      {r.kind === 'cfg'
+        ? <>
+          <p className="muted small">The plumbing around the test: reading data, logging, helper calls. It is not something the test does in the system, so it is kept out of the chain.</p>
+          {r.items.map(x => <div key={x.i} className="tr-pre-item"><div><b>{x.label}</b></div><div className="tr-via muted"><a onClick={() => onOpen(x.callFile || x.file)}>{x.callFile || x.file}{x.callLine ? ':' + x.callLine : ''}</a> · <code>{x.fn}</code></div></div>)}
+        </>
+        : r.kind === 'pre'
         ? <p className="muted small">What runs before the test: {r.text}.</p>
         : <>
           <div className="tr-dsec">Where it is written</div>

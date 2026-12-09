@@ -165,7 +165,7 @@ class Roles(unittest.TestCase):
         self.assertIn("PrestartDetail", jsx)
         self.assertIn("SimpleList", jsx)
         self.assertIn("tr-mode", jsx)
-        self.assertIn("chainView(map, t)", jsx)
+        self.assertIn("chainView(map, t", jsx)
         self.assertIn("ChainDetail", jsx)
         self.assertIn("const [showSelf, setShowSelf] = useState(false)", jsx)
 
@@ -436,7 +436,7 @@ class SimpleView(unittest.TestCase):
         rows = node_script(T.analyze(mk(files)), "tests/test_s.py::test_s")
         acts = [r for r in rows if r["kind"] == "act"]
         self.assertIn(("Click", "Save"), [(r["verb"], r["arg"]) for r in acts])
-        self.assertIn(("Type into", "#name"), [(r["verb"], r["arg"]) for r in acts])
+        self.assertIn(("Type", "Ann"), [(r["verb"], r["arg"]) for r in acts])
         click = next(r for r in acts if r["verb"] == "Click")
         self.assertEqual((click["file"], click["fn"], click["line"]), ("pages.py", "Main.save", 5))
         call = next(r for r in rows if r["kind"] == "call" and r["fn"] == "Main.save")
@@ -458,7 +458,7 @@ class StepsChain(unittest.TestCase):
     def chain(self, files, tid):
         d = T.analyze(mk(files))
         js = ("import {tree, chainView} from %s;\nconst [m, id] = JSON.parse(process.argv[1]);\nconst c = chainView(m, tree(m, id));\n"
-              "console.log(JSON.stringify({nodes: c.nodes.map(n => ({verb: n.verb, arg: n.arg, kind: n.kind, fn: n.fn, file: n.file, line: n.line, group: n.group, path: n.path.map(p => p.name), x: n.x, y: n.y})), edges: c.edges.length}));" % json.dumps((SRC / "testgraph.js").as_uri()))
+              "console.log(JSON.stringify({nodes: c.nodes.map(n => ({verb: n.verb, arg: n.arg, label: n.label, kind: n.kind, fn: n.fn, file: n.file, line: n.line, group: n.group, path: n.path.map(p => p.name), x: n.x, y: n.y})), edges: c.edges.length}));" % json.dumps((SRC / "testgraph.js").as_uri()))
         out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([d, tid])], capture_output=True, text=True, timeout=60)
         assert out.returncode == 0, out.stderr
         return json.loads(out.stdout)
@@ -469,8 +469,31 @@ class StepsChain(unittest.TestCase):
 
     def test_only_the_actions_are_in_the_chain_in_the_order_they_happen(self):
         c = self.chain(self.FILES, "tests/test_p.py::test_p")
-        self.assertEqual([(n["verb"], n["arg"]) for n in c["nodes"]], [("Click", "menu"), ("Click", "Save"), ("Type into", "#n"), ("Open", "/done")])
+        self.assertEqual([(n["verb"], n["arg"]) for n in c["nodes"]], [("Click", "menu"), ("Click", "Save"), ("Type", "x"), ("Go to page", "/done")])
         self.assertEqual(c["edges"], 3)  # one line from each step to the next, nothing goes back
+
+    def test_names_say_which_page_is_opened_and_what_is_searched(self):
+        d = {"names": ["goto", "get_by_role", "locator", "fill", "expect", "request"]}
+        cases = [("page.goto('/accounts/new')", "playwright"), ("page.get_by_role('button', name='Save').click()", "playwright"), ("page.locator('#acc').click()", "playwright"),
+                 ("page.fill('#name', 'Ann')", "playwright"), ("expect(page.get_by_text('Saved')).to_be_visible()", "playwright"), ("requests.post('/api/pay', json=body)", "requests"),
+                 ("driver.get('https://bank/login')", "selenium"), ("log.info('loaded')", "logging"), ("expect(page.locator('#t')).to_have_text('Done')", "playwright"),
+                 ("page.get_by_role('textbox', name='Account').fill(num)", "playwright")]
+        js = ("import {describe, labelOf} from %s;\nconst cs = JSON.parse(process.argv[1]);\nconsole.log(JSON.stringify(cs.map(([s, e]) => {const d = describe(s, true, e); return [labelOf(d), d.known];})));" % json.dumps((SRC / "testgraph.js").as_uri()))
+        out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps(cases)], capture_output=True, text=True, timeout=60)
+        assert out.returncode == 0, out.stderr
+        got = json.loads(out.stdout)
+        self.assertEqual([g[0] for g in got], ["Go to page «/accounts/new»", "Click button «Save»", "Click «#acc»", "Type «Ann» into «#name»", "Check that «Saved» is visible", "Send POST «/api/pay»", "Go to page «https://bank/login»", "Info «loaded»", "Check text «Done» in «#t»", "Type ‹num› into textbox «Account»"])
+        self.assertEqual([g[1] for g in got], [True] * 7 + [False, True, True])  # logging is plumbing, not a step of the test
+
+    def test_plumbing_goes_to_one_configuration_node_not_into_the_chain(self):
+        files = {"helpers.py": "import json\ndef load(p):\n    return json.loads(p)\n",
+                 "pages.py": "def save(page):\n    page.click('Save')\n",
+                 "tests/test_p.py": "from helpers import load\nfrom pages import save\nfrom playwright.sync_api import Page\ndef test_p(page: Page):\n    load('x')\n    save(page)\n"}
+        d = T.analyze(mk(files))
+        js = ("import {tree, chainView} from %s;\nconst [m, id] = JSON.parse(process.argv[1]);\nconst c = chainView(m, tree(m, id));\nconsole.log(JSON.stringify(c.nodes.map(n => [n.kind, n.label, n.items ? n.items.length : 0])));" % json.dumps((SRC / "testgraph.js").as_uri()))
+        out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([d, "tests/test_p.py::test_p"])], capture_output=True, text=True, timeout=60)
+        assert out.returncode == 0, out.stderr
+        self.assertEqual(json.loads(out.stdout), [["cfg", "Configuration", 1], ["act", "Click «Save»", 0]])
 
     def test_each_step_knows_where_it_is_written_and_how_the_test_gets_there(self):
         c = self.chain(self.FILES, "tests/test_p.py::test_p")

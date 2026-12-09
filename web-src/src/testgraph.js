@@ -118,28 +118,76 @@ export function groupTests(tests, q = '', keep = () => true) {
 export const roleOf = (t, overrides = {}) => overrides[t.f] || t.role || 'case';
 
 // ---- simplified view: every step as one plain sentence ("Click «Save»  via pages/main.py · MainPage.save") ----
-const VERBS = [
-  [/^(dblclick|double_click)$/, 'Double-click'], [/^(click|tap|press_button)$/, 'Click'], [/^(fill|type|send_keys|set_value|input|enter|set_input_files)$/, 'Type into'],
-  [/^(goto|navigate|open|open_url|visit|get_url|go_to|navigate_to)$/, 'Open'], [/^(check|tick)$/, 'Tick'], [/^(uncheck)$/, 'Untick'], [/^(select_option|select|choose)$/, 'Select'],
-  [/^(press|key|keyboard)$/, 'Press'], [/^(hover|mouse_over)$/, 'Hover over'], [/^(wait|wait_for\w*|sleep|until)$/, 'Wait for'],
-  [/^(expect|assert\w*|verify\w*|should\w*|to_have\w*|to_be\w*)$/, 'Check'], [/^(execute|executemany|query|fetchone|fetchall|cursor)$/, 'Run a database query'],
-  [/^(connect|login|log_in|sign_in|authenticate)$/, 'Sign in / connect'], [/^(upload)$/, 'Upload'], [/^(screenshot)$/, 'Take a screenshot'], [/^(close|quit)$/, 'Close'],
-  [/^(get|post|put|patch|delete|request|send)$/, 'Send a request'], [/^(locator|get_by_\w+|find_element\w*|query_selector\w*)$/, 'Find'],
-];
 const words = n => String(n || '').replace(/^_+/, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_+/g, ' ').trim().toLowerCase();
 const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
+// libraries and builtins that are plumbing, not something the test does in the system under test
+const PLUMBING = new Set('str int float bool list dict set tuple len print isinstance getattr setattr hasattr sorted sum min max range enumerate zip open json os sys time re pathlib path datetime logging log logger subprocess shutil random uuid copy typing collections itertools functools math base64 hashlib traceback dataclasses argparse tempfile csv io textwrap string pytest unittest exception valueerror runtimeerror keyerror type repr format abs any all next iter map filter'.split(' '));
+const HTTP = /^(requests|httpx|aiohttp|urllib|urllib3|http|session)/i;
+const lits = a => [...a.matchAll(/(['"`])((?:\\.|(?!\1).)*)\1/g)].map(m => m[2]);
+const variable = a => { const v = (a.split(',')[0] || '').replace(/^\s*(\w+\s*=)?\s*/, '').trim(); return /^[A-Za-z_][\w.]*$/.test(v) ? '‹' + v.split('.').pop() + '›' : ''; };
+
+// what a locator line points at: ['button', 'Save'], ['text', 'Saved'], ['', '#acc']
+const target = sn => {
+  let m;
+  if ((m = /get_?by_?role\(\s*['"]([^'"]+)['"]/i.exec(sn))) return [m[1], (/name\s*[=:]\s*['"]([^'"]+)['"]/.exec(sn) || [])[1] || ''];
+  if (/get_?by_?text|cy\.contains/i.test(sn)) return ['text', lits(sn)[0] || ''];
+  if (/get_?by_?(label|placeholder)/i.test(sn)) return ['field', lits(sn)[0] || ''];
+  if (/get_?by_?(test_?id|alt_?text|title)/i.test(sn)) return ['element', lits(sn)[0] || ''];
+  if (/\b(locator|find_element\w*|query_selector\w*|cy\.get)\(/.test(sn)) return ['', lits(sn)[0] || ''];
+  return null;
+};
+
 // snippet: the source line of the call; ext: the call leaves the project (a browser, a driver, an API)
+// -> { verb, arg, rest, known }: "Go to page «/accounts»", "Type «Ann» into «#name»", "Find button «Save»", "Check text «Saved»"
 export function describe(snippet, ext, name) {
-  const m = /([A-Za-z_][\w.]*)\s*\(/.exec(snippet || '');
+  const sn = snippet || '';
+  const m = /([A-Za-z_][\w.]*)\s*\(/.exec(sn);
   const callee = m ? m[1] : '';
   const method = (callee.split('.').pop() || name || '').trim();
-  const args = m ? snippet.slice(m.index + m[0].length).replace(/\)\s*[;:]?\s*$/, '') : '';
-  const lit = /(['"`])((?:\\.|(?!\1).)*)\1/.exec(args);
-  const first = lit ? lit[2] : (args.split(',')[0] || '').replace(/^\s*(\w+\s*=)?\s*/, '').trim();
-  const verb = ext ? (VERBS.find(([re]) => re.test(method)) || [])[1] : null;
-  const label = verb || cap(words(method || name));
-  return { verb: label, arg: first.slice(0, 48), known: !!verb };
+  const args = m ? sn.slice(m.index + m[0].length).replace(/\)\s*[;:]?\s*$/, '') : '';
+  const L = lits(sn), A = lits(args);
+  const one = (verb, arg, rest = '') => ({ verb, arg: (arg || variable(args)).slice(0, 60), rest, known: true });
+  if (!ext || PLUMBING.has(String(name || '').split(/[.:]/)[0].toLowerCase())) return { verb: cap(words(method || name)), arg: (A[0] || variable(args)).slice(0, 48), rest: '', known: false };
+  const tail = /\.(click|dblclick|fill|type|check|uncheck|hover|press|select_option)\(([^()]*)\)\s*$/.exec(sn), tg = tail && target(sn);
+  if (tail && tg) { // `page.get_by_role('button', name='Save').click()`: find and act in one line
+    const [word, name] = tg, w = word ? ' ' + word : '', tgs = (word ? word + ' ' : '') + (name ? '«' + name + '»' : '');
+    const val = lits(tail[2])[0] || variable(tail[2]);
+    if (tail[1] === 'fill' || tail[1] === 'type') return one('Type', val, 'into ' + tgs.trim());
+    if (tail[1] === 'select_option') return one('Choose', val, 'in ' + tgs.trim());
+    const v = { click: 'Click', dblclick: 'Double-click', check: 'Tick', uncheck: 'Untick', hover: 'Hover over', press: 'Press key in' }[tail[1]];
+    return one(v + w, name);
+  }
+  if (/to_be_visible|toBeVisible|should\(['"]be\.visible/.test(sn)) return one('Check that', L[0], 'is visible');
+  if (/to_have_text|to_contain_text|to_have_value|toHaveText|toContainText|should\(['"](contain|have\.text)/.test(sn)) return one('Check text', L[L.length - 1], L.length > 1 ? `in «${L[0]}»` : '');
+  if (/to_have_url|toHaveURL|url\(\)\.should/.test(sn)) return one('Check page address', L[0]);
+  const role = /get_by_role\(\s*['"]([^'"]+)['"]/.exec(sn) || /getByRole\(\s*['"]([^'"]+)['"]/.exec(sn);
+  if (role) return one('Find ' + role[1], (/name\s*[=:]\s*['"]([^'"]+)['"]/.exec(sn) || [])[1] || '');
+  if (/get_by_text|getByText|cy\.contains/.test(sn)) return one('Find text', L[0]);
+  if (/get_by_label|get_by_placeholder|getByLabel|getByPlaceholder/.test(sn)) return one('Find field', L[0]);
+  if (/get_by_test_id|get_by_alt_text|get_by_title|getByTestId/.test(sn)) return one('Find element', L[0]);
+  if (method === 'wait_for_selector') return one('Wait until', L[0], 'appears');
+  if (/^(locator|find_element\w*|query_selector\w*|find_elements?|\$|\$\$)$/.test(method) || /cy\.get\(/.test(sn)) return one('Find', L[L.length - 1]);
+  if (/^(goto|navigate|navigate_to|open|open_url|visit|go_to|to)$/.test(method) || (method === 'get' && /driver|browser|page/.test(callee))) return one('Go to page', L[0]);
+  if (/^(dblclick|double_click)$/.test(method)) return one('Double-click', L[0]);
+  if (/^(click|tap|press_button)$/.test(method)) return one('Click', L[0]);
+  if (/^(fill|type|send_keys|set_value|input|enter|clear_and_type)$/.test(method)) return A.length > 1 ? one('Type', A[A.length - 1], `into «${A[0]}»`) : one('Type into', A[0]);
+  if (/^(set_input_files|upload)$/.test(method)) return one('Upload file', L[0]);
+  if (/^(check|tick)$/.test(method)) return one('Tick', L[0]);
+  if (/^uncheck$/.test(method)) return one('Untick', L[0]);
+  if (/^(select_option|select|choose)$/.test(method)) return one('Choose', A[A.length - 1] || '', A.length > 1 ? `in «${A[0]}»` : '');
+  if (/^(press|key|keyboard)$/.test(method)) return one('Press key', L[0]);
+  if (/^(hover|mouse_over)$/.test(method)) return one('Hover over', L[0]);
+  if (/^wait_for_url$/.test(method)) return one('Wait for page', L[0]);
+  if (/^wait_for_load_state$/.test(method)) return one('Wait until the page loads', '');
+  if (/^(wait|wait_for\w*|wait_until|sleep|until)$/.test(method)) return one('Wait', L[0]);
+  if (/^(expect|assert\w*|verify\w*|should\w*|to_have\w*|to_be\w*)$/.test(method)) return one('Check', L[0]);
+  if (/^(execute|executemany|query|fetchone|fetchall|cursor|exec)$/.test(method)) return one('Run SQL', (L[0] || '').replace(/\s+/g, ' ').slice(0, 40));
+  if (/^(connect|login|log_in|sign_in|authenticate)$/.test(method)) return one('Sign in / connect', L[0]);
+  if (/^screenshot$/.test(method)) return one('Take a screenshot', '');
+  if (/^(close|quit)$/.test(method)) return one('Close', '');
+  if (/^(get|post|put|patch|delete|request|send)$/.test(method)) return one('Send ' + (/^(get|post|put|patch|delete)$/.test(method) ? method.toUpperCase() : 'request'), L[0]);
+  return { verb: cap(words(method || name)), arg: (A[0] || variable(args)).slice(0, 48), rest: '', known: false };
 }
 
 // the steps of a test, in the order they are written: one row each, with where it is written and by which function
@@ -154,7 +202,7 @@ export function script(map, t) {
     if (s.from === PRE) { rows.push({ i, n: ++n, path: [], depth: 1, kind: 'pre', verb: 'Before the test', arg: '', text: s.snippet.replace('runs before the test: ', ''), file: to && to.f, fn: 'prestart', line: 0 }); return; }
     const ext = to && to.k === 'ext';
     const d = describe(s.snippet, ext, to && to.q);
-    rows.push({ i, n: ++n, path, snippet: s.snippet, depth: s.depth, kind: ext ? 'act' : 'call', verb: ext ? d.verb : cap(words(to ? to.q.split(/[.:]+/).pop() : '')), arg: d.arg, text: ext ? (to && to.q) : '',
+    rows.push({ i, n: ++n, path, snippet: s.snippet, depth: s.depth, kind: ext ? 'act' : 'call', verb: ext ? d.verb : cap(words(to ? to.q.split(/[.:]+/).pop() : '')), arg: d.arg, rest: ext ? d.rest : '', known: ext && d.known, text: ext ? (to && to.q) : '',
       file: ext ? (from && from.f) : (to && to.f), fn: ext ? short(from) : short(to), line: ext ? s.line : (to && to.l) });
   });
   const top = Math.min(...rows.filter(r => r.kind !== 'pre').map(r => r.depth)); // the test's own calls are level 1, whatever the Prestart shifted
@@ -164,14 +212,24 @@ export function script(map, t) {
 
 
 // ---- the steps chain: only the actions, one after another, no jumps back into other blocks ----
-const PER = 3;
-export function chainView(map, t) {
+const quote = a => (!a ? '' : /^‹/.test(a) ? a : '«' + a + '»');
+const nice = fn => cap(String(fn || '').split('.').map(words).join(' · '));
+export const labelOf = r => [r.verb, quote(r.arg), r.rest].filter(Boolean).join(' ');
+export function chainView(map, t, per = 3) {
+  const PER = Math.max(1, per | 0);
   const rows = script(map, t);
   const leaves = rows.filter((r, k) => !(r.kind === 'act' && /^fixture /.test(r.snippet || '')) && (r.kind === 'pre' || !rows[k + 1] || rows[k + 1].depth <= r.depth));
-  const nodes = leaves.map((r, k) => ({ ...r, id: 'c' + r.i, k, x: 20 + (k % PER) * COLW, y: 20 + Math.floor(k / PER) * (ROWH + 36), group: r.path && r.path[0] ? r.path[0].name : '' }));
+  const acts = leaves.filter(r => r.kind === 'act' && r.known);
+  // what the test really does in the system (open, find, click, type, check) is the chain; the plumbing around it is one "configuration" node
+  const main = acts.length ? leaves.filter(r => r.kind === 'pre' || (r.kind === 'act' && r.known)) : leaves;
+  const cfg = acts.length ? leaves.filter(r => r.kind !== 'pre' && !(r.kind === 'act' && r.known)) : [];
+  const list = main.map(r => ({ ...r, label: r.kind === 'pre' ? r.verb : labelOf(r), sub: r.kind === 'pre' ? r.text : nice(r.fn), group: r.path && r.path[0] ? r.path[0].name : '' }));
+  if (cfg.length) list.splice(list.findIndex(r => r.kind === 'pre') + 1, 0, { i: -1, n: 0, kind: 'cfg', verb: 'Configuration', arg: '', rest: '', label: 'Configuration', sub: cfg.length + ' helper steps', items: cfg.map(r => ({ ...r, label: labelOf(r) })), path: [], depth: 1, text: '' });
+  const nodes = list.map((r, k) => ({ ...r, id: r.kind === 'cfg' ? 'cfg' : 'c' + r.i, k, x: 20 + (k % PER) * COLW, y: 20 + Math.floor(k / PER) * (ROWH + 36) }));
   const edges = nodes.slice(1).map((n, k) => ({ key: nodes[k].id + '>' + n.id, from: nodes[k].id, to: n.id }));
   const rowsN = Math.ceil(nodes.length / PER);
+  const real = nodes.filter(n => n.kind !== 'cfg');
   return { nodes, pos: new Map(nodes.map(n => [n.id, n])), edges, width: 40 + Math.min(nodes.length, PER) * COLW, height: 40 + rowsN * (ROWH + 36),
     // the step being played -> the action it belongs to (the next action at or after it)
-    activeFor: cur => { const n = nodes.find(x => x.i >= cur); return n ? n.id : nodes.length ? nodes[nodes.length - 1].id : null; } };
+    activeFor: cur => { const n = real.find(x => x.i >= cur); return n ? n.id : real.length ? real[real.length - 1].id : null; } };
 }
