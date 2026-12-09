@@ -84,8 +84,8 @@ class Payload(unittest.TestCase):
                 meta = make_update.pack(out, "deadbeef12345")
                 self.assertEqual(meta["version"], (ROOT / "VERSION").read_text().strip())
                 self.assertEqual(meta["sha"], "deadbeef12345")
-                z = zipfile.ZipFile(out / "Immersa-update.zip")
-                names = set(z.namelist())
+                with zipfile.ZipFile(out / "Immersa-update.zip") as z:  # closed before the folder is removed (Windows locks open files)
+                    names = set(z.namelist())
                 for need in hotupdate.REQUIRED:
                     self.assertIn(need, names)
                 self.assertFalse([n for n in names if "__pycache__" in n or n.startswith("tests/")])
