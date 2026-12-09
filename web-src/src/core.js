@@ -1,5 +1,4 @@
 // Общее ядро для VR и ПК: API, PIN, живой поток (SSE), проекты, симуляция, запись голоса.
-import * as AT from './autotest.js';
 
 export const COLORS = { platform: '#a371f7', frontend: '#58a6ff', backend: '#3fb950', database: '#d29922', engine: '#f778ba',
   ai: '#ff7b72', auth: '#79c0ff', hosting: '#56d4dd', tools: '#8b949e', assets: '#e3b341', other: '#6e7681',
@@ -29,7 +28,7 @@ export const state = {
   activity: [], busy: null, connected: false,
   world: localStorage.getItem('vrsb-world') || 'hub',
   settings: { voice: true, ...JSON.parse(localStorage.getItem('vrsb-settings') || '{}') },
-  codemap: null, chatOpen: false, unread: 0, focusCard: null,
+  codemap: null, testmap: null, chatOpen: false, unread: 0, focusCard: null,
   testLive: null, // живой прогресс теста: { target, startedAt, total, phase, checks[], ended, ok, counts }
 };
 
@@ -39,6 +38,7 @@ export const WORLDS = [
   { id: 'arch', icon: '1', title: 'Architecture', step: 1, color: '#0a84ff', hint: 'What the system is made of' },
   { id: 'logic', icon: '2', title: 'Logic', step: 2, color: '#bf5af2', hint: 'How each part works, step by step' },
   { id: 'code', icon: '3', title: 'Code', step: 3, color: '#ff9f0a', hint: 'Every file and how they connect' },
+  { id: 'testrun', icon: 'play', title: 'Test run', step: 4, color: '#3fb950', hint: 'Every test and what it calls', testsOnly: true, pcOnly: true },
   { id: 'devops', icon: '4', title: 'DevOps', step: 4, color: '#30d158', hint: 'Servers, deploy, containers and tests' },
   { id: 'servers', icon: 'S', title: 'Servers', color: '#64d2ff', hint: 'All connected servers and their state', global: true, pcOnly: true },
   { id: 'optimize', icon: 'bolt', title: 'Optimize', color: '#ffd60a', hint: 'One shared database and cache for all apps on a server', global: true, pcOnly: true },
@@ -50,9 +50,8 @@ export const KINDS = { web: 'Web app / API', bot: 'Bot', script: 'Script or job'
 const WEB_ONLY = ['devops', 'servers', 'optimize'];
 export const projectKind = () => state.project?.kind || '';
 export const isTests = () => projectKind() === 'tests';
-export const testRun = () => AT.scenarios(board());
 export const isWeb = () => { const k = projectKind(); return !k || k === 'web'; };
-export const visibleWorlds = () => WORLDS.filter(w => isWeb() || !WEB_ONLY.includes(w.id));
+export const visibleWorlds = () => WORLDS.filter(w => (isWeb() || !WEB_ONLY.includes(w.id)) && (!w.testsOnly || isTests()));
 export function setKind(k) { // the person corrects the guess: it is saved in the board and wins over any later guess
   if (!state.project || !(k in KINDS)) return;
   state.project.board.kind = k; state.project.board.kindBy = 'user'; state.project.kind = k; state.project.kindSource = 'board';
@@ -216,7 +215,7 @@ export async function reloadProject(switched) {
       if (p.id !== state.current) return;
       if (busySeq !== seq0) p.busy = state.busy; // пока ждали ответ, пришло свежее событие «занят/свободен» — оно точнее
       const prevWarn = new Set((state.project?.id === p.id ? state.project.board.warnings : p.board.warnings).map(w => w.id));
-      if (switched || state.codemap?.pid !== p.id) { state.codemap = null; state.focusCard = null; }
+      if (switched || state.codemap?.pid !== p.id) { state.codemap = null; state.testmap = null; state.focusCard = null; }
       state.project = p; state.busy = p.busy;
       if (!visibleWorlds().some(w => w.id === state.world)) setWorld('arch'); // the project is not a web app: its web tabs are gone
       emit('project', p, !!switched);
@@ -297,6 +296,23 @@ export async function importProject(path, title, kind) {
   const r = await api('/api/import', { path, title, ...(kind ? { kind } : {}) });
   await selectProject(r.id, true);
   return r;
+}
+// the map of every automated test and what it calls (read from the code, nothing is run)
+let tmLoading = null;
+export async function loadTestmap(force) {
+  const pid = state.project?.id; if (!pid) return null;
+  if (!force && state.testmap?.pid === pid) return state.testmap;
+  if (tmLoading) return tmLoading;
+  emit('testmapLoading', true);
+  tmLoading = (async () => {
+    try {
+      const d = await api(`/api/p/${pid}/testmap${force ? '?force=true' : ''}`);
+      if (state.project?.id !== pid) return null;
+      d.pid = pid; state.testmap = d; emit('testmap', d); return d;
+    } catch (e) { emit('error', e); return null; }
+    finally { tmLoading = null; emit('testmapLoading', false); }
+  })();
+  return tmLoading;
 }
 let cmLoading = null;
 export async function loadCodemap(force) {

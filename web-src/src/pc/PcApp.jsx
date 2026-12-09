@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import * as C from '../core.js';
 import { useCoreEvents } from '../hooks.js';
 import Graph from './Graph.jsx';
-import { ChatPanel, DetailsPanel, EndpointsPanel, TestRunPanel, WarningsPanel, useWarningToasts } from './panels.jsx';
+import { ChatPanel, DetailsPanel, EndpointsPanel, WarningsPanel, useWarningToasts } from './panels.jsx';
 import { Bare, StopBtn, UiProvider, useUi } from './ui.jsx';
 import { OptimizeView } from './Optimize.jsx';
+import { TestRunView } from './TestRun.jsx';
 import { AppSettings, ServersView, CodeView, DevopsView, HubView, LogicView, WorldNav, WorldStage } from './worlds.jsx';
 import { Gear, Home, Ico, Mic, Terminal, Visor, Wifi } from './icons.jsx';
 import { nextTheme, setTheme, themeMode } from '../theme.js';
@@ -173,7 +174,7 @@ function Shell() {
 
   const gl = state.world === 'servers' || state.world === 'optimize';
   const w = state.project || !booted || gl ? state.world : 'hub';
-  const View = { logic: LogicView, devops: DevopsView, code: CodeView, servers: ServersView, optimize: OptimizeView }[w];
+  const View = { logic: LogicView, devops: DevopsView, code: CodeView, testrun: TestRunView, servers: ServersView, optimize: OptimizeView }[w];
   return (
     <div className="pc" data-world={w}>
       <TopBar />
@@ -212,7 +213,6 @@ function ArchInspector({ fit }) {
         <button className="pill" onClick={fit} title="Fit the whole map">⤢</button>
         {b.cards.length > 1 && <button className="pill" onClick={() => C.emit('arrange')} title="Arrange the cards neatly by their links — fewer crossing arrows">▦ Arrange</button>}
         {!!b.warnings.length && <button className={'pill warn' + (tab === 'risks' ? ' on' : '')} onClick={() => setTab(t => t === 'risks' ? null : 'risks')}><Ico n="alert" size={13} /> Risks · {b.warnings.length}</button>}
-        {C.isTests() && !!b.cards.length && <button className={'pill' + (tab === 'testrun' ? ' on' : '')} onClick={() => setTab(t => t === 'testrun' ? null : 'testrun')}>Test run · {C.testRun().list.length}</button>}
         {!!b.endpoints.length && <button className={'pill' + (tab === 'api' ? ' on' : '')} onClick={() => setTab(t => t === 'api' ? null : 'api')}>Requests · {b.endpoints.length}</button>}
       </div>
       <div className={'inspector' + (open ? ' open' : '')}>
@@ -221,12 +221,11 @@ function ArchInspector({ fit }) {
             <button className={tab === 'card' ? 'on' : ''} disabled={!selectedId} onClick={() => setTab('card')}>Component</button>
             <button className={tab === 'risks' ? 'on' : ''} onClick={() => setTab('risks')}>Risks</button>
             {C.isWeb() && <button className={tab === 'api' ? 'on' : ''} onClick={() => setTab('api')}>Requests</button>}
-            {C.isTests() && <button className={tab === 'testrun' ? 'on' : ''} onClick={() => setTab('testrun')}>Test run</button>}
           </div>
           <button className="ghost" onClick={close}>✕</button>
         </div>
         <div className="insp-body" key={tab}>
-          <Bare>{tab === 'card' ? <DetailsPanel /> : tab === 'risks' ? <WarningsPanel /> : tab === 'api' ? <EndpointsPanel /> : tab === 'testrun' ? <TestRunPanel /> : null}</Bare>
+          <Bare>{tab === 'card' ? <DetailsPanel /> : tab === 'risks' ? <WarningsPanel /> : tab === 'api' ? <EndpointsPanel /> : null}</Bare>
         </div>
       </div>
     </>

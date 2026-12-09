@@ -1,0 +1,80 @@
+// The call tree of one automated test, read from the test map (nothing is executed): test -> steps -> pages -> components -> the outside world.
+const MAX_NODES = 70, MAX_STEPS = 400, MAX_DEPTH = 10, COLW = 236, ROWH = 50, NW = 190, NH = 38;
+export const SIZE = { COLW, ROWH, NW, NH };
+
+export const short = s => (s ? (s.q.includes('::') ? s.q : s.q.split('.').slice(-2).join('.')) : '?');
+export const dirName = s => (s && s.y ? s.y.split('/').slice(-2).join('/') : s && s.k === 'ext' ? 'outside' : '(root)');
+
+export function tree(map, testId) {
+  const nodes = new Map(), edges = new Map(), steps = [], order = [];
+  let truncated = false;
+  const add = (id, depth) => {
+    if (nodes.has(id)) return nodes.get(id);
+    if (nodes.size >= MAX_NODES) { truncated = true; return null; }
+    const n = { id, sym: map.syms[id] || { q: id, f: '', l: 0, k: 'func', y: '' }, col: depth, row: 0 };
+    nodes.set(id, n); order.push(n); return n;
+  };
+  const expanded = new Set();
+  const visit = (id, depth, stack) => {
+    if (expanded.has(id)) return;
+    expanded.add(id);
+    for (const [to, line, snippet] of map.calls[id] || []) {
+      if (steps.length >= MAX_STEPS) { truncated = true; return; }
+      const again = nodes.has(to);
+      const t = add(to, depth + 1);
+      if (!t) continue;
+      const key = id + '>' + to;
+      if (!edges.has(key)) edges.set(key, { key, from: id, to, line, snippet, n: 0 });
+      edges.get(key).n++;
+      steps.push({ from: id, to, line, snippet, ret: false, depth: depth + 1 });
+      if (!stack.has(to) && depth + 1 < MAX_DEPTH && !again) {
+        stack.add(to); visit(to, depth + 1, stack); stack.delete(to);
+      }
+      steps.push({ from: to, to: id, line, snippet: '', ret: true, depth });
+    }
+  };
+  if (!add(testId, 0)) return { nodes: [], edges: [], steps: [], width: 0, height: 0, truncated };
+  visit(testId, 0, new Set([testId]));
+  const rows = new Map();
+  order.forEach(n => { const r = rows.get(n.col) || 0; n.row = r; rows.set(n.col, r + 1); });
+  const list = order.map(n => ({ ...n, x: 20 + n.col * COLW, y: 20 + n.row * ROWH }));
+  const pos = new Map(list.map(n => [n.id, n]));
+  const maxCol = Math.max(...list.map(n => n.col)), maxRow = Math.max(...rows.values());
+  return { nodes: list, pos, edges: [...edges.values()], steps, width: 40 + (maxCol + 1) * COLW, height: 40 + maxRow * ROWH, truncated };
+}
+
+// a stable colour for a folder (the layer of the code): the same folder always gets the same hue
+export function layerColor(sym) {
+  if (!sym) return '#8b949e';
+  if (sym.k === 'ext') return '#f778ba';
+  if (sym.k === 'test') return '#58a6ff';
+  const name = sym.y || '(root)';
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return `hsl(${h % 360} 62% 62%)`;
+}
+
+// how the layers talk to each other: folder -> folder, how many calls (reached code only)
+export function flows(map) {
+  const m = new Map();
+  for (const [from, list] of Object.entries(map.calls)) {
+    const a = dirName(map.syms[from]);
+    for (const [to] of list) {
+      const b = dirName(map.syms[to]);
+      if (a === b) continue;
+      const k = a + '\u0000' + b; m.set(k, (m.get(k) || 0) + 1);
+    }
+  }
+  return [...m].map(([k, n]) => { const [a, b] = k.split('\u0000'); return { a, b, n }; }).sort((x, y) => y.n - x.n);
+}
+
+export function groupTests(tests, q = '') {
+  const low = q.trim().toLowerCase();
+  const files = new Map();
+  for (const t of tests) {
+    if (low && !(t.name + ' ' + t.f + ' ' + t.cls).toLowerCase().includes(low)) continue;
+    if (!files.has(t.f)) files.set(t.f, []);
+    files.get(t.f).push(t);
+  }
+  return [...files].map(([f, items]) => ({ f, items }));
+}

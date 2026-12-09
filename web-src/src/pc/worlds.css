@@ -330,3 +330,51 @@ button:active:not(:disabled) { transform: scale(.96); }
 .fpane .flinks { max-height: none; }
 .focus-pill { display: inline-flex; align-items: center; gap: 7px; animation: rise .5s var(--spring); }
 .focus-pill i { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 8px currentColor; }
+
+/* ===== Test run: every test and what it calls ===== */
+.truns .tr-grid { display: grid; grid-template-columns: 290px minmax(380px, 1fr) 340px; gap: 14px; height: calc(100vh - 190px); min-height: 420px; }
+.truns .tr-list, .truns .tr-side { display: flex; flex-direction: column; min-height: 0; background: var(--glass); border: 1px solid #1d2a3a; border-radius: 14px; padding: 8px; }
+.truns .tr-list input { margin-bottom: 6px; }
+.truns .tr-play { margin-bottom: 6px; }
+.truns .tr-body, .truns .tr-sidebody { overflow: auto; flex: 1; min-height: 0; font-size: 13px; }
+.truns .tr-body summary { cursor: pointer; display: flex; justify-content: space-between; gap: 8px; padding: 5px 6px; border-radius: 7px; font-weight: 600; }
+.truns .tr-body summary:hover { background: #15202d; }
+.truns .tr-body summary small { color: #6e7f99; font-weight: 400; }
+.truns .tr-item { display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 12px; border-radius: 7px; cursor: pointer; font-size: 12.5px; }
+.truns .tr-item:hover { background: #15202d; }
+.truns .tr-item.on { background: #13233a; box-shadow: inset 2px 0 0 #58a6ff; }
+.truns .tr-item i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid #2a3a50; font: 700 10px/12px system-ui; text-align: center; color: #07110a; flex: none; }
+.truns .tr-item i.ok { background: #3fb950; border-color: #3fb950; }
+.truns .tr-item span { flex: 1; overflow-wrap: anywhere; }
+.truns .tr-item small { color: #6e7f99; }
+.truns .tr-item em { font-style: normal; font-size: 10.5px; color: #e3b341; border: 1px solid #5a4a1a; border-radius: 5px; padding: 0 4px; }
+.truns .tr-main { display: flex; flex-direction: column; gap: 8px; min-height: 0; min-width: 0; }
+.truns .tr-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.truns .tr-canvas { flex: 1; min-height: 0; overflow: auto; background: var(--glass); border: 1px solid #1d2a3a; border-radius: 14px; }
+.truns .tr-edge { fill: none; stroke: #2c3b52; stroke-width: 1.4; transition: stroke .3s, stroke-width .3s; }
+.truns .tr-edge.on { stroke: #3fb950; stroke-width: 2.2; }
+.truns .tr-node { cursor: pointer; }
+.truns .tr-node rect { fill: #0f1722; stroke: var(--lc); stroke-opacity: .45; stroke-width: 1.4; transition: fill .3s, stroke-opacity .3s; }
+.truns .tr-node.lit rect { fill: #11261a; stroke-opacity: 1; }
+.truns .tr-node.pick rect { stroke-width: 2.4; stroke-opacity: 1; }
+.truns .tr-node.now rect { fill: #17351f; stroke: #3fb950; stroke-opacity: 1; filter: drop-shadow(0 0 7px #3fb95099); }
+.truns .tr-node text { pointer-events: none; }
+.truns .t1 { font: 600 12px ui-monospace, Consolas, monospace; fill: #e6edf3; }
+.truns .t2 { font: 10.5px system-ui; fill: #7d8da6; }
+.truns .tr-pkt { fill: #fff; filter: drop-shadow(0 0 8px #3fb950); transition: transform linear, opacity .3s; transform-box: view-box; }
+.truns .tr-step { display: flex; gap: 8px; padding: 5px 6px; border-radius: 7px; cursor: pointer; opacity: .55; }
+.truns .tr-step.past { opacity: .85; }
+.truns .tr-step.on { opacity: 1; background: #13233a; box-shadow: inset 2px 0 0 #3fb950; }
+.truns .tr-step .n { color: #6e7f99; font: 11px ui-monospace, monospace; min-width: 20px; text-align: right; padding-top: 2px; }
+.truns .tr-step code { display: block; font: 11.5px ui-monospace, Consolas, monospace; color: #9fb0c8; overflow-wrap: anywhere; margin-top: 1px; }
+.truns .tr-detail h4, .truns .tr-cov h4 { margin: 12px 0 4px; font-size: 12px; color: #9fb0c8; }
+.truns .tr-big b { font-size: 30px; letter-spacing: -.5px; }
+.truns .tr-bar2 { display: grid; grid-template-columns: 1fr 90px 52px; gap: 8px; align-items: center; font-size: 12px; padding: 2px 0; }
+.truns .tr-bar2 > div { height: 6px; border-radius: 3px; background: #1a2536; overflow: hidden; }
+.truns .tr-bar2 i { display: block; height: 100%; background: #3fb950; }
+.truns .tr-bar2 small { color: #6e7f99; text-align: right; }
+.truns .tr-miss { padding: 4px 6px; border-radius: 7px; cursor: pointer; font-size: 12px; }
+.truns .tr-miss:hover { background: #15202d; }
+.truns .tr-miss b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.truns .tr-empty { display: flex; flex-direction: column; gap: 6px; padding: 40px; max-width: 560px; }
+@media (max-width: 1250px) { .truns .tr-grid { grid-template-columns: 240px 1fr; } .truns .tr-side { display: none; } }

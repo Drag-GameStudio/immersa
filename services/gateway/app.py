@@ -527,6 +527,11 @@ async def codemap(pid: str, force: bool = False):
     return await call("projects", "GET", f"/projects/{pid}/codemap", params={"force": str(force).lower()}, timeout=120)
 
 
+@app.get("/api/p/{pid}/testmap")
+async def testmap(pid: str, force: bool = False):
+    return await call("projects", "GET", f"/projects/{pid}/testmap", params={"force": str(force).lower()}, timeout=120)
+
+
 @app.get("/api/p/{pid}/file")
 async def project_file(pid: str, path: str):
     return await call("projects", "GET", f"/projects/{pid}/file", params={"path": path})

@@ -66,6 +66,7 @@ const ICONS = {
   logic: <><path d="M4 6h10M4 12h16M4 18h7" /><circle cx="18" cy="6" r="2" /><circle cx="15" cy="18" r="2" /></>,
   devops: <><path d="M4 17l5-5 4 4 7-8" /><path d="M15 8h5v5" /></>,
   code: <><path d="M9 7l-5 5 5 5M15 7l5 5-5 5" /></>,
+  testrun: <><circle cx="12" cy="12" r="9" /><path d="M10 8.5v7l6-3.5z" /></>,
   servers: <><rect x="3" y="4" width="18" height="6" rx="1.5" /><rect x="3" y="14" width="18" height="6" rx="1.5" /><path d="M7 7h.01M7 17h.01" /></>,
   optimize: <><path d="M13 3L5 13h6l-1 8 8-10h-6z" /></>,
 };

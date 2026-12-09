@@ -537,6 +537,17 @@ async def codemap(pid: str, force: bool = False):
     return await asyncio.to_thread(get_map, wd, force)
 
 
+@app.get("/projects/{pid}/testmap")
+async def testmap(pid: str, force: bool = False):
+    """Every automated test and what it calls (static reading, nothing is run)."""
+    import asyncio
+    from .testmap import get_map as get_test_map
+    wd = load(pid)["workDir"]
+    if not Path(wd).exists():
+        raise AppError(409, f"Project folder not found: {wd}")
+    return await asyncio.to_thread(get_test_map, wd, force)
+
+
 @app.get("/projects/{pid}/file")
 async def project_file(pid: str, path: str):
     import asyncio

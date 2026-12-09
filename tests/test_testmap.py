@@ -1,0 +1,230 @@
+"""Test run world: every automated test and what it calls, read from the code (nothing is executed)."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+os.environ.setdefault("IMMERSA_FROZEN_TEST", "1")
+os.environ.setdefault("IMMERSA_HOME", tempfile.mkdtemp(prefix="immersa-home-"))
+
+from services.projects import testmap as T  # noqa: E402
+
+SRC = ROOT / "web-src" / "src"
+
+FILES = {
+    "barslib/components/widgets.py": "class Button:\n    def __init__(self, page, label):\n        self.page = page\n    def click(self):\n        self.page.get_by_text('x').click()\n"
+                                     "class Grid:\n    def __init__(self, page):\n        self.page = page\n    def read_rows(self):\n        return self.page.locator('tr').all()\n",
+    "barslib/pages/base.py": "class BasePage:\n    def __init__(self, page):\n        self.page = page\n    def open_bank(self):\n        self.page.goto('https://x')\n",
+    "barslib/pages/login.py": "from barslib.components.widgets import Button, Grid\nfrom .base import BasePage\n"
+                              "class LoginPage(BasePage):\n    def __init__(self, page):\n        super().__init__(page)\n        self.submit = Button(page, 'Sign in')\n"
+                              "    def login(self, user):\n        self.page.fill('#u', user)\n        self.submit.click()\n        return AccountPage(self.page)\n"
+                              "class AccountPage(BasePage):\n    def __init__(self, page):\n        super().__init__(page)\n        self.grid = Grid(page)\n    def balance(self):\n        return self.grid.read_rows()\n",
+    "barslib/steps/bank.py": "from barslib.pages.login import LoginPage\nimport oracledb\n"
+                             "def open_and_login(page, user):\n    lp = LoginPage(page)\n    lp.open_bank()\n    return lp.login(user)\n"
+                             "def db_balance(user):\n    conn = oracledb.connect('dsn')\n    return conn.cursor()\n"
+                             "def unused_step():\n    pass\n",
+    "tests/conftest.py": "import pytest\nfrom barslib.steps import bank\n@pytest.fixture\ndef account(page):\n    return bank.open_and_login(page, 'u')\n",
+    "tests/test_balance.py": "import pytest\nfrom barslib.steps import bank\n"
+                             "def test_balance_matches_db(account):\n    shown = account.balance()\n    assert shown == bank.db_balance('u')\n"
+                             "@pytest.mark.parametrize('u', ['a', 'b'])\ndef test_login(page, u):\n    assert bank.open_and_login(page, u)\n"
+                             "class TestAccount:\n    def test_rows(self, account):\n        assert account.balance()\n",
+    "tests/login.spec.ts": "import { test, expect } from '@playwright/test';\nimport { LoginPage } from './pages/loginPage';\n"
+                           "test.describe('login', () => {\n  test('opens the bank', async ({ page }) => {\n    const lp = new LoginPage(page);\n    await lp.open();\n    await page.click('#x');\n  });\n});\n",
+    "tests/pages/loginPage.ts": "export class LoginPage { constructor(p){} async open(){} }\n",
+}
+
+
+def mk(files: dict[str, str]) -> str:
+    d = Path(tempfile.mkdtemp())
+    for n, t in files.items():
+        p = d / n
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(t, encoding="utf-8")
+    return str(d)
+
+
+def targets(d, tid):
+    return [c[0].split("::")[-1] for c in d["calls"].get(tid, [])]
+
+
+class Analyze(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.d = T.analyze(mk(FILES))
+
+    def test_every_test_is_found(self):
+        names = {t["id"] for t in self.d["tests"]}
+        self.assertEqual(names, {"tests/test_balance.py::test_balance_matches_db", "tests/test_balance.py::test_login", "tests/test_balance.py::TestAccount.test_rows",
+                                 "tests/login.spec.ts::opens the bank"})
+        login = next(t for t in self.d["tests"] if t["name"] == "test_login")
+        self.assertTrue(login["params"])
+        self.assertEqual(next(t for t in self.d["tests"] if t["name"] == "test_rows")["cls"], "TestAccount")
+        self.assertEqual(next(t for t in self.d["tests"] if t["name"] == "opens the bank")["cls"], "login")
+
+    def test_a_fixture_is_followed_and_its_object_type_is_known(self):
+        t = "tests/test_balance.py::test_balance_matches_db"
+        self.assertEqual(targets(self.d, t), ["account", "AccountPage.balance", "db_balance"])  # account.balance() is the page object the fixture returns
+        self.assertEqual(self.d["syms"]["tests/conftest.py::account"]["k"], "fixture")
+
+    def test_steps_pages_components_and_the_outside_world_are_chained(self):
+        c = self.d["calls"]
+        self.assertIn("barslib/steps/bank.py::open_and_login", [x[0] for x in c["tests/conftest.py::account"]])
+        self.assertEqual(targets(self.d, "barslib/steps/bank.py::open_and_login"), ["LoginPage.__init__", "BasePage.open_bank", "LoginPage.login"])
+        self.assertEqual(targets(self.d, "barslib/pages/login.py::LoginPage.login"), ["ext:playwright", "Button.click", "AccountPage.__init__"])
+        self.assertEqual(targets(self.d, "barslib/pages/login.py::AccountPage.balance"), ["Grid.read_rows"])
+        self.assertEqual(targets(self.d, "barslib/steps/bank.py::db_balance"), ["ext:oracledb", "ext:oracledb"])  # connect() and cursor(): two calls, two lines
+        self.assertEqual(self.d["syms"]["ext:oracledb"]["k"], "ext")
+
+    def test_super_attributes_and_inherited_methods(self):
+        self.assertEqual(targets(self.d, "barslib/pages/login.py::LoginPage.__init__"), ["BasePage.__init__", "Button.__init__"])
+        self.assertIn("BasePage.open_bank", targets(self.d, "barslib/steps/bank.py::open_and_login"))  # method of the base class, called on a LoginPage
+
+    def test_helpers_do_not_request_fixtures_and_decorators_are_not_calls(self):
+        self.assertNotIn("ext:playwright", targets(self.d, "barslib/components/widgets.py::Button.__init__"))
+        self.assertNotIn("ext:pytest", targets(self.d, "tests/test_balance.py::test_login"))  # @pytest.mark.parametrize(...) is a decorator
+        self.assertEqual(targets(self.d, "tests/test_balance.py::test_login"), ["ext:playwright", "open_and_login"])  # the `page` fixture, then the step
+
+    def test_call_sites_have_lines_and_code(self):
+        line, snippet = next((c[1], c[2]) for c in self.d["calls"]["barslib/steps/bank.py::open_and_login"] if c[0].endswith("open_bank"))
+        self.assertEqual((line, snippet), (5, "lp.open_bank()"))
+
+    def test_javascript_tests_show_the_files_they_use(self):
+        t = "tests/login.spec.ts::opens the bank"
+        self.assertEqual(targets(self.d, t), ["LoginPage", "ext:playwright"])
+        self.assertNotIn("ext:@playwright/test", targets(self.d, t))  # test() / expect() are the framework, not the system
+
+    def test_coverage_lists_what_no_test_reaches(self):
+        cov = self.d["cov"]
+        self.assertEqual(cov["miss"], [["barslib/steps/bank.py", ["unused_step"]]])
+        self.assertEqual((cov["total"], cov["covered"]), (8, 7))
+        self.assertTrue(any(d[0] == "barslib/pages" for d in cov["dirs"]))
+
+    def test_result_is_json(self):
+        json.dumps(self.d)
+
+
+class Robust(unittest.TestCase):
+    def test_a_broken_file_does_not_break_the_map(self):
+        d = T.analyze(mk({"tests/test_ok.py": "def test_a():\n    pass\n", "tests/test_bad.py": "def test_b(:\n"}))
+        self.assertEqual([t["name"] for t in d["tests"]], ["test_a"])
+
+    def test_no_tests_and_empty_project(self):
+        self.assertEqual(T.analyze(mk({"app.py": "x = 1\n"}))["tests"], [])
+        self.assertEqual(T.analyze(mk({}))["cov"]["total"], 0)
+
+    def test_recursion_and_cycles_terminate(self):
+        d = T.analyze(mk({"lib.py": "def a():\n    b()\ndef b():\n    a()\ndef c():\n    c()\n", "test_x.py": "from lib import a, c\ndef test_x():\n    a()\n    c()\n"}))
+        self.assertEqual(targets(d, "test_x.py::test_x"), ["a", "c"])
+        self.assertEqual(targets(d, "lib.py::a"), ["b"])
+
+    def test_unittest_classes_and_their_setup(self):
+        d = T.analyze(mk({"pages.py": "class P:\n    def go(self):\n        pass\n",
+                          "test_u.py": "import unittest\nfrom pages import P\nclass T(unittest.TestCase):\n    def setUp(self):\n        self.p = P()\n    def test_go(self):\n        self.p.go()\n"}))
+        self.assertEqual([t["id"] for t in d["tests"]], ["test_u.py::T.test_go"])
+        self.assertEqual(targets(d, "test_u.py::T.test_go"), ["T.setUp", "P.go"])
+
+    def test_relative_imports_and_packages_with_init(self):
+        d = T.analyze(mk({"pkg/__init__.py": "", "pkg/a.py": "def f():\n    pass\n", "pkg/b.py": "from . import a\ndef g():\n    a.f()\n",
+                          "tests/test_p.py": "from pkg import b\ndef test_p():\n    b.g()\n"}))
+        self.assertEqual(targets(d, "tests/test_p.py::test_p"), ["g"])
+        self.assertEqual(targets(d, "pkg/b.py::g"), ["f"])
+
+    def test_a_method_name_only_one_class_has_is_followed_even_through_an_unknown_object(self):
+        d = T.analyze(mk({"p.py": "class Report:\n    def export_pdf_report(self):\n        pass\n", "test_r.py": "def test_r(thing):\n    thing.export_pdf_report()\n    thing.click()\n"}))
+        self.assertEqual(targets(d, "test_r.py::test_r"), ["Report.export_pdf_report"])  # `click` is too common to guess
+
+    def test_cache_returns_the_same_map_until_forced(self):
+        root = mk({"test_a.py": "def test_a():\n    pass\n"})
+        first = T.get_map(root)
+        Path(root, "test_b.py").write_text("def test_b():\n    pass\n")
+        self.assertIs(T.get_map(root), first)
+        self.assertEqual(len(T.get_map(root, force=True)["tests"]), 2)
+
+
+def node_tree(map_: dict, tid: str) -> dict:
+    js = ("import {tree} from %s;\nconst [m, id] = JSON.parse(process.argv[1]);\nconst t = tree(m, id);\n"
+          "console.log(JSON.stringify({nodes: t.nodes.map(n => [n.id, n.col, n.row]), edges: t.edges.length, steps: t.steps, truncated: t.truncated}));" % json.dumps((SRC / "testgraph.js").as_uri()))
+    out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([map_, tid])], capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class Graph(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.d = T.analyze(mk(FILES))
+
+    def test_columns_follow_the_depth_and_steps_follow_the_call_order(self):
+        g = node_tree(self.d, "tests/test_balance.py::test_balance_matches_db")
+        cols = {n[0].split("::")[-1]: n[1] for n in g["nodes"]}
+        self.assertEqual(cols["test_balance_matches_db"], 0)
+        self.assertEqual(cols["account"], 1)
+        self.assertEqual(cols["open_and_login"], 2)
+        self.assertEqual(cols["LoginPage.login"], 3)
+        calls = [s["to"].split("::")[-1] for s in g["steps"] if not s["ret"]]
+        self.assertEqual(calls[:3], ["account", "ext:playwright", "open_and_login"])
+        self.assertTrue(any(s["ret"] for s in g["steps"]))
+
+    def test_every_call_comes_back_so_the_animation_ends_where_it_started(self):
+        g = node_tree(self.d, "tests/test_balance.py::test_login")
+        self.assertEqual(g["steps"][-1]["to"], "tests/test_balance.py::test_login")
+        self.assertEqual(len([s for s in g["steps"] if s["ret"]]), len([s for s in g["steps"] if not s["ret"]]))
+
+    def test_a_huge_tree_is_cut_not_frozen(self):
+        syms = {"t": {"q": "t", "f": "t.py", "l": 1, "k": "test", "y": ""}}
+        calls = {"t": [[f"f{i}", 1, ""] for i in range(200)]}
+        for i in range(200):
+            syms[f"f{i}"] = {"q": f"f{i}", "f": "a.py", "l": 1, "k": "func", "y": ""}
+        g = node_tree({"syms": syms, "calls": calls}, "t")
+        self.assertTrue(g["truncated"])
+        self.assertLessEqual(len(g["nodes"]), 70)
+
+    def test_unknown_test_gives_an_empty_tree(self):
+        self.assertEqual(node_tree({"syms": {}, "calls": {}}, "nope")["nodes"], [["nope", 0, 0]])
+
+
+class Wiring(unittest.TestCase):
+    def test_the_world_exists_only_for_autotests_and_only_on_pc(self):
+        core = (SRC / "core.js").read_text(encoding="utf-8")
+        self.assertIn("id: 'testrun'", core)
+        self.assertIn("testsOnly: true, pcOnly: true", core)
+        self.assertIn("(!w.testsOnly || isTests())", core)
+        self.assertIn("export const isTests = () => projectKind() === 'tests'", core)
+        app = (SRC / "pc" / "PcApp.jsx").read_text(encoding="utf-8")
+        self.assertIn("testrun: TestRunView", app)
+        self.assertIn("/testmap", core)
+
+    def test_gateway_and_projects_service_have_the_route(self):
+        self.assertIn('"/api/p/{pid}/testmap"', (ROOT / "services" / "gateway" / "app.py").read_text(encoding="utf-8"))
+        self.assertIn('"/projects/{pid}/testmap"', (ROOT / "services" / "projects" / "app.py").read_text(encoding="utf-8"))
+
+    def test_built_bundle_has_the_world(self):
+        js = "".join(p.read_text(encoding="utf-8", errors="ignore") for p in (ROOT / "web" / "app").glob("*.js"))
+        self.assertIn("Test run", js)
+        self.assertIn("nothing is run", js)
+
+    def test_endpoint_returns_the_map_of_an_imported_project(self):
+        try:
+            from fastapi.testclient import TestClient
+        except ImportError:
+            self.skipTest("httpx not installed")
+        import importlib
+        c = TestClient(importlib.import_module("services.projects.app").app)
+        d = mk(FILES)
+        pid = c.post("/projects/import", json={"path": d, "kind": "tests"}).json()["id"]
+        r = c.get(f"/projects/{pid}/testmap")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(len(r.json()["tests"]), 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

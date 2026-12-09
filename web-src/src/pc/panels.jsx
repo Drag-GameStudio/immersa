@@ -316,48 +316,6 @@ export function EndpointsPanel() {
   );
 }
 
-// ======================= ВИЗУАЛЬНЫЙ ПРОГОН АВТОТЕСТОВ =======================
-export function TestRunPanel() {
-  useCoreEvents('project', 'boardLocal');
-  const { trace } = useUi();
-  const [done, setDone] = useState({}), [playing, setPlaying] = useState(false), stop = useRef(false);
-  const r = C.testRun();
-  const mark = i => setDone(d => ({ ...d, [i]: true }));
-  const one = s => { stop.current = true; setPlaying(false); C.emit('traceScenario', { s, onDone: () => mark(s.i) }); };
-  const all = async () => {
-    if (playing) { stop.current = true; return; }
-    stop.current = false; setPlaying(true); setDone({});
-    for (const s of r.list) {
-      if (stop.current) break;
-      await new Promise(res => C.emit('traceScenario', { s, linger: 250, onDone: () => { mark(s.i); res(); } }));
-    }
-    setPlaying(false);
-  };
-  useEffect(() => () => { stop.current = true; }, []);
-  const bySuite = new Map();
-  r.list.forEach(s => { if (!bySuite.has(s.suite)) bySuite.set(s.suite, []); bySuite.get(s.suite).push(s); });
-  return (
-    <Panel id="testrun" title="Test run" icon="" count={r.list.length}>
-      <p className="muted small">A visual walkthrough: nothing is run. Immersa follows the links from each test suite to what it uses and checks.</p>
-      {!!r.list.length && <button className="ghost-btn" onClick={all}><Ico n={playing ? 'stop' : 'play'} size={13} /> {playing ? 'Stop' : 'Play all'}</button>}
-      {!r.list.length && <p className="muted">No test paths yet. They appear once the suites are linked to the code they check.</p>}
-      {[...bySuite].map(([id, items]) => (
-        <details key={id} className="grp" open>
-          <summary><span>{C.cardName(id)}</span><span className="cnt muted">{items.length}</span></summary>
-          {items.map(s => (
-            <div key={s.i} className={'ep' + (trace?.test?.i === s.i ? ' on' : '')} onClick={() => one(s)}>
-              <span className="m" style={{ background: done[s.i] ? '#3fb950' : '#8b949e' }}>{done[s.i] ? '✓' : '▶'}</span><span className="p">{C.cardName(s.target)}</span>
-              <div className="d" style={{ fontSize: 11 }}>{s.path.map(C.cardName).join(' → ')}</div>
-            </div>
-          ))}
-        </details>
-      ))}
-      {!!r.idle.length && <p className="small" style={{ color: '#e3b341' }}>Suites with no links, so nothing to walk: {r.idle.map(C.cardName).join(', ')}</p>}
-      {!!r.uncovered.length && <p className="small" style={{ color: '#e3b341' }}>No test reaches: {r.uncovered.map(C.cardName).join(', ')}</p>}
-    </Panel>
-  );
-}
-
 // ======================= СИМУЛЯЦИЯ =======================
 export function SimPanel() {
   useCoreEvents('project', 'boardLocal');
