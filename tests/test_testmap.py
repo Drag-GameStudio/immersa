@@ -517,6 +517,12 @@ class StepsChain(unittest.TestCase):
         self.assertEqual([x[1] for x in c["sections"]], ["Test"])  # only active steps: no Helpers group
         self.assertNotIn("Load «x»", [n["label"] for n in c["nodes"]])
 
+    def test_unrecognised_calls_are_shown_when_nothing_else_is(self):
+        files = {"helpers.py": "import json\ndef load(p):\n    return json.loads(p)\n",
+                 "tests/test_q.py": "from helpers import load\nfrom playwright.sync_api import Page\ndef test_q(page: Page):\n    load('x')\n"}
+        c = self.chain(files, "tests/test_q.py::test_q")
+        self.assertEqual([n["label"] for n in c["nodes"] if n["sec"] == 0], ["Load «x»"])
+
     def test_the_chain_wraps_into_rows(self):
         files = {"pages.py": self.PAGES, "tests/test_w.py": "from pages import *\n"}
         body = "".join("    open_menu(page)\n    save(page)\n    login(page)\n    open_menu(page)\n")

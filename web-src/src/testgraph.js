@@ -258,6 +258,7 @@ export function chainView(map, t, per = 3, isCollapsed = () => false, scope = nu
     mk(n, test, parent);
   };
   top.kids.forEach(k => place(k, ''));
+  if (!test.length) test.push(...helpers.filter(n => n.kind !== 'act').sort((x, y) => x.i - y.i)); // nothing recognised as an action (own wrappers): show the calls themselves rather than an empty test
   const first = test.findIndex(n => n.prod > 0); // the test starts where the work with the product starts; what comes before (connections, preparation) is setup
   if (first > 0 && !scopeInfo) setup.push(...test.splice(0, first));
   const secs = [
