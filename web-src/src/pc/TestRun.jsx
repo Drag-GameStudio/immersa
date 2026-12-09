@@ -4,7 +4,7 @@ import * as C from '../core.js';
 import { useCoreEvents } from '../hooks.js';
 import { Ico } from './icons.jsx';
 import { Loader } from './ui.jsx';
-import { PRE, SIZE, chain, dirName, flows, groupTests, layerColor, roleOf, short, tree } from '../testgraph.js';
+import { PRE, SIZE, chain, dirName, flows, groupTests, layerColor, roleOf, script, short, tree } from '../testgraph.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const where = s => (s && s.f ? `${s.f}${s.l ? ':' + s.l : ''}` : s ? s.q : '');
@@ -17,6 +17,9 @@ export function TestRunView() {
   const rkey = 'tr-roles:' + (C.state.project?.id || '');
   const [roles, setRoles] = useState(() => { try { return JSON.parse(localStorage.getItem(rkey) || '{}'); } catch { return {}; } });
   const [showSelf, setShowSelf] = useState(false);
+  const [mode, setModeS] = useState(() => { try { return localStorage.getItem('tr-mode') === 'simple' ? 'simple' : 'graph'; } catch { return 'graph'; } });
+  const setMode = m => { setModeS(m); try { localStorage.setItem('tr-mode', m); } catch { /* no storage */ } };
+  const simpleRef = useRef(null);
   const setRole = (f, r) => setRoles(o => { const n = { ...o, [f]: r }; try { localStorage.setItem(rkey, JSON.stringify(n)); } catch { /* no storage */ } return n; });
   const run = useRef(0), speedRef = useRef(1), logRef = useRef(null), canvasRef = useRef(null);
   speedRef.current = speed;
@@ -67,6 +70,9 @@ export function TestRunView() {
     const outY = n.y < el.scrollTop + 10 || n.y + SIZE.NH > el.scrollTop + el.clientHeight - 10;
     if (outX || outY) el.scrollTo({ left: outX ? Math.max(0, n.x - 150) : el.scrollLeft, top: outY ? Math.max(0, n.y - el.clientHeight / 2) : el.scrollTop, behavior: 'smooth' }); // only when the step leaves the view
   }, [cur]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { // the simple list follows the running step too
+    const el = simpleRef.current?.querySelector('.on'); el && el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [cur, mode]);
   const openCode = f => { if (!f) return; C.setWorld('code'); setTimeout(() => C.emit('openFile', f), 60); };
 
   if (!map) return <div className="wview truns"><Header /><Loader text="Reading the tests (nothing is run)" /></div>;
@@ -119,12 +125,22 @@ export function TestRunView() {
               <div className="tr-bar">
                 <div><b>{test.name}</b><small className="muted"> {test.f}:{test.l}</small>{test.why && <small className="tr-why"> · {roleOf(test, roles) === 'self' ? 'program test' : 'product test'}: {test.why}</small>}</div>
                 <span style={{ flex: 1 }} />
+                <div className="seg mini" title="Graph: nodes and arrows. Simple: the test as a list of plain steps.">
+                  <button className={mode === 'graph' ? 'on' : ''} onClick={() => setMode('graph')}>Graph</button>
+                  <button className={mode === 'simple' ? 'on' : ''} onClick={() => setMode('simple')}>Simple</button>
+                </div>
                 <label className="small muted">Speed <select value={speed} onChange={e => setSpeed(+e.target.value)}><option value={0.5}>0.5×</option><option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option></select></label>
                 <button className="ghost-btn" onClick={() => openCode(test.f)}>Open in Code</button>
                 <button className="primary-btn" onClick={() => (playing ? stop() : playOne())}><Ico n={playing ? 'stop' : 'play'} size={13} /> {playing ? 'Stop' : 'Play this test'}</button>
               </div>
             )}
-            <div className="tr-canvas" ref={canvasRef}>
+            {mode === 'simple' && t && (
+              <div className="tr-canvas tr-simple" ref={simpleRef}>
+                <SimpleList rows={script(map, t)} cur={cur} onJump={i => { stop(); setCur(i); }} onOpen={openCode} />
+                {t.truncated && <p className="muted small" style={{ padding: '0 20px 12px' }}>The test is long: only the first {t.steps.length / 2 | 0} steps are listed.</p>}
+              </div>
+            )}
+            <div className="tr-canvas" ref={canvasRef} style={mode === 'simple' ? { display: 'none' } : undefined}>
               {t && t.nodes.length > 0 && (
                 <svg width={Math.max(t.width, 600)} height={Math.max(t.height, 120)}>
                   {t.edges.map(e => {
@@ -166,6 +182,23 @@ export function TestRunView() {
         </div>
       )}
     </div>
+  );
+}
+
+function SimpleList({ rows, cur, onJump, onOpen }) {
+  if (!rows.length) return <p className="muted" style={{ padding: 20 }}>This test calls nothing that Immersa could follow.</p>;
+  return (
+    <ol className="tr-script">
+      {rows.map(r => (
+        <li key={r.i} className={'tr-row ' + r.kind + (r.i === cur ? ' on' : '') + (r.i < cur ? ' past' : '')} style={{ marginLeft: Math.min(r.depth - 1, 5) * 18 }} onClick={() => onJump(r.i)}>
+          <span className="n">{r.n}</span>
+          <div>
+            <div className="tr-sent"><b>{r.verb}</b>{r.arg && <span className="tr-arg"> «{r.arg}»</span>}{r.text && <span className="muted"> {r.kind === 'pre' ? r.text : '· ' + r.text}</span>}</div>
+            {r.kind !== 'pre' && <div className="tr-via muted"><span>{r.kind === 'act' ? 'written in' : 'defined in'}</span> <a onClick={e => { e.stopPropagation(); onOpen(r.file); }}>{r.file}{r.line ? ':' + r.line : ''}</a> · <code>{r.fn}</code></div>}
+          </div>
+        </li>
+      ))}
+    </ol>
   );
 }
 

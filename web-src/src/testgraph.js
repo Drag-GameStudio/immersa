@@ -116,3 +116,43 @@ export function groupTests(tests, q = '', keep = () => true) {
 
 // Is it a test case of the PRODUCT, or a test of the test program itself? Immersa guesses (testmap.py); the person can move a whole file.
 export const roleOf = (t, overrides = {}) => overrides[t.f] || t.role || 'case';
+
+// ---- simplified view: every step as one plain sentence ("Click «Save»  via pages/main.py · MainPage.save") ----
+const VERBS = [
+  [/^(dblclick|double_click)$/, 'Double-click'], [/^(click|tap|press_button)$/, 'Click'], [/^(fill|type|send_keys|set_value|input|enter|set_input_files)$/, 'Type into'],
+  [/^(goto|navigate|open|open_url|visit|get_url|go_to|navigate_to)$/, 'Open'], [/^(check|tick)$/, 'Tick'], [/^(uncheck)$/, 'Untick'], [/^(select_option|select|choose)$/, 'Select'],
+  [/^(press|key|keyboard)$/, 'Press'], [/^(hover|mouse_over)$/, 'Hover over'], [/^(wait|wait_for\w*|sleep|until)$/, 'Wait for'],
+  [/^(expect|assert\w*|verify\w*|should\w*|to_have\w*|to_be\w*)$/, 'Check'], [/^(execute|executemany|query|fetchone|fetchall|cursor)$/, 'Run a database query'],
+  [/^(connect|login|log_in|sign_in|authenticate)$/, 'Sign in / connect'], [/^(upload)$/, 'Upload'], [/^(screenshot)$/, 'Take a screenshot'], [/^(close|quit)$/, 'Close'],
+  [/^(get|post|put|patch|delete|request|send)$/, 'Send a request'], [/^(locator|get_by_\w+|find_element\w*|query_selector\w*)$/, 'Find'],
+];
+const words = n => String(n || '').replace(/^_+/, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_+/g, ' ').trim().toLowerCase();
+const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : s);
+
+// snippet: the source line of the call; ext: the call leaves the project (a browser, a driver, an API)
+export function describe(snippet, ext, name) {
+  const m = /([A-Za-z_][\w.]*)\s*\(/.exec(snippet || '');
+  const callee = m ? m[1] : '';
+  const method = (callee.split('.').pop() || name || '').trim();
+  const args = m ? snippet.slice(m.index + m[0].length).replace(/\)\s*[;:]?\s*$/, '') : '';
+  const lit = /(['"`])((?:\\.|(?!\1).)*)\1/.exec(args);
+  const first = lit ? lit[2] : (args.split(',')[0] || '').replace(/^\s*(\w+\s*=)?\s*/, '').trim();
+  const verb = ext ? (VERBS.find(([re]) => re.test(method)) || [])[1] : null;
+  const label = verb || cap(words(method || name));
+  return { verb: label, arg: first.slice(0, 48), known: !!verb };
+}
+
+// the steps of a test, in the order they are written: one row each, with where it is written and by which function
+export function script(map, t) {
+  const rows = []; let n = 0;
+  t.steps.forEach((s, i) => {
+    if (s.ret) return;
+    const to = t.sym(s.to), from = t.sym(s.from);
+    if (s.from === PRE) { rows.push({ i, n: ++n, depth: 1, kind: 'pre', verb: 'Before the test', arg: '', text: s.snippet.replace('runs before the test: ', ''), file: to && to.f, fn: 'prestart', line: 0 }); return; }
+    const ext = to && to.k === 'ext';
+    const d = describe(s.snippet, ext, to && to.q);
+    rows.push({ i, n: ++n, depth: s.depth, kind: ext ? 'act' : 'call', verb: ext ? d.verb : cap(words(to ? to.q.split(/[.:]+/).pop() : '')), arg: d.arg, text: ext ? (to && to.q) : '',
+      file: ext ? (from && from.f) : (to && to.f), fn: ext ? short(from) : short(to), line: ext ? s.line : (to && to.l) });
+  });
+  return rows;
+}

@@ -163,6 +163,8 @@ class Roles(unittest.TestCase):
         self.assertIn("Also show tests of the test program", jsx)
         self.assertIn("setRole(g.f", jsx)
         self.assertIn("PrestartDetail", jsx)
+        self.assertIn("SimpleList", jsx)
+        self.assertIn("tr-mode", jsx)
         self.assertIn("const [showSelf, setShowSelf] = useState(false)", jsx)
 
 
@@ -414,6 +416,34 @@ class PrestartGraph(unittest.TestCase):
         g = node_tree(d, "tests/test_x.py::test_x")
         self.assertEqual([n[1] for n in g["nodes"]], [0, 1])
         self.assertNotIn("__prestart", [n[0] for n in g["nodes"]])
+
+
+def node_script(map_: dict, tid: str) -> list:
+    js = ("import {tree, script} from %s;\nconst [m, id] = JSON.parse(process.argv[1]);\nconst t = tree(m, id);\n"
+          "console.log(JSON.stringify(script(m, t)));" % json.dumps((SRC / "testgraph.js").as_uri()))
+    out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([map_, tid])], capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class SimpleView(unittest.TestCase):
+    def test_a_click_reads_as_a_sentence_with_where_it_is_written(self):
+        files = {"pages.py": "class Main:\n    def __init__(self, page):\n        self.page = page\n    def save(self):\n        self.page.click('Save')\n    def fill_name(self):\n        self.page.fill('#name', 'Ann')\n",
+                 "tests/test_s.py": "from pages import Main\nfrom playwright.sync_api import Page\ndef test_s(page: Page):\n    m = Main(page)\n    m.fill_name()\n    m.save()\n"}
+        rows = node_script(T.analyze(mk(files)), "tests/test_s.py::test_s")
+        acts = [r for r in rows if r["kind"] == "act"]
+        self.assertIn(("Click", "Save"), [(r["verb"], r["arg"]) for r in acts])
+        self.assertIn(("Type into", "#name"), [(r["verb"], r["arg"]) for r in acts])
+        click = next(r for r in acts if r["verb"] == "Click")
+        self.assertEqual((click["file"], click["fn"], click["line"]), ("pages.py", "Main.save", 5))
+        call = next(r for r in rows if r["kind"] == "call" and r["fn"] == "Main.save")
+        self.assertEqual((call["verb"], call["file"]), ("Save", "pages.py"))
+
+    def test_unknown_methods_are_turned_into_words_and_rows_are_numbered_in_order(self):
+        from_js = node_script({"tests": [], "syms": {"t": {"f": "a.py", "q": "t", "l": 1, "k": "test", "y": "a.py"}, "e": {"f": "", "q": "oracledb", "l": 0, "k": "ext", "y": ""}},
+                               "calls": {"t": [["e", 3, "conn.open_new_session(1)"]]}}, "t")
+        self.assertEqual([(r["n"], r["verb"]) for r in from_js], [(1, "Open new session")])
 
 
 class Wiring(unittest.TestCase):

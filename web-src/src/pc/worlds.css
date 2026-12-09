@@ -390,3 +390,18 @@ button:active:not(:disabled) { transform: scale(.96); }
 .truns .tr-pre-item { padding: 8px 0; border-top: 1px solid #1d2a3a; }
 .truns .tr-pre-item:first-of-type { border-top: 0; }
 .truns .tr-drv { color: #e3b341; font-size: 11.5px; }
+
+.truns .tr-simple { padding: 10px 14px; }
+.truns .tr-script { list-style: none; margin: 0; padding: 0; }
+.truns .tr-row { display: flex; gap: 10px; padding: 7px 10px; border-radius: 9px; cursor: pointer; opacity: .6; border-left: 2px solid transparent; }
+.truns .tr-row.past { opacity: .9; }
+.truns .tr-row.on { opacity: 1; background: #13233a; border-left-color: #3fb950; }
+.truns .tr-row .n { color: #6e7f99; font: 11px ui-monospace, monospace; min-width: 22px; text-align: right; padding-top: 3px; }
+.truns .tr-row.act .tr-sent b { color: #7ee787; }
+.truns .tr-row.call .tr-sent b { color: #c9d6ea; font-weight: 600; }
+.truns .tr-row.pre .tr-sent b { color: #e3b341; }
+.truns .tr-sent { font-size: 13.5px; }
+.truns .tr-arg { color: #79c0ff; }
+.truns .tr-via { font-size: 11.5px; margin-top: 2px; overflow-wrap: anywhere; }
+.truns .tr-via a { color: #8fb4ff; cursor: pointer; text-decoration: underline dotted; }
+.truns .tr-via code { font: 11.5px ui-monospace, Consolas, monospace; color: #9fb0c8; }
