@@ -4,7 +4,7 @@ import * as C from '../core.js';
 import { useCoreEvents } from '../hooks.js';
 import { Ico } from './icons.jsx';
 import { Loader } from './ui.jsx';
-import { SIZE, dirName, flows, groupTests, layerColor, roleOf, short, tree } from '../testgraph.js';
+import { PRE, SIZE, chain, dirName, flows, groupTests, layerColor, roleOf, short, tree } from '../testgraph.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const where = s => (s && s.f ? `${s.f}${s.l ? ':' + s.l : ''}` : s ? s.q : '');
@@ -63,7 +63,9 @@ export function TestRunView() {
   useEffect(() => { // the canvas follows the running step
     const el = canvasRef.current, tr = t; if (!el || !tr || cur < 0) return;
     const s = tr.steps[cur], n = s && tr.pos.get(s.to); if (!n) return;
-    el.scrollTo({ left: Math.max(0, n.x + SIZE.NW / 2 - el.clientWidth / 2), top: Math.max(0, n.y - el.clientHeight / 2), behavior: 'smooth' });
+    const outX = n.x < el.scrollLeft + 10 || n.x + SIZE.NW > el.scrollLeft + el.clientWidth - 10;
+    const outY = n.y < el.scrollTop + 10 || n.y + SIZE.NH > el.scrollTop + el.clientHeight - 10;
+    if (outX || outY) el.scrollTo({ left: outX ? Math.max(0, n.x - 150) : el.scrollLeft, top: outY ? Math.max(0, n.y - el.clientHeight / 2) : el.scrollTop, behavior: 'smooth' }); // only when the step leaves the view
   }, [cur]); // eslint-disable-line react-hooks/exhaustive-deps
   const openCode = f => { if (!f) return; C.setWorld('code'); setTimeout(() => C.emit('openFile', f), 60); };
 
@@ -132,12 +134,13 @@ export function TestRunView() {
                     return <path key={e.key} className={'tr-edge' + (on ? ' on' : '')} d={x2 > x1 ? `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}` : `M${x1},${y1} C${x1 + 60},${y1 - 40} ${x2 - 60},${y2 - 40} ${x2},${y2}`} />;
                   })}
                   {t.nodes.map(n => (
-                    <g key={n.id} className={'tr-node' + (lit.has(n.id) || n.id === sel ? ' lit' : '') + (n.id === nowId ? ' now' : '') + (node === n.id ? ' pick' : '')} transform={`translate(${n.x},${n.y})`}
+                    <g key={n.id} className={'tr-node' + (n.sym.k === 'pre' ? ' pre' : '') + (lit.has(n.id) || n.id === sel ? ' lit' : '') + (n.id === nowId ? ' now' : '') + (node === n.id ? ' pick' : '')} transform={`translate(${n.x},${n.y})`}
                       onClick={() => { setNode(n.id); setSide('node'); }}>
-                      <title>{where(n.sym)}</title>
+                      <title>{n.sym.k === 'pre' ? 'Shared by the tests: ' + n.sym.items.map(i => short(map.syms[i.id])).join(', ') : where(n.sym)}</title>
+                      {n.sym.k === 'pre' && <rect className="stack" x="6" y="-6" width={SIZE.NW} height={SIZE.NH} rx="9" style={{ '--lc': layerColor(n.sym) }} />}
                       <rect width={SIZE.NW} height={SIZE.NH} rx="9" style={{ '--lc': layerColor(n.sym) }} />
                       <text x="10" y="16" className="t1">{short(n.sym).slice(0, 27)}</text>
-                      <text x="10" y="30" className="t2">{(n.sym.k === 'ext' ? 'outside code' : dirName(n.sym)).slice(0, 30)}</text>
+                      <text x="10" y="30" className="t2">{(n.sym.k === 'pre' ? (n.sym.drivers.length ? n.sym.drivers.join(' · ') + ' · ' : '') + n.sym.items.length + ' shared' : n.sym.k === 'ext' ? 'outside code' : dirName(n.sym)).slice(0, 34)}</text>
                     </g>
                   ))}
                   <circle className="tr-pkt" r="7" style={{ transform: `translate(${px}px,${py}px)`, transitionDuration: `${(step?.ret ? 220 : 520) / speed}ms`, opacity: cur >= 0 ? 1 : 0 }} />
@@ -156,7 +159,7 @@ export function TestRunView() {
             </div>
             <div className="tr-sidebody" ref={logRef}>
               {side === 'steps' && t && <Steps t={t} map={map} cur={cur} onJump={i => { stop(); setCur(i); }} />}
-              {side === 'node' && node && <Detail map={map} id={node} onOpen={openCode} />}
+              {side === 'node' && node && (node === PRE ? <PrestartDetail map={map} t={t} onOpen={openCode} /> : <Detail map={map} id={node} onOpen={openCode} />)}
               {side === 'cov' && <Coverage map={map} onOpen={openCode} />}
             </div>
           </div>
@@ -185,7 +188,7 @@ function Steps({ t, map, cur, onJump }) {
       {calls.map(([s, i], k) => (
         <div key={i} className={'tr-step' + (i === cur ? ' on' : '') + (i < cur ? ' past' : '')} style={{ paddingLeft: 6 + (s.depth - 1) * 12 }} onClick={() => onJump(i)}>
           <span className="n">{k + 1}</span>
-          <div><b>{short(map.syms[s.to])}</b><small className="muted"> {map.syms[s.from] ? 'from ' + short(map.syms[s.from]) : ''}{s.line ? ` · line ${s.line}` : ''}</small>
+          <div><b>{short(t.sym(s.to))}</b><small className="muted"> {s.from !== PRE && t.sym(s.from) ? 'from ' + short(t.sym(s.from)) : ''}{s.line ? ` · line ${s.line}` : ''}</small>
             {s.snippet && <code>{s.snippet}</code>}</div>
         </div>
       ))}
@@ -206,6 +209,27 @@ function Detail({ map, id, onOpen }) {
       {!!outs.length && <><h4>Calls <small>{outs.length}</small></h4>{outs.map((x, i) => <div key={i} className="lrow"><i style={{ background: layerColor(map.syms[x[0]]) }} />{short(map.syms[x[0]])}<small>{x[1] ? ` :${x[1]}` : ''}</small></div>)}</>}
       {!!users.length && <><h4>Called by <small>{users.length}</small></h4>{users.slice(0, 40).map(u => <div key={u} className="lrow"><i style={{ background: layerColor(map.syms[u]) }} />{short(map.syms[u])}</div>)}</>}
       {!!tests.length && s.k !== 'test' && <p className="muted small">Directly used by {tests.length} test{tests.length > 1 ? 's' : ''}.</p>}
+    </div>
+  );
+}
+
+function PrestartDetail({ map, t, onOpen }) {
+  const items = t?.pre || [];
+  return (
+    <div className="tr-detail">
+      <b>Prestart</b>
+      <p className="muted small" style={{ margin: '4px 0 8px' }}>What the tests share and what runs before the test itself: the launch, the connection to the database, the login. It is shown once here instead of inside every test.</p>
+      {items.map(it => {
+        const sy = map.syms[it.id];
+        return (
+          <div key={it.id} className="tr-pre-item">
+            <div><b>{short(sy)}</b>{!!it.drivers?.length && <span className="tr-drv"> {it.drivers.join(' · ')}</span>}</div>
+            <div className="muted small">{it.why}{sy?.f ? ` · ${sy.f}:${sy.l}` : ''}</div>
+            {sy?.f && <button className="ghost-btn" onClick={() => onOpen(sy.f)}>Open in Code</button>}
+            {chain(map, it.id).map((c, i) => <div key={i} className="lrow" style={{ paddingLeft: 6 + (c.depth - 1) * 14 }}><i style={{ background: layerColor(map.syms[c.id]) }} />{short(map.syms[c.id])}</div>)}
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -162,6 +162,7 @@ class Roles(unittest.TestCase):
         jsx = (SRC / "pc" / "TestRun.jsx").read_text(encoding="utf-8")
         self.assertIn("Also show tests of the test program", jsx)
         self.assertIn("setRole(g.f", jsx)
+        self.assertIn("PrestartDetail", jsx)
         self.assertIn("const [showSelf, setShowSelf] = useState(false)", jsx)
 
 
@@ -243,6 +244,64 @@ class RealisticLayout(unittest.TestCase):
         self.assertEqual(d["tests"][0]["role"], "case")
 
 
+PRESTART = {
+    "lib/launch.py": "from playwright.sync_api import sync_playwright\ndef start_browser():\n    return sync_playwright().start()\n",
+    "lib/dbctx.py": "import oracledb\ndef connect():\n    return oracledb.connect('dsn')\n",
+    "tests/conftest.py": "import pytest\nfrom lib import launch, dbctx\n"
+                         "@pytest.fixture(autouse=True)\ndef browser_up():\n    launch.start_browser()\n"
+                         "@pytest.fixture(scope='session')\ndef db():\n    return dbctx.connect()\n"
+                         "@pytest.fixture\ndef login(db):\n    return 1\n"
+                         "@pytest.fixture\ndef rare():\n    return 2\n"
+                         "def pytest_sessionstart(session):\n    dbctx.connect()\n",
+    "tests/api/conftest.py": "import pytest\n@pytest.fixture(autouse=True)\ndef only_api():\n    pass\n",
+    "tests/api/test_a.py": "def test_a1(db, login):\n    pass\ndef test_a2(db, login):\n    pass\n",
+    "tests/ui/test_b.py": "def test_b1(db, login):\n    pass\ndef test_b2(db, login, rare):\n    pass\n",
+    "tests/ui/test_c.py": "def test_c1(login):\n    pass\n",
+}
+
+
+class Prestart(unittest.TestCase):
+    """What every test shares goes into one composite node instead of being repeated in each test's tree."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.d = T.analyze(mk(PRESTART))
+        cls.items = {i["id"].split("::")[-1]: i for i in cls.d["prestart"]["items"]}
+
+    def test_autouse_session_scoped_widely_used_fixtures_and_hooks_are_prestart(self):
+        self.assertEqual(set(self.items), {"browser_up", "db", "login", "only_api", "pytest_sessionstart"})
+        self.assertIn("autouse", self.items["browser_up"]["why"])
+        self.assertIn("session", self.items["db"]["why"])
+        self.assertIn("% of the tests", self.items["login"]["why"])
+        self.assertIn("hook", self.items["pytest_sessionstart"]["why"])
+
+    def test_a_fixture_only_one_test_uses_is_not_prestart(self):
+        self.assertNotIn("rare", self.items)
+
+    def test_what_the_prestart_launches_is_named(self):
+        self.assertEqual(self.d["prestart"]["drivers"], ["oracledb", "playwright"])
+        self.assertEqual(self.items["browser_up"]["drivers"], ["playwright"])
+        self.assertGreaterEqual(self.items["browser_up"]["parts"], 2)
+
+    def test_a_conftest_reaches_only_the_tests_below_it(self):
+        self.assertEqual(self.items["only_api"]["dir"], "tests/api")
+        self.assertTrue(T.applies(self.items["only_api"], "tests/api/test_a.py"))
+        self.assertFalse(T.applies(self.items["only_api"], "tests/ui/test_b.py"))
+        self.assertTrue(T.applies(self.items["browser_up"], "tests/ui/test_b.py"))
+
+    def test_a_browser_started_by_prestart_makes_every_test_a_product_test_without_asking_for_it(self):
+        for t in self.d["tests"]:
+            self.assertEqual(t["role"], "case", t["name"])
+
+    def test_usefixtures_mark_is_a_fixture_request(self):
+        d = T.analyze(mk({"tests/conftest.py": "import pytest\n@pytest.fixture\ndef db():\n    pass\n", "tests/test_u.py": "import pytest\n@pytest.mark.usefixtures('db')\ndef test_u():\n    pass\n"}))
+        self.assertEqual(targets(d, "tests/test_u.py::test_u"), ["db"])
+
+    def test_no_prestart_when_nothing_is_shared(self):
+        d = T.analyze(mk({"tests/test_x.py": "def test_x():\n    pass\n"}))
+        self.assertEqual(d["prestart"], {"items": [], "drivers": []})
+
+
 class Robust(unittest.TestCase):
     def test_a_broken_file_does_not_break_the_map(self):
         d = T.analyze(mk({"tests/test_ok.py": "def test_a():\n    pass\n", "tests/test_bad.py": "def test_b(:\n"}))
@@ -322,6 +381,39 @@ class Graph(unittest.TestCase):
 
     def test_unknown_test_gives_an_empty_tree(self):
         self.assertEqual(node_tree({"syms": {}, "calls": {}}, "nope")["nodes"], [["nope", 0, 0]])
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class PrestartGraph(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.d = T.analyze(mk(PRESTART))
+
+    def test_shared_setup_is_one_node_before_the_test_and_not_repeated_inside_it(self):
+        g = node_tree(self.d, "tests/ui/test_b.py::test_b2")
+        cols = {n[0].split("::")[-1]: n[1] for n in g["nodes"]}
+        self.assertEqual((cols["__prestart"], cols["test_b2"]), (0, 1))
+        self.assertEqual(cols["rare"], 2)  # the fixture only this test uses stays in its tree
+        for shared in ("db", "login", "browser_up"):
+            self.assertNotIn(shared, cols)
+
+    def test_the_animation_starts_with_the_prestart(self):
+        g = node_tree(self.d, "tests/ui/test_b.py::test_b2")
+        first = g["steps"][0]
+        self.assertEqual((first["from"], first["to"], first["ret"]), ("__prestart", "tests/ui/test_b.py::test_b2", False))
+        self.assertIn("runs before the test", first["snippet"])
+
+    def test_a_conftest_prestart_is_not_shown_for_tests_outside_its_folder(self):
+        api = node_tree(self.d, "tests/api/test_a.py::test_a1")
+        ui = node_tree(self.d, "tests/ui/test_c.py::test_c1")
+        self.assertEqual(api["steps"][0]["snippet"].count("only_api"), 1)
+        self.assertNotIn("only_api", ui["steps"][0]["snippet"])
+
+    def test_no_prestart_node_when_nothing_is_shared(self):
+        d = T.analyze(mk({"tests/test_x.py": "def helper():\n    pass\ndef test_x():\n    helper()\n"}))
+        g = node_tree(d, "tests/test_x.py::test_x")
+        self.assertEqual([n[1] for n in g["nodes"]], [0, 1])
+        self.assertNotIn("__prestart", [n[0] for n in g["nodes"]])
 
 
 class Wiring(unittest.TestCase):

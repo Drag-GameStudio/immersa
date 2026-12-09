@@ -39,6 +39,32 @@ JS_EXT = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"]
 _cache: dict[str, tuple[float, dict]] = {}
 
 
+def fx_info(f: Fn) -> tuple[bool, str]:
+    """(autouse, scope) of a fixture, read from its decorator."""
+    for d in f.node.decorator_list:
+        if isinstance(d, ast.Call) and _dec_name(d).endswith("fixture"):
+            kw = {k.arg: k.value for k in d.keywords if k.arg}
+            auto = isinstance(kw.get("autouse"), ast.Constant) and bool(kw["autouse"].value)
+            sc = kw.get("scope")
+            return auto, (sc.value if isinstance(sc, ast.Constant) and isinstance(sc.value, str) else "function")
+    return False, "function"
+
+
+HOOKS = ("pytest_sessionstart", "pytest_configure", "pytest_runtest_setup", "pytest_runtest_protocol")
+
+
+def applies(item: dict, test_file: str) -> bool:
+    """Does a prestart item run for a test of this file? A conftest.py reaches the tests below it, a fixture of a test module only that module."""
+    if item.get("file"):
+        return item["file"] == test_file
+    d = item.get("dir", "")
+    return not d or test_file.startswith(d + "/")
+
+
+def is_test_module(proj: "Project", path: str) -> bool:
+    return proj.is_test(path, loose=True)
+
+
 def name_matches(name: str, pats) -> bool:
     return any(fnmatch.fnmatch(name, x) if any(ch in x for ch in "*?[") else name.startswith(x) for x in pats)
 
@@ -446,6 +472,14 @@ class Project:
                     out.append((sm.id, sm.line, f"{s}()"))
         # fixtures asked for by the arguments
         asks = f.name.startswith("test") or f.fixture  # a helper's `page` argument is just a value, not a fixture request
+        if asks:
+            for d in node.decorator_list:  # @pytest.mark.usefixtures("db")
+                if isinstance(d, ast.Call) and _dec_name(d).endswith("usefixtures"):
+                    for a in d.args:
+                        if isinstance(a, ast.Constant) and isinstance(a.value, str):
+                            ux = self.fixture(a.value, f.path)
+                            if ux and ux is not f:
+                                out.append((ux.id, node.lineno, f"usefixtures {a.value}"))
         for a in [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]:
             if a.arg in ("self", "cls") or not asks:
                 continue
@@ -650,6 +684,7 @@ def analyze(root: str) -> dict:
 
     # --- python tests ---
     fp, cp = proj.cfg["funcs"], proj.cfg["classes"]
+    test_fn: dict[str, Fn] = {}
     for path, m in proj.mods.items():
         if not proj.is_test(path, loose=True) or len(tests) >= MAX_TESTS:
             continue
@@ -667,9 +702,47 @@ def analyze(root: str) -> dict:
                     params = True
                 elif ".mark." in dn:
                     marks.append(dn.split(".mark.")[-1])
+            test_fn[f.id] = f
             names = {n.id for n in ast.walk(f.node) if isinstance(n, ast.Name)} | {a.arg for a in f.node.args.args}
             tests.append({"id": f.id, "f": path, "q": f.qual, "l": f.line, "cls": f.cls.name if f.cls else "", "name": f.name, "params": params, "marks": marks[:4],
                           "mock": bool(names & MOCKS)})
+
+    # --- prestart: what the tests share (launching the browser, the database connection, a login...) ---
+    def _self_dir(t: dict) -> bool:
+        parts = set(x.lower() for x in t["f"].split("/")[:-1])
+        return bool(parts & SELF_DIRS or any(SELF_DIR.match(x) for x in parts))
+
+    base = [t for t in tests if t["id"] in test_fn and not _self_dir(t)]
+    fixture_fns = {f.id: f for lst in proj.fixtures_by_name.values() for f in lst}
+    asked: dict[str, int] = {}
+    for t in base:
+        for tgt in {c[0] for c in proj.calls_of(test_fn[t["id"]])}:
+            if tgt in fixture_fns:
+                asked[tgt] = asked.get(tgt, 0) + 1
+    pre_items: list[dict] = []
+    for fid, f in fixture_fns.items():
+        auto, scope = fx_info(f)
+        n = asked.get(fid, 0)
+        pct = round(100 * n / len(base)) if base else 0
+        if auto:
+            why = "runs before every test (autouse)"
+        elif scope in ("session", "package") and n >= 2 and pct >= 50:
+            why = f"{scope}-scoped setup, used by {pct}% of the tests"
+        elif len(base) >= 3 and pct >= 90:
+            why = f"used by {pct}% of the tests"
+        else:
+            continue
+        conf = f.path.rsplit("/", 1)[-1] == "conftest.py"
+        item = {"id": fid, "why": why}
+        if conf:
+            item["dir"] = f.path.rsplit("/", 1)[0] if "/" in f.path else ""
+        elif is_test_module(proj, f.path):
+            item["file"] = f.path
+        pre_items.append(item)
+    for path, m in proj.conftests.items():
+        for hn in HOOKS:
+            if hn in m.funcs:
+                pre_items.append({"id": m.funcs[hn].id, "why": "pytest hook: runs at the start of the session", "dir": m.path.rsplit("/", 1)[0] if "/" in m.path else ""})
 
     # --- the call tree of every test (and of everything it reaches) ---
     reached: set[str] = set()
@@ -682,7 +755,7 @@ def analyze(root: str) -> dict:
             for f in c.methods.values():
                 by_id[f.id] = f
     classes = {c.id: c for m in proj.mods.values() for c in m.classes.values()}
-    stack = [t["id"] for t in tests if t["id"] in by_id]
+    stack = [t["id"] for t in tests if t["id"] in by_id] + [i["id"] for i in pre_items if i["id"] in by_id]
     while stack:
         i = stack.pop()
         if i in reached:
@@ -738,10 +811,18 @@ def analyze(root: str) -> dict:
                     st.append(c[0])
         return seen
 
+    for it in pre_items:
+        d: set[str] = set()
+        reach(it["id"], d)
+        it["drivers"] = sorted(d & DRIVERS)
+        it["parts"] = len(reach(it["id"])) - 1
     for t in tests:
         direct: set[str] = set()
         handed: set[str] = set()
         reach(t["id"], direct, handed)
+        for it in pre_items:  # a browser launched by an autouse fixture is reached by every test below it, even if the test never asks for it
+            if applies(it, t["f"]) and not _self_dir(t):
+                direct |= set(it["drivers"])
         hit = sorted(direct & DRIVERS)
         via = sorted(handed & DRIVERS)
         parts = set(t["f"].lower().split("/")[:-1])
@@ -759,6 +840,8 @@ def analyze(root: str) -> dict:
     for t in tests:
         if t["role"] == "case":
             case_reached |= reach(t["id"])
+    for it in pre_items:
+        case_reached |= reach(it["id"])
     reached = case_reached  # coverage means: reached by a test case of the product
 
     # --- what no test reaches (helpers only: not the tests, not conftest) ---
@@ -781,7 +864,7 @@ def analyze(root: str) -> dict:
             else:
                 miss.setdefault(path, []).append(f.qual)
     miss_list = sorted(([p, q[:30]] for p, q in miss.items()), key=lambda x: -len(x[1]))[:MAX_MISS]
-    return {"tests": tests[:MAX_TESTS], "cases": sum(1 for t in tests if t["role"] == "case"), "syms": syms, "calls": calls, "files": len(files), "pyFiles": len(proj.mods),
+    return {"tests": tests[:MAX_TESTS], "cases": sum(1 for t in tests if t["role"] == "case"), "prestart": {"items": pre_items, "drivers": sorted({d for i in pre_items for d in i["drivers"]})}, "syms": syms, "calls": calls, "files": len(files), "pyFiles": len(proj.mods),
             "cov": {"total": total, "covered": covered, "dirs": sorted(([k, v[0], v[1]] for k, v in by_dir.items()), key=lambda x: -x[1]), "miss": miss_list},
             "truncated": len(tests) >= MAX_TESTS, "ms": int((time.time() - t0) * 1000)}
 

@@ -2,16 +2,31 @@
 const MAX_NODES = 70, MAX_STEPS = 400, MAX_DEPTH = 10, COLW = 236, ROWH = 50, NW = 190, NH = 38;
 export const SIZE = { COLW, ROWH, NW, NH };
 
+export const PRE = '__prestart';
+// what the tests share (launching the browser, the database connection, a login...) comes first as one composite node
+export function preFor(map, file) {
+  return (map.prestart?.items || []).filter(i => (i.file ? i.file === file : !i.dir || file.startsWith(i.dir + '/')));
+}
+export function preSym(items) {
+  const drivers = [...new Set(items.flatMap(i => i.drivers || []))];
+  return { q: 'Prestart', f: '', l: 0, k: 'pre', y: '', items, drivers, parts: items.reduce((a, i) => a + 1 + (i.parts || 0), 0) };
+}
 export const short = s => (s ? (s.q.includes('::') ? s.q : s.q.split('.').slice(-2).join('.')) : '?');
 export const dirName = s => (s && s.y ? s.y.split('/').slice(-2).join('/') : s && s.k === 'ext' ? 'outside' : '(root)');
 
 export function tree(map, testId) {
   const nodes = new Map(), edges = new Map(), steps = [], order = [];
   let truncated = false;
+  const test = (map.tests || []).find(x => x.id === testId);
+  const pre = test ? preFor(map, test.f) : [];
+  const preSet = new Set(pre.map(i => i.id));
+  const preNode = pre.length ? preSym(pre) : null;
+  const base = preNode ? 1 : 0;
+  const symOf = id => (id === PRE ? preNode : map.syms[id]);
   const add = (id, depth) => {
     if (nodes.has(id)) return nodes.get(id);
     if (nodes.size >= MAX_NODES) { truncated = true; return null; }
-    const n = { id, sym: map.syms[id] || { q: id, f: '', l: 0, k: 'func', y: '' }, col: depth, row: 0 };
+    const n = { id, sym: symOf(id) || { q: id, f: '', l: 0, k: 'func', y: '' }, col: depth, row: 0 };
     nodes.set(id, n); order.push(n); return n;
   };
   const expanded = new Set();
@@ -19,6 +34,7 @@ export function tree(map, testId) {
     if (expanded.has(id)) return;
     expanded.add(id);
     for (const [to, line, snippet] of map.calls[id] || []) {
+      if (preSet.has(to)) continue; // shared setup: it is the Prestart node, not a part of this test
       if (steps.length >= MAX_STEPS) { truncated = true; return; }
       const again = nodes.has(to);
       const t = add(to, depth + 1);
@@ -33,14 +49,31 @@ export function tree(map, testId) {
       steps.push({ from: to, to: id, line, snippet: '', ret: true, depth });
     }
   };
-  if (!add(testId, 0)) return { nodes: [], edges: [], steps: [], width: 0, height: 0, truncated };
-  visit(testId, 0, new Set([testId]));
+  if (preNode) add(PRE, 0);
+  if (!add(testId, base)) return { nodes: [], edges: [], steps: [], width: 0, height: 0, truncated, sym: symOf, pre };
+  if (preNode) {
+    edges.set(PRE + '>' + testId, { key: PRE + '>' + testId, from: PRE, to: testId, line: 0, snippet: '', n: 1 });
+    steps.push({ from: PRE, to: testId, line: 0, snippet: 'runs before the test: ' + pre.map(i => short(map.syms[i.id])).join(', '), ret: false, depth: 1 });
+  }
+  visit(testId, base, new Set([testId]));
   const rows = new Map();
   order.forEach(n => { const r = rows.get(n.col) || 0; n.row = r; rows.set(n.col, r + 1); });
   const list = order.map(n => ({ ...n, x: 20 + n.col * COLW, y: 20 + n.row * ROWH }));
   const pos = new Map(list.map(n => [n.id, n]));
   const maxCol = Math.max(...list.map(n => n.col)), maxRow = Math.max(...rows.values());
-  return { nodes: list, pos, edges: [...edges.values()], steps, width: 40 + (maxCol + 1) * COLW, height: 40 + maxRow * ROWH, truncated };
+  return { nodes: list, pos, edges: [...edges.values()], steps, width: 40 + (maxCol + 1) * COLW, height: 40 + maxRow * ROWH, truncated, sym: symOf, pre };
+}
+
+// what is inside a node, flattened for the side panel: a fixture and everything it starts
+export function chain(map, id, depth = 0, seen = new Set(), out = []) {
+  if (out.length >= 60 || seen.has(id) || depth > 6) return out;
+  seen.add(id);
+  for (const [to] of map.calls[id] || []) {
+    if (out.length >= 60) break;
+    out.push({ id: to, depth: depth + 1 });
+    if (!to.startsWith('ext:')) chain(map, to, depth + 1, seen, out);
+  }
+  return out;
 }
 
 // a stable colour for a folder (the layer of the code): the same folder always gets the same hue
@@ -48,6 +81,7 @@ export function layerColor(sym) {
   if (!sym) return '#8b949e';
   if (sym.k === 'ext') return '#f778ba';
   if (sym.k === 'test') return '#58a6ff';
+  if (sym.k === 'pre') return '#e3b341';
   const name = sym.y || '(root)';
   let h = 0;
   for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;

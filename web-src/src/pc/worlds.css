@@ -384,3 +384,9 @@ button:active:not(:disabled) { transform: scale(.96); }
 .truns .tr-move:hover { color: #e6edf3; border-color: #58a6ff; }
 .truns .tr-body summary { align-items: center; }
 .truns .tr-why { color: #6e7f99; }
+.truns .tr-node.pre rect { stroke-dasharray: 5 3; stroke-opacity: .9; }
+.truns .tr-node rect.stack { fill: #0b121b; stroke-opacity: .35; }
+.truns .tr-node.pre.lit rect:not(.stack) { fill: #2a2410; }
+.truns .tr-pre-item { padding: 8px 0; border-top: 1px solid #1d2a3a; }
+.truns .tr-pre-item:first-of-type { border-top: 0; }
+.truns .tr-drv { color: #e3b341; font-size: 11.5px; }
