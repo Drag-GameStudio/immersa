@@ -179,7 +179,7 @@ class ImportChoice(unittest.TestCase):
         self.assertIn("C.detectKind(p)", w)
         self.assertIn("C.importProject(path, undefined, kind || undefined)", w)
         core = (ROOT / "web-src/src/core.js").read_text(encoding="utf-8")
-        self.assertIn("tests: 'Tests / automation'", core)
+        self.assertIn("tests: 'Autotests'", core)
         self.assertIn("board.kindBy = 'user'", core)
         self.assertIn('"/detect-kind"', (ROOT / "services/gateway/app.py").read_text(encoding="utf-8"))
 

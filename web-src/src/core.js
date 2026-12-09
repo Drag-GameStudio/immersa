@@ -45,7 +45,7 @@ export const WORLDS = [
 // What the code IS. Immersa works on any code; the tabs that only make sense for a web app (DevOps, Servers, Optimize) are shown for web apps
 // and for projects whose kind is not known yet - never for a bot, a script, a library...
 export const KINDS = { web: 'Web app / API', bot: 'Bot', script: 'Script or job', cli: 'Command-line tool', lib: 'Library / package', worker: 'Worker / pipeline',
-  ml: 'ML / data science', tests: 'Tests / automation', app: 'Desktop, mobile or game', other: 'Other' };
+  ml: 'ML / data science', tests: 'Autotests', app: 'Desktop, mobile or game', other: 'Other' };
 const WEB_ONLY = ['devops', 'servers', 'optimize'];
 export const projectKind = () => state.project?.kind || '';
 export const isWeb = () => { const k = projectKind(); return !k || k === 'web'; };

@@ -414,7 +414,7 @@ const KIND_NOTE = {
   lib: 'Code that other programs import',
   worker: 'Takes jobs from a queue, a stream or files',
   ml: 'Data in, model or analysis out; notebooks',
-  tests: 'A test suite or automation for another system',
+  tests: 'Automated tests for another system: UI, API, e2e, load',
   app: 'Desktop or mobile app, a game',
   other: 'Anything else',
 };
