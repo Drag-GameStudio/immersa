@@ -355,11 +355,22 @@ def compose_cmd(pid: str, port: int, *rest: str) -> str:
             f"-p {project_name(pid)} --env-file .env {' '.join(rest)}")
 
 
+def publish_script(host: str, pid: str, port: int, site: str) -> str:
+    """The server command that publishes one project's HTTPS address. The address comes from the project's NAME but the file from its ID, so after a
+    rename / re-import an older file of the same project still defines the same address and Caddy refuses both ("ambiguous site definition").
+    Any OTHER file that defines this address is moved to vrsb-edge/sites-old/ first (nothing is deleted)."""
+    e = home() + "/vrsb-edge"
+    pat = re.escape(host).replace("\\-", "-")  # dots escaped, hyphens as they are
+    return (f"cd {e} && mkdir -p sites sites-old && for f in sites/*.caddy; do [ -f \"$f\" ] || continue; [ \"$f\" = sites/{pid}.caddy ] && continue; "
+            f"if grep -qE '^{pat}[[:space:]]*[{{,]' \"$f\"; then mv \"$f\" \"sites-old/$(basename $f).$(date +%s)\"; fi; done; "
+            f"printf '{site}' > sites/{pid}.caddy && "
+            "sudo docker exec vrsb-edge caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile")
+
+
 async def publish_site(run, pid: str, port: int) -> str:
     host = site_host(pid)
     site = f"{host} {{\\n\\treverse_proxy 127.0.0.1:{port}\\n}}\\n"
-    code, out = await ssh(run, f"printf '{site}' > {home()}/vrsb-edge/sites/{pid}.caddy && "
-                               "sudo docker exec vrsb-edge caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile", timeout=90)
+    code, out = await ssh(run, publish_script(host, pid, port, site), timeout=90)
     if code != 0:
         raise OracleError("Could not configure HTTPS (Caddy):\n" + out[-400:])
     return "https://" + host
