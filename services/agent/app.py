@@ -960,14 +960,18 @@ async def chan_chat_run(run: Run, p: dict, b: "RunIn") -> None:
     pid, ch = p["id"], CH.get()
     run.title = "Claude is working on DevOps" if ch == "devops" else "Claude is working on the tests"
     text = (b.text or "").strip()
-    if not text:
+    if not text and not b.images:
         raise AppError(400, "Empty message")
     target = deployed_target(p) or "local"
     t = DT.target_of(p, target)
     t.w.mkdir(parents=True, exist_ok=True)
     DT.test_token(t.w)
-    await message(pid, "user", text)
-    q = Q.match(ch, text)
+    paths = await asyncio.to_thread(save_images, p, b.images or [], t.w) if b.images else []  # photos / screenshots: Claude opens them with Read
+    await message(pid, "user", text or ("📷" if paths else ""), {"images": [i.get("thumb") for i in (b.images or [])[:4] if str(i.get("thumb") or "").startswith("data:image/")]} if paths else None)
+    if paths:
+        text = (text or "Look at the attached photo(s) and tell me what you see that matters here.") + (
+            "\n\n[The user attached " + str(len(paths)) + " photo(s). Open each with the Read tool and look at it before answering:\n" + "\n".join("- " + x for x in paths) + "]")
+    q = Q.match(ch, text) if not paths else None
     if q:  # a plain command ("logs api", "run tests", "coverage"): answered by Immersa itself - no Claude, no tokens
         run.title = "Answering without AI"
         kindq, args = q
@@ -1080,11 +1084,11 @@ async def cloud_run(run: Run, p: dict, pl: dict) -> None:
     await message(pid, "assistant", (display or "Done") + (f"\n\n{urls}" if urls else ""), {"deploy": "cloud"}, run)
 
 
-def save_images(p: dict, images: list[dict]) -> list[str]:
+def save_images(p: dict, images: list[dict], base: Path | None = None) -> list[str]:
     """Фото из чата → <проект>/.immersa_cache/attach/*.jpg; Claude открывает их инструментом Read. Хранится не больше 40 последних."""
     import base64
     out = []
-    d = Path(p["workDir"]) / ".immersa_cache" / "attach"
+    d = (Path(base) if base else Path(p["workDir"]) / ".immersa_cache") / "attach"  # base: the folder Claude works in (DevOps / Tests chats), found by an absolute path
     for n, im in enumerate(images[:4]):
         data = str(im.get("data") or "")
         if not data.startswith("data:image/") or "," not in data:
@@ -1100,7 +1104,7 @@ def save_images(p: dict, images: list[dict]) -> list[str]:
         d.mkdir(parents=True, exist_ok=True)
         f = d / f"{int(time.time() * 1000)}-{n + 1}.{ext}"
         f.write_bytes(blob)
-        out.append(f".immersa_cache/attach/{f.name}")
+        out.append(str(f) if base else f".immersa_cache/attach/{f.name}")
     if d.exists():
         old = sorted(d.glob("*"), key=lambda x: x.stat().st_mtime)[:-40]
         for x in old:

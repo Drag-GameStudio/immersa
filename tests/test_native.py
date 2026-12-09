@@ -310,6 +310,21 @@ class Live(Fixture):
 
 
 class Wiring(unittest.TestCase):
+    def test_photos_reach_the_devops_and_tests_chats(self):
+        """A photo / screenshot sent in the DevOps or Tests chat is saved next to Claude's working folder and named in the message (it used to be dropped)."""
+        import base64, tempfile
+        from services.agent import app as A
+        png = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 40).decode()
+        with tempfile.TemporaryDirectory() as t:
+            base = Path(t) / "deploy"
+            got = A.save_images({"workDir": t}, [{"data": png}, {"data": "junk"}], base)
+            self.assertEqual(len(got), 1)
+            self.assertTrue(Path(got[0]).is_absolute() and Path(got[0]).is_file() and Path(got[0]).parent == base / "attach")  # absolute: Claude runs in another folder
+            rel = A.save_images({"workDir": t}, [{"data": png}])
+            self.assertTrue(rel[0].startswith(".immersa_cache/attach/"))  # the architecture chat keeps working from the project folder
+        src = (ROOT / "services/agent/app.py").read_text(encoding="utf-8")
+        self.assertIn("if not text and not b.images:", src)  # a picture alone is a message
+
     def test_the_chat_uses_it_and_new_chat_ends_it(self):
         src = (ROOT / "services/agent/app.py").read_text(encoding="utf-8")
         self.assertIn("NT.ask(run, p, ask, rules=native_rules(p)", src)
