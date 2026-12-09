@@ -68,13 +68,17 @@ export function flows(map) {
   return [...m].map(([k, n]) => { const [a, b] = k.split('\u0000'); return { a, b, n }; }).sort((x, y) => y.n - x.n);
 }
 
-export function groupTests(tests, q = '') {
+export function groupTests(tests, q = '', keep = () => true) {
   const low = q.trim().toLowerCase();
   const files = new Map();
   for (const t of tests) {
+    if (!keep(t)) continue;
     if (low && !(t.name + ' ' + t.f + ' ' + t.cls).toLowerCase().includes(low)) continue;
     if (!files.has(t.f)) files.set(t.f, []);
     files.get(t.f).push(t);
   }
   return [...files].map(([f, items]) => ({ f, items }));
 }
+
+// Is it a test case of the PRODUCT, or a test of the test program itself? Immersa guesses (testmap.py); the person can move a whole file.
+export const roleOf = (t, overrides = {}) => overrides[t.f] || t.role || 'case';

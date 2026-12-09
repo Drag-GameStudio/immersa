@@ -111,6 +111,60 @@ class Analyze(unittest.TestCase):
         json.dumps(self.d)
 
 
+class Roles(unittest.TestCase):
+    """Test cases of the PRODUCT vs tests of the test program itself."""
+
+    @classmethod
+    def setUpClass(cls):
+        files = dict(FILES)
+        files.update({
+            # checks the program's own page object with a mock instead of a browser: not a product test
+            "tests/unit/test_pages.py": "from unittest.mock import MagicMock\nfrom barslib.pages.login import LoginPage\ndef test_login_clicks_submit():\n    page = MagicMock()\n    LoginPage(page).login('u')\n    assert page.fill.called\n",
+            # same idea, not in a unit folder: it never reaches a browser, a service or a database
+            "tests/test_steps_logic.py": "from barslib.steps import bank\ndef test_unused():\n    assert bank.unused_step() is None\n",
+            # a test of a service: reaches the network library directly
+            "tests/test_api.py": "import requests\ndef test_health():\n    assert requests.get('http://x/health').ok\n",
+            "tests/unit/test_with_db.py": "import oracledb\ndef test_x():\n    oracledb.connect('x')\n",
+            "barslib/extra.py": "def only_in_a_program_test():\n    return 1\n",
+            "tests/unit/test_extra.py": "from barslib.extra import only_in_a_program_test\ndef test_extra():\n    assert only_in_a_program_test() == 1\n",
+            "tests/e2e/test_flow.py": "from barslib.steps import bank\ndef test_flow():\n    bank.unused_step()\n",
+        })
+        cls.d = T.analyze(mk(files))
+        cls.role = {t["id"].split("::")[-1]: t for t in cls.d["tests"]}
+
+    def test_real_browser_database_and_service_tests_are_cases(self):
+        for n in ("test_balance_matches_db", "test_login", "TestAccount.test_rows", "test_health"):
+            self.assertEqual(self.role[n]["role"], "case", n)
+        self.assertIn("playwright", self.role["test_login"]["why"])
+        self.assertIn("requests", self.role["test_health"]["why"])
+
+    def test_a_test_with_a_mock_browser_checks_the_program_itself(self):
+        self.assertEqual(self.role["test_login_clicks_submit"]["role"], "self")  # LoginPage.login uses self.page, but the page was handed in as a mock
+        self.assertEqual(self.role["test_unused"]["role"], "self")
+
+    def test_folders_decide_when_the_call_tree_does_not(self):
+        self.assertEqual(self.role["test_x"]["role"], "self")  # unit folder wins even though it opens a database connection
+        self.assertEqual(self.role["test_flow"]["role"], "case")  # e2e folder
+        self.assertIn("end-to-end", self.role["test_flow"]["why"])
+
+    def test_the_browser_object_passed_in_is_marked_so_it_does_not_count(self):
+        c = self.d["calls"]["barslib/pages/login.py::LoginPage.login"]
+        self.assertEqual([x[0] for x in c][0], "ext:playwright")
+        self.assertEqual(c[0][3], "handed")
+
+    def test_coverage_counts_only_what_test_cases_reach(self):
+        miss = {f for f, _ in self.d["cov"]["miss"]}
+        self.assertIn("barslib/extra.py", miss)  # a helper that only a test of the program uses is not covered by the product's tests
+        self.assertNotIn("barslib/steps/bank.py", miss)  # e2e/test_flow.py reaches unused_step
+        self.assertEqual(self.d["cases"], sum(1 for t in self.d["tests"] if t["role"] == "case"))
+
+    def test_the_interface_hides_program_tests_by_default_and_lets_the_person_move_a_file(self):
+        jsx = (SRC / "pc" / "TestRun.jsx").read_text(encoding="utf-8")
+        self.assertIn("Also show tests of the test program", jsx)
+        self.assertIn("setRole(g.f", jsx)
+        self.assertIn("const [showSelf, setShowSelf] = useState(false)", jsx)
+
+
 class Robust(unittest.TestCase):
     def test_a_broken_file_does_not_break_the_map(self):
         d = T.analyze(mk({"tests/test_ok.py": "def test_a():\n    pass\n", "tests/test_bad.py": "def test_b(:\n"}))

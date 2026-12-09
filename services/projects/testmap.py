@@ -20,6 +20,14 @@ BUILTIN_FIXTURES = {"page": "playwright", "browser": "playwright", "context": "p
                     "monkeypatch": "pytest", "capsys": "pytest", "caplog": "pytest", "mocker": "pytest-mock"}
 GENERIC = {"get", "set", "run", "open", "close", "start", "stop", "read", "write", "load", "save", "update", "delete", "add", "remove", "send", "init",
            "click", "fill", "wait", "check", "find", "show", "hide", "append", "items", "keys", "values", "join", "split", "format", "strip"}
+# What a test case of the PRODUCT touches from the outside: a browser, an HTTP / SOAP / gRPC service, a database, a desktop UI.
+# A test that never gets there only checks the test program's own helpers (a "self-test") and is not what the person wants to watch.
+DRIVERS = {"playwright", "selenium", "seleniumbase", "cypress", "appium", "pyautogui", "pywinauto", "requests", "httpx", "aiohttp", "urllib3", "zeep", "suds",
+           "grpc", "websockets", "websocket", "oracledb", "cx_oracle", "psycopg", "psycopg2", "pymysql", "mysql", "pyodbc", "pymssql", "sqlalchemy", "pymongo",
+           "redis", "paramiko", "ldap3", "pika", "kafka", "confluent_kafka", "boto3", "robot", "@playwright/test", "puppeteer", "supertest", "axios", "node-fetch",
+           "cypress-real-events", "webdriverio", "selenium-webdriver", "testcafe"}
+SELF_DIRS = {"unit", "unittests", "unit_tests", "selftest", "selftests", "self_tests", "self-tests", "framework", "lib_tests", "libtests", "meta", "helpers_tests", "tools_tests"}
+CASE_DIRS = {"e2e", "regression", "smoke", "sanity", "scenarios", "cases", "testcases", "test_cases", "acceptance", "ui", "api", "functional", "system", "end_to_end"}
 TEST_FILE = re.compile(r"(^|/)(test_[^/]*|[^/]*_test)\.py$")
 JS_TEST_FILE = re.compile(r"(\.(test|spec)\.[cm]?[jt]sx?$)|(^|/)(cypress/e2e|e2e|__tests__)/[^/]+\.[cm]?[jt]sx?$")
 JS_FRAMEWORK = {"test", "it", "describe", "expect", "beforeEach", "afterEach", "beforeAll", "afterAll", "async", "await", "if", "for", "while", "switch", "catch", "function", "return"}
@@ -371,7 +379,8 @@ class Project:
                 init = self.find_method(r[1], "__init__")
                 out.append(((init.id if init else r[1].id), c.lineno, snippet))
             elif r[0] == "ext":
-                out.append(("ext:" + r[1], c.lineno, snippet))
+                # "handed": the browser object came in as an argument (a real one or a mock): it says nothing about what the test itself reaches
+                out.append(("ext:" + r[1], c.lineno, snippet, "handed") if len(r) > 2 else ("ext:" + r[1], c.lineno, snippet))
         seen, uniq = set(), []
         for x in out:
             if (x[0], x[1]) not in seen:
@@ -414,7 +423,7 @@ class Ctx:
                 if fx and fx is not f:
                     t = proj.returns(fx)
                 elif a.arg in BUILTIN_FIXTURES:
-                    t = ("ext", BUILTIN_FIXTURES[a.arg])
+                    t = ("ext", BUILTIN_FIXTURES[a.arg], "handed")
             if t:
                 self.vars[a.arg] = t
         stmts = [n for n in ast.walk(node) if isinstance(n, (ast.Assign, ast.AnnAssign, ast.With, ast.AsyncWith, ast.For))]
@@ -588,7 +597,7 @@ def analyze(root: str) -> dict:
         if not f:
             continue
         calls[i] = [list(x) for x in proj.calls_of(f)]
-        for tgt, _, _ in calls[i]:
+        for tgt, *_ in calls[i]:
             if not tgt.startswith("ext:") and tgt not in reached and tgt in by_id:
                 stack.append(tgt)
     for i in reached:
@@ -603,7 +612,7 @@ def analyze(root: str) -> dict:
         if t["id"] in syms:
             syms[t["id"]]["k"] = "test"
     for lst in calls.values():
-        for tgt, _, _ in lst:
+        for tgt, *_ in lst:
             if tgt.startswith("ext:") and tgt not in syms:
                 syms[tgt] = {"f": "", "q": tgt[4:], "l": 0, "k": "ext", "y": ""}
 
@@ -612,9 +621,43 @@ def analyze(root: str) -> dict:
     scan_js(Path(root), files, jt, syms, calls)
     tests += jt
     for lst in [calls[t["id"]] for t in jt if t["id"] in calls]:
-        for tgt, _, _ in lst:
+        for tgt, *_ in lst:
             if tgt.startswith("ext:") and tgt not in syms:
                 syms[tgt] = {"f": "", "q": tgt[4:], "l": 0, "k": "ext", "y": ""}
+
+    # --- product test cases or tests of the test program itself ---
+    def reach(tid: str, direct: set | None = None) -> set[str]:
+        seen, st = set(), [tid]
+        while st:
+            i = st.pop()
+            if i in seen:
+                continue
+            seen.add(i)
+            for c in calls.get(i, []):
+                if direct is not None and c[0].startswith("ext:") and len(c) < 4:
+                    direct.add(c[0][4:])
+                if c[0] not in seen:
+                    st.append(c[0])
+        return seen
+
+    for t in tests:
+        direct: set[str] = set()
+        reach(t["id"], direct)
+        hit = sorted(direct & DRIVERS)
+        parts = set(t["f"].lower().split("/")[:-1])
+        if parts & SELF_DIRS:
+            t["role"], t["why"] = "self", "in a folder of unit tests"
+        elif hit:
+            t["role"], t["why"] = "case", "reaches " + ", ".join(hit[:4])
+        elif parts & CASE_DIRS:
+            t["role"], t["why"] = "case", "in an end-to-end folder"
+        else:
+            t["role"], t["why"] = "self", "no browser, service or database is reached: it checks the program's own code"
+    case_reached: set[str] = set()
+    for t in tests:
+        if t["role"] == "case":
+            case_reached |= reach(t["id"])
+    reached = case_reached  # coverage means: reached by a test case of the product
 
     # --- what no test reaches (helpers only: not the tests, not conftest) ---
     miss: dict[str, list[str]] = {}
@@ -636,7 +679,7 @@ def analyze(root: str) -> dict:
             else:
                 miss.setdefault(path, []).append(f.qual)
     miss_list = sorted(([p, q[:30]] for p, q in miss.items()), key=lambda x: -len(x[1]))[:MAX_MISS]
-    return {"tests": tests[:MAX_TESTS], "syms": syms, "calls": calls, "files": len(files), "pyFiles": len(proj.mods),
+    return {"tests": tests[:MAX_TESTS], "cases": sum(1 for t in tests if t["role"] == "case"), "syms": syms, "calls": calls, "files": len(files), "pyFiles": len(proj.mods),
             "cov": {"total": total, "covered": covered, "dirs": sorted(([k, v[0], v[1]] for k, v in by_dir.items()), key=lambda x: -x[1]), "miss": miss_list},
             "truncated": len(tests) >= MAX_TESTS, "ms": int((time.time() - t0) * 1000)}
 

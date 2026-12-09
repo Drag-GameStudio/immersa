@@ -4,7 +4,7 @@ import * as C from '../core.js';
 import { useCoreEvents } from '../hooks.js';
 import { Ico } from './icons.jsx';
 import { Loader } from './ui.jsx';
-import { SIZE, dirName, flows, groupTests, layerColor, short, tree } from '../testgraph.js';
+import { SIZE, dirName, flows, groupTests, layerColor, roleOf, short, tree } from '../testgraph.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const where = s => (s && s.f ? `${s.f}${s.l ? ':' + s.l : ''}` : s ? s.q : '');
@@ -14,13 +14,25 @@ export function TestRunView() {
   const map = C.state.testmap?.pid === C.state.project?.id ? C.state.testmap : null;
   const [sel, setSel] = useState(null), [q, setQ] = useState(''), [cur, setCur] = useState(-1), [playing, setPlaying] = useState(false);
   const [done, setDone] = useState({}), [speed, setSpeed] = useState(1), [side, setSide] = useState('steps'), [node, setNode] = useState(null);
+  const rkey = 'tr-roles:' + (C.state.project?.id || '');
+  const [roles, setRoles] = useState(() => { try { return JSON.parse(localStorage.getItem(rkey) || '{}'); } catch { return {}; } });
+  const [showSelf, setShowSelf] = useState(false);
+  const setRole = (f, r) => setRoles(o => { const n = { ...o, [f]: r }; try { localStorage.setItem(rkey, JSON.stringify(n)); } catch { /* no storage */ } return n; });
   const run = useRef(0), speedRef = useRef(1), logRef = useRef(null), canvasRef = useRef(null);
   speedRef.current = speed;
   useEffect(() => { if (!map) C.loadTestmap(); }, [map]);
-  useEffect(() => { if (map && !sel && map.tests.length) setSel(map.tests[0].id); }, [map]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { // the first visible test is open; a hidden one is never left selected
+    if (!map) return;
+    const vis = map.tests.filter(x => showSelf || noCases || roleOf(x, roles) === 'case');
+    if (vis.length && !vis.some(x => x.id === sel)) { stop(); setSel(vis[0].id); setCur(-1); setNode(null); }
+  }, [map, roles, showSelf]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { run.current++; }, []);
   const t = useMemo(() => (map && sel ? tree(map, sel) : null), [map, sel]);
-  const groups = useMemo(() => (map ? groupTests(map.tests, q) : []), [map, q]);
+  const noCases = !!map && !map.tests.some(x => roleOf(x, roles) === 'case');
+  const keep = x => showSelf || noCases || roleOf(x, roles) === 'case';
+  const groups = useMemo(() => (map ? groupTests(map.tests, q, keep) : []), [map, q, roles, showSelf]); // eslint-disable-line react-hooks/exhaustive-deps
+  const nSelf = map ? map.tests.filter(x => roleOf(x, roles) === 'self').length : 0;
+  const nCase = map ? map.tests.length - nSelf : 0;
   const test = map?.tests.find(x => x.id === sel);
 
   const stop = () => { run.current++; setPlaying(false); };
@@ -65,20 +77,29 @@ export function TestRunView() {
   const [px, py] = t && t.nodes.length ? ctr(nowId || sel) : [0, 0];
   return (
     <div className="wview truns">
-      <Header map={map} onReload={() => C.loadTestmap(true)} />
+      <Header map={map} nCase={nCase} nSelf={nSelf} onReload={() => C.loadTestmap(true)} />
       {!map.tests.length ? (
         <div className="tr-empty"><b>No tests found</b><span>Immersa looks for pytest and unittest tests (test_*.py), and Playwright, Cypress, Jest and Vitest tests (*.spec.ts, *.test.js). Add some, then press Rescan.</span></div>
       ) : (
         <div className="tr-grid">
           <div className="tr-list">
             <input placeholder="Find a test…" value={q} onChange={e => setQ(e.target.value)} />
+            {nSelf > 0 && !noCases && (
+              <label className="tr-self" title="Tests that only check the test program's own helpers (no browser, service or database is reached)">
+                <input type="checkbox" checked={showSelf} onChange={e => setShowSelf(e.target.checked)} /> Also show tests of the test program ({nSelf})
+              </label>
+            )}
+            {noCases && <p className="muted small" style={{ margin: '0 0 6px' }}>No test reaches a browser, a service or a database, so all tests are shown.</p>}
             <div className="tr-play">
               <button className="ghost-btn" onClick={() => (playing ? stop() : playMany(visible))} disabled={!visible.length}><Ico n={playing ? 'stop' : 'play'} size={13} /> {playing ? 'Stop' : `Play all · ${visible.length}`}</button>
             </div>
             <div className="tr-body">
               {groups.map(g => (
                 <details key={g.f} open={groups.length < 8 || !!q || g.items.some(x => x.id === sel)}>
-                  <summary title={g.f}><span>{g.f.split('/').pop()}</span><small>{g.items.length}</small></summary>
+                  <summary title={g.f}><span>{g.f.split('/').pop()}</span><small>{g.items.length}</small>
+                    {!noCases && <button className="tr-move" title={roleOf(g.items[0], roles) === 'self' ? 'This file is treated as a test of the test program. Click to treat it as a product test.' : 'Not a product test? Click to treat this file as a test of the test program.'}
+                      onClick={e => { e.preventDefault(); e.stopPropagation(); setRole(g.f, roleOf(g.items[0], roles) === 'self' ? 'case' : 'self'); }}>{roleOf(g.items[0], roles) === 'self' ? 'program' : '⇄'}</button>}
+                  </summary>
                   {g.items.map(x => (
                     <div key={x.id} className={'tr-item' + (x.id === sel ? ' on' : '')} onClick={() => pick(x.id)} title={`${x.f}:${x.l}`}>
                       <i className={done[x.id] ? 'ok' : ''}>{done[x.id] ? '✓' : ''}</i>
@@ -94,7 +115,7 @@ export function TestRunView() {
           <div className="tr-main">
             {test && (
               <div className="tr-bar">
-                <div><b>{test.name}</b><small className="muted"> {test.f}:{test.l}</small></div>
+                <div><b>{test.name}</b><small className="muted"> {test.f}:{test.l}</small>{test.why && <small className="tr-why"> · {roleOf(test, roles) === 'self' ? 'program test' : 'product test'}: {test.why}</small>}</div>
                 <span style={{ flex: 1 }} />
                 <label className="small muted">Speed <select value={speed} onChange={e => setSpeed(+e.target.value)}><option value={0.5}>0.5×</option><option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option></select></label>
                 <button className="ghost-btn" onClick={() => openCode(test.f)}>Open in Code</button>
@@ -145,12 +166,11 @@ export function TestRunView() {
   );
 }
 
-function Header({ map, onReload }) {
-  const n = map ? map.tests.length : 0;
+function Header({ map, nCase, nSelf, onReload }) {
   return (
     <div className="wv-head">
       <h2><span className="wstep">4</span>Test run</h2>
-      <span className="muted">{map ? `${n} tests · ${map.pyFiles} Python files · read from the code, nothing is run` : 'reading the tests…'}</span>
+      <span className="muted">{map ? `${nCase} test cases of the product${nSelf ? ` · ${nSelf} tests of the test program` : ''} · read from the code, nothing is run` : 'reading the tests…'}</span>
       <span style={{ flex: 1 }} />
       {onReload && <button className="ghost-btn" onClick={onReload} title="Read the code again">↻ Rescan</button>}
     </div>
