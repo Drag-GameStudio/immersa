@@ -7,6 +7,7 @@ The result is a call tree per test: test -> steps -> pages -> components -> the 
 from __future__ import annotations
 
 import ast
+import fnmatch
 import os
 import re
 import time
@@ -28,12 +29,54 @@ DRIVERS = {"playwright", "selenium", "seleniumbase", "cypress", "appium", "pyaut
            "cypress-real-events", "webdriverio", "selenium-webdriver", "testcafe"}
 SELF_DIRS = {"unit", "unittests", "unit_tests", "selftest", "selftests", "self_tests", "self-tests", "framework", "lib_tests", "libtests", "meta", "helpers_tests", "tools_tests"}
 CASE_DIRS = {"e2e", "regression", "smoke", "sanity", "scenarios", "cases", "testcases", "test_cases", "acceptance", "ui", "api", "functional", "system", "end_to_end"}
+TEST_DIRS = {"tests", "test", "testcases", "test_cases", "e2e", "regression", "smoke", "sanity", "scenarios", "acceptance", "functional", "integration", "autotests"}
+MOCKS = {"MagicMock", "Mock", "AsyncMock", "create_autospec", "mocker", "patch", "monkeypatch"}
 TEST_FILE = re.compile(r"(^|/)(test_[^/]*|[^/]*_test)\.py$")
 JS_TEST_FILE = re.compile(r"(\.(test|spec)\.[cm]?[jt]sx?$)|(^|/)(cypress/e2e|e2e|__tests__)/[^/]+\.[cm]?[jt]sx?$")
 JS_FRAMEWORK = {"test", "it", "describe", "expect", "beforeEach", "afterEach", "beforeAll", "afterAll", "async", "await", "if", "for", "while", "switch", "catch", "function", "return"}
 JS_EXT = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"]
 
 _cache: dict[str, tuple[float, dict]] = {}
+
+
+def name_matches(name: str, pats) -> bool:
+    return any(fnmatch.fnmatch(name, x) if any(ch in x for ch in "*?[") else name.startswith(x) for x in pats)
+
+
+SELF_DIR = re.compile(r"^(tests?[_-]?(lib|libs|framework|tools?|unit|self)|(lib|libs|framework|tools?|unit|self)[_-]?tests?|selftests?|unittests?)$")
+
+
+def read_pytest_cfg(root: Path) -> dict:
+    """python_files / python_functions / python_classes from pytest.ini, pyproject.toml, tox.ini or setup.cfg (what pytest itself would collect)."""
+    cfg = {"files": ["test_*.py", "*_test.py"], "funcs": ["test"], "classes": ["Test"]}
+    raw: dict[str, str] = {}
+    try:
+        import configparser
+        for name, sec in (("pytest.ini", "pytest"), ("tox.ini", "pytest"), ("setup.cfg", "tool:pytest")):
+            f = root / name
+            if f.exists():
+                cp = configparser.RawConfigParser()
+                cp.read_string(f.read_text(encoding="utf-8", errors="replace"))
+                if cp.has_section(sec):
+                    raw.update({k: v for k, v in cp.items(sec)})
+                    break
+    except Exception:  # noqa: BLE001
+        pass
+    f = root / "pyproject.toml"
+    if not raw and f.exists():
+        try:
+            import tomllib
+            t = tomllib.loads(f.read_text(encoding="utf-8", errors="replace")).get("tool", {}).get("pytest", {}).get("ini_options", {})
+            raw = {k: (" ".join(v) if isinstance(v, list) else str(v)) for k, v in t.items()}
+        except Exception:  # noqa: BLE001
+            m = re.search(r"python_files\s*=\s*\[([^\]]*)\]", f.read_text(encoding="utf-8", errors="replace"))
+            if m:
+                raw["python_files"] = " ".join(re.findall(r"""['"]([^'"]+)['"]""", m.group(1)))
+    for key, k2 in (("python_files", "files"), ("python_functions", "funcs"), ("python_classes", "classes")):
+        v = [x for x in re.split(r"[\s,]+", raw.get(key, "")) if x]
+        if v:
+            cfg[k2] = v + (cfg[k2] if k2 == "files" else [])
+    return cfg
 
 
 class Fn:
@@ -64,6 +107,8 @@ class Mod:
         self.imports: dict[str, tuple] = {}
         self.funcs: dict[str, Fn] = {}
         self.classes: dict[str, Cls] = {}
+        self.stars: list[str] = []    # `from x import *`: a conftest that does this hands the fixtures of x to every test below it
+        self.plugins: list[str] = []  # pytest_plugins = ["pkg.fixtures"]
 
 
 def _dec_name(d) -> str:
@@ -93,6 +138,9 @@ class Project:
         self.suffix: dict[str, set] = {}
         self.methods_by_name: dict[str, list[Fn]] = {}
         self.conftests: dict[str, Mod] = {}
+        self.cfg = {"files": ["test_*.py", "*_test.py"], "funcs": ["test"], "classes": ["Test"]}
+        self.fixtures_by_name: dict[str, list[Fn]] = {}
+        self._fxmods: dict[str, list[Mod]] = {}
         self.pkgs: set[str] = set()  # dotted names of folders that hold modules (also without __init__.py)
 
     # ---------- reading ----------
@@ -156,9 +204,16 @@ class Project:
                 for a in node.names:
                     if a.name != "*":
                         m.imports.setdefault(a.asname or a.name, ("from", base, a.name, local))
+                    elif base:
+                        m.stars.append(base)
         for node in m.tree.body:
+            if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "pytest_plugins" for t in node.targets):
+                vals = node.value.elts if isinstance(node.value, (ast.List, ast.Tuple)) else [node.value]
+                m.plugins += [v.value for v in vals if isinstance(v, ast.Constant) and isinstance(v.value, str)]
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 m.funcs[node.name] = Fn(m.path, node.name, node, None, "func")
+                if m.funcs[node.name].fixture:
+                    self.fixtures_by_name.setdefault(node.name, []).append(m.funcs[node.name])
             elif isinstance(node, ast.ClassDef):
                 c = Cls(m.path, node)
                 m.classes[node.name] = c
@@ -325,6 +380,37 @@ class Project:
         return f.ret
 
     # ---------- fixtures ----------
+    def is_test(self, path: str, loose: bool = False) -> bool:
+        """A file of tests: it matches pytest's python_files; `loose` also takes any module under a tests/ folder (cases are not always named test_*.py)."""
+        base = path.rsplit("/", 1)[-1]
+        if base in ("conftest.py", "__init__.py", "setup.py"):
+            return False
+        if any(fnmatch.fnmatch(base, g) for g in self.cfg["files"]):
+            return True
+        return loose and bool({x.lower() for x in path.split("/")[:-1]} & TEST_DIRS)
+
+    def _fixture_modules(self, path: str) -> list[Mod]:
+        """Modules whose fixtures a test file sees besides conftest.py: star imports and pytest_plugins of the file and of the conftest.py files above it."""
+        if path in self._fxmods:
+            return self._fxmods[path]
+        chain = [self.mods[path]] if path in self.mods else []
+        d = path.rsplit("/", 1)[0] if "/" in path else ""
+        while True:
+            if d in self.conftests:
+                chain.append(self.conftests[d])
+            if not d:
+                break
+            d = d.rsplit("/", 1)[0] if "/" in d else ""
+        out, seen = [], set()
+        for m in chain:
+            for dotted in [*m.stars, *m.plugins]:
+                p = self.find_module(dotted)
+                if p and p not in seen and p in self.mods:
+                    seen.add(p)
+                    out.append(self.mods[p])
+        self._fxmods[path] = out
+        return out
+
     def fixture(self, name: str, path: str) -> Fn | None:
         m = self.mods.get(path)
         if m and name in m.funcs and m.funcs[name].fixture:
@@ -335,8 +421,13 @@ class Project:
             if c and name in c.funcs and c.funcs[name].fixture:
                 return c.funcs[name]
             if not d:
-                return None
+                break
             d = d.rsplit("/", 1)[0] if "/" in d else ""
+        for pm in self._fixture_modules(path):
+            if name in pm.funcs and pm.funcs[name].fixture:
+                return pm.funcs[name]
+        c = self.fixtures_by_name.get(name) or []
+        return c[0] if len(c) == 1 else None  # one fixture of that name in the whole project: it is the one (a plugin, a shared library)
 
     # ---------- calls of one function ----------
     def calls_of(self, f: Fn) -> list[tuple]:
@@ -397,7 +488,7 @@ class Project:
         if n in GENERIC or n.startswith("_") or len(n) < 5:
             return None
         cand = self.methods_by_name.get(n) or []
-        cand = [x for x in cand if not TEST_FILE.search(x.path) and x.path.rsplit("/", 1)[-1] != "conftest.py"]
+        cand = [x for x in cand if not self.is_test(x.path, True) and x.path.rsplit("/", 1)[-1] != "conftest.py"]
         return ("func", cand[0]) if len(cand) == 1 else None
 
 
@@ -547,6 +638,7 @@ def scan_js(root: Path, files: list[str], tests: list[dict], syms: dict, calls: 
 def analyze(root: str) -> dict:
     t0 = time.time()
     proj = Project(root)
+    proj.cfg = read_pytest_cfg(Path(root))
     files = proj.load()
     proj.parse_py(files)
     tests: list[dict] = []
@@ -557,14 +649,15 @@ def analyze(root: str) -> dict:
         return os.path.dirname(path)
 
     # --- python tests ---
+    fp, cp = proj.cfg["funcs"], proj.cfg["classes"]
     for path, m in proj.mods.items():
-        if not TEST_FILE.search(path) or len(tests) >= MAX_TESTS:
+        if not proj.is_test(path, loose=True) or len(tests) >= MAX_TESTS:
             continue
-        found: list[Fn] = [f for n, f in m.funcs.items() if n.startswith("test") and not f.fixture]
+        found: list[Fn] = [f for n, f in m.funcs.items() if name_matches(n, fp) and not f.fixture]
         for c in m.classes.values():
             unit = any(getattr(b, "attr", getattr(b, "id", "")) == "TestCase" for b in c.node.bases)
-            if c.name.startswith("Test") or unit:
-                found += [f for n, f in c.methods.items() if n.startswith("test")]
+            if name_matches(c.name, cp) or unit:
+                found += [f for n, f in c.methods.items() if name_matches(n, fp) or (unit and n.startswith("test"))]
         for f in sorted(found, key=lambda x: x.line):
             marks = []
             params = False
@@ -574,7 +667,9 @@ def analyze(root: str) -> dict:
                     params = True
                 elif ".mark." in dn:
                     marks.append(dn.split(".mark.")[-1])
-            tests.append({"id": f.id, "f": path, "q": f.qual, "l": f.line, "cls": f.cls.name if f.cls else "", "name": f.name, "params": params, "marks": marks[:4]})
+            names = {n.id for n in ast.walk(f.node) if isinstance(n, ast.Name)} | {a.arg for a in f.node.args.args}
+            tests.append({"id": f.id, "f": path, "q": f.qual, "l": f.line, "cls": f.cls.name if f.cls else "", "name": f.name, "params": params, "marks": marks[:4],
+                          "mock": bool(names & MOCKS)})
 
     # --- the call tree of every test (and of everything it reaches) ---
     reached: set[str] = set()
@@ -626,7 +721,7 @@ def analyze(root: str) -> dict:
                 syms[tgt] = {"f": "", "q": tgt[4:], "l": 0, "k": "ext", "y": ""}
 
     # --- product test cases or tests of the test program itself ---
-    def reach(tid: str, direct: set | None = None) -> set[str]:
+    def reach(tid: str, direct: set | None = None, handed: set | None = None) -> set[str]:
         seen, st = set(), [tid]
         while st:
             i = st.pop()
@@ -634,21 +729,28 @@ def analyze(root: str) -> dict:
                 continue
             seen.add(i)
             for c in calls.get(i, []):
-                if direct is not None and c[0].startswith("ext:") and len(c) < 4:
-                    direct.add(c[0][4:])
+                if c[0].startswith("ext:"):
+                    if len(c) < 4 and direct is not None:
+                        direct.add(c[0][4:])
+                    elif len(c) >= 4 and handed is not None:
+                        handed.add(c[0][4:])
                 if c[0] not in seen:
                     st.append(c[0])
         return seen
 
     for t in tests:
         direct: set[str] = set()
-        reach(t["id"], direct)
+        handed: set[str] = set()
+        reach(t["id"], direct, handed)
         hit = sorted(direct & DRIVERS)
+        via = sorted(handed & DRIVERS)
         parts = set(t["f"].lower().split("/")[:-1])
-        if parts & SELF_DIRS:
-            t["role"], t["why"] = "self", "in a folder of unit tests"
+        if parts & SELF_DIRS or any(SELF_DIR.match(x) for x in parts):
+            t["role"], t["why"] = "self", "in a folder of tests of the test program itself"
         elif hit:
             t["role"], t["why"] = "case", "reaches " + ", ".join(hit[:4])
+        elif via and not t.get("mock"):
+            t["role"], t["why"] = "case", "drives " + ", ".join(via[:3]) + " through its steps and pages"
         elif parts & CASE_DIRS:
             t["role"], t["why"] = "case", "in an end-to-end folder"
         else:
@@ -664,7 +766,7 @@ def analyze(root: str) -> dict:
     total = covered = 0
     by_dir: dict[str, list[int]] = {}
     for path, m in proj.mods.items():
-        if TEST_FILE.search(path) or path.rsplit("/", 1)[-1] == "conftest.py" or path.rsplit("/", 1)[-1] == "setup.py":
+        if proj.is_test(path) or path.rsplit("/", 1)[-1] in ("conftest.py", "setup.py"):
             continue
         items = [*m.funcs.values(), *[f for c in m.classes.values() for f in c.methods.values()]]
         for f in items:

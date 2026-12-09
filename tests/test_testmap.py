@@ -165,6 +165,84 @@ class Roles(unittest.TestCase):
         self.assertIn("const [showSelf, setShowSelf] = useState(false)", jsx)
 
 
+BANK = {
+    # a library with its own pytest plugin: the browser fixture comes from there, not from a conftest.py next to the tests
+    "barslib/__init__.py": "",
+    "barslib/fixtures.py": "import pytest\nfrom playwright.sync_api import sync_playwright\nfrom barslib.pages.main import MainPage\n"
+                           "@pytest.fixture\ndef bars():\n    with sync_playwright() as p:\n        yield MainPage(p.chromium.launch().new_page())\n",
+    "barslib/pages/__init__.py": "",
+    "barslib/pages/main.py": "class MainPage:\n    def __init__(self, page):\n        self.page = page\n    def open_menu(self, name):\n        self.page.click(name)\n",
+    "barslib/steps/__init__.py": "",
+    "barslib/steps/accounts.py": "def open_account(bars, kind):\n    bars.open_menu(kind)\n",
+    "tests/conftest.py": "pytest_plugins = ['barslib.fixtures']\n",
+    # cases are named by the bank's own scheme, one folder per business area
+    "tests/accounts/acc_0001_open.py": "from barslib.steps import accounts\ndef test_open_current_account(bars):\n    accounts.open_account(bars, 'current')\n",
+    "tests/accounts/acc_0002_close.py": "from barslib.steps import accounts\nclass TestClose:\n    def test_close(self, bars):\n        accounts.open_account(bars, 'x')\n",
+    "tests/zay/zay_0001.py": "from barslib.steps import accounts\ndef test_zay(bars):\n    accounts.open_account(bars, 'zay')\n",
+    "tests/steps/helpers.py": "def build_name(x):\n    return x\n",
+    "tests/selftest/test_pages.py": "from barslib.pages.main import MainPage\ndef test_menu():\n    MainPage(object()).open_menu('x')\n",
+    "tests_lib/test_lib.py": "from barslib.steps import accounts\ndef test_lib():\n    accounts.open_account(object(), 'x')\n",
+}
+
+
+class RealisticLayout(unittest.TestCase):
+    """The layout of a real regression suite: cases per area, not named test_*.py, fixtures from a plugin, helpers next to the cases."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.d = T.analyze(mk(BANK))
+        cls.by = {t["f"].split("/")[-1] + "::" + t["name"]: t for t in cls.d["tests"]}
+
+    def test_cases_in_files_with_any_name_are_found(self):
+        self.assertEqual(sorted(t["name"] for t in self.d["tests"] if t["role"] == "case"), ["test_close", "test_open_current_account", "test_zay"])
+
+    def test_helpers_in_the_tests_folder_are_not_tests(self):
+        self.assertNotIn("build_name", {t["name"] for t in self.d["tests"]})
+
+    def test_the_fixture_of_a_plugin_is_followed_to_the_browser(self):
+        c = self.by["acc_0001_open.py::test_open_current_account"]
+        self.assertEqual(c["role"], "case")
+        self.assertEqual([x[0].split("::")[-1] for x in self.d["calls"][c["id"]]], ["bars", "open_account"])
+        self.assertIn("ext:playwright", [x[0] for x in self.d["calls"]["barslib/fixtures.py::bars"]])
+        self.assertEqual(self.d["calls"]["barslib/steps/accounts.py::open_account"][0][0].split("::")[-1], "MainPage.open_menu")  # `bars` is the page object the fixture yields
+
+    def test_tests_of_the_test_program_are_told_apart(self):
+        self.assertEqual(self.by["test_pages.py::test_menu"]["role"], "self")   # selftest folder
+        self.assertEqual(self.by["test_lib.py::test_lib"]["role"], "self")      # tests_lib folder
+
+    def test_pytest_config_decides_which_files_are_tests(self):
+        files = {"pytest.ini": "[pytest]\npython_files = case_*.py\npython_functions = check_*\npython_classes = Case*\n",
+                 "suite/case_a.py": "def check_one():\n    pass\ndef test_not_this():\n    pass\nclass CaseX:\n    def check_two(self):\n        pass\n",
+                 "suite/other.py": "def check_hidden():\n    pass\n"}
+        d = T.analyze(mk(files))
+        self.assertEqual(sorted(t["name"] for t in d["tests"]), ["check_one", "check_two"])
+
+    def test_pyproject_pytest_options_are_read(self):
+        d = T.analyze(mk({"pyproject.toml": "[tool.pytest.ini_options]\npython_files = ['tc_*.py']\n", "x/tc_1.py": "def test_a():\n    pass\n", "x/test_b.py": "def test_b():\n    pass\n"}))
+        self.assertEqual(sorted(t["name"] for t in d["tests"]), ["test_a", "test_b"])  # the custom pattern is added to the default ones
+
+    def test_star_imported_fixtures_reach_the_tests(self):
+        d = T.analyze(mk({"lib/fx.py": "import pytest\nimport requests\n@pytest.fixture\ndef api():\n    return requests.Session()\n",
+                          "tests/conftest.py": "from lib.fx import *\n", "tests/test_api.py": "def test_a(api):\n    api.get('x')\n"}))
+        self.assertEqual(targets(d, "tests/test_api.py::test_a"), ["api", "ext:requests"])
+        self.assertEqual(d["tests"][0]["role"], "case")
+
+    def test_a_unique_fixture_name_is_found_even_without_a_visible_import(self):
+        d = T.analyze(mk({"somewhere/odd.py": "import pytest\nimport oracledb\n@pytest.fixture\ndef conn():\n    return oracledb.connect('x')\n", "tests/test_db.py": "def test_a(conn):\n    conn.cursor()\n"}))
+        self.assertEqual(targets(d, "tests/test_db.py::test_a"), ["conn", "ext:oracledb"])
+        self.assertEqual(d["tests"][0]["role"], "case")
+
+    def test_a_test_that_mocks_the_browser_stays_a_program_test_even_through_page_objects(self):
+        d = T.analyze(mk({"pages.py": "class P:\n    def __init__(self, page):\n        self.page = page\n    def go(self):\n        self.page.goto('x')\n",
+                          "tests/test_m.py": "from unittest.mock import MagicMock\nfrom pages import P\ndef test_m():\n    P(MagicMock()).go()\n"}))
+        self.assertEqual(d["tests"][0]["role"], "self")
+
+    def test_through_page_objects_without_a_mock_it_is_a_product_test(self):
+        d = T.analyze(mk({"pages.py": "class P:\n    def __init__(self, page):\n        self.page = page\n    def go(self):\n        self.page.goto('x')\n",
+                          "tests/test_p.py": "from pages import P\ndef test_p(page):\n    P(page).go()\n"}))
+        self.assertEqual(d["tests"][0]["role"], "case")
+
+
 class Robust(unittest.TestCase):
     def test_a_broken_file_does_not_break_the_map(self):
         d = T.analyze(mk({"tests/test_ok.py": "def test_a():\n    pass\n", "tests/test_bad.py": "def test_b(:\n"}))
