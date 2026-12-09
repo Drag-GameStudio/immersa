@@ -95,7 +95,7 @@ export function TestRunView() {
   const lit = new Set(), litEdges = new Set();
   if (t && cur >= 0) for (let i = 0; i <= cur; i++) { const s = t.steps[i]; if (!s.ret) { lit.add(s.from); lit.add(s.to); litEdges.add(s.from + '>' + s.to); } }
   const nowId = chainMode ? activeId : step ? step.to : null;
-  if (chainMode && cur >= 0) { lit.clear(); litEdges.clear(); const ai = ch.nodes.findIndex(x => x.id === activeId); ch.nodes.forEach((x, k) => { if (k <= ai) lit.add(x.id); }); ch.edges.forEach(e => { if (lit.has(e.from) && lit.has(e.to)) litEdges.add(e.key); }); }
+  if (chainMode && cur >= 0) { lit.clear(); litEdges.clear(); ch.nodes.forEach(x => { if (x.i <= cur) lit.add(x.id); }); ch.edges.forEach(e => { if (lit.has(e.from) && lit.has(e.to)) litEdges.add(e.key); }); }
   const ctr = id => { const n = view.pos.get(id); return n ? [n.x + SIZE.NW / 2, n.y + SIZE.NH / 2] : [0, 0]; };
   const [px, py] = view && view.nodes.length ? ctr(nowId || (chainMode ? view.nodes[0].id : sel)) : [0, 0];
   return (
@@ -170,8 +170,8 @@ export function TestRunView() {
                     <g key={n.id} className={'tr-node ' + (n.kind === 'cfg' ? 'pre' : n.kind) + (lit.has(n.id) ? ' lit' : '') + (n.id === nowId ? ' now' : '') + (cn && cn.id === n.id ? ' pick' : '')} transform={`translate(${n.x},${n.y})`} onClick={() => { setCn(n); setSide('node'); }}>
                       <title>{`${n.label}\n${n.kind === 'cfg' ? n.sub : (n.file || '') + (n.line ? ':' + n.line : '') + ' · ' + n.fn}`}</title>
                       <rect width={SIZE.NW} height={SIZE.NH} rx="9" style={{ '--lc': n.kind === 'act' ? '#3fb950' : n.kind === 'pre' || n.kind === 'cfg' ? '#e3b341' : '#58a6ff' }} />
-                      <text x="10" y="16" className="t1">{n.label.length > 27 ? n.label.slice(0, 26) + '…' : n.label}</text>
-                      <text x="10" y="30" className="t2">{(n.sub || '').slice(0, 34)}</text>
+                      <text x="10" y="16" className="t1">{n.label.length > 33 ? n.label.slice(0, 32) + '…' : n.label}</text>
+                      <text x="10" y="30" className="t2">{(n.sub || '').slice(0, 40)}</text>
                     </g>
                   ) : (
                     <g key={n.id} className={'tr-node' + (n.sym.k === 'pre' ? ' pre' : '') + (lit.has(n.id) || (!chainMode && n.id === sel) ? ' lit' : '') + (chainMode ? ' ' + n.kind : '') + (n.id === nowId ? ' now' : '') + (node === n.id ? ' pick' : '')} transform={`translate(${n.x},${n.y})`}
@@ -246,6 +246,10 @@ function ChainDetail({ r, onOpen }) {
           {r.kind === 'act'
             ? <p className="small">Outside the project: <b>{r.text}</b>. The call is made from <code>{r.fn}</code>.</p>
             : <div className="tr-via"><a onClick={() => onOpen(r.file)}>{r.file}{r.line ? ':' + r.line : ''}</a> · <code>{r.fn}</code></div>}
+          {!!r.inner?.length && <>
+            <div className="tr-dsec">What happens inside</div>
+            {r.inner.map(x => <div key={x.i} className={'tr-in' + (x.kind === 'act' && !x.known ? ' dim' : '')} style={{ paddingLeft: Math.min(x.level - 1, 5) * 12 }}><b>{x.label}</b> <small className="muted">{x.file}{x.line ? ':' + x.line : ''}</small></div>)}
+          </>}
           {r.path.length > 1 && <>
             <div className="tr-dsec">How the test gets here</div>
             <ol className="tr-path">{r.path.map((p, k) => <li key={k} style={{ paddingLeft: k * 12 }}><b>{p.name}</b><small className="muted"> {p.callFile}{p.callLine ? ':' + p.callLine : ''}</small></li>)}</ol>

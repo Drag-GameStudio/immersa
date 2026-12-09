@@ -1,5 +1,5 @@
 // The call tree of one automated test, read from the test map (nothing is executed): test -> steps -> pages -> components -> the outside world.
-const MAX_NODES = 70, MAX_STEPS = 400, MAX_DEPTH = 10, COLW = 236, ROWH = 50, NW = 190, NH = 38;
+const MAX_NODES = 70, MAX_STEPS = 400, MAX_DEPTH = 10, COLW = 290, ROWH = 50, NW = 240, NH = 38;
 export const SIZE = { COLW, ROWH, NW, NH };
 
 export const PRE = '__prestart';
@@ -32,7 +32,7 @@ export function tree(map, testId, full = false) {
   };
   const expanded = new Set();
   const visit = (id, depth, stack) => {
-    if (expanded.has(id)) return;
+    if (!full && expanded.has(id)) return; // the report views open a function every time it is called, with its own arguments
     expanded.add(id);
     for (const [to, line, snippet] of map.calls[id] || []) {
       if (preSet.has(to)) continue; // shared setup: it is the Prestart node, not a part of this test
@@ -44,7 +44,7 @@ export function tree(map, testId, full = false) {
       if (!edges.has(key)) edges.set(key, { key, from: id, to, line, snippet, n: 0 });
       edges.get(key).n++;
       steps.push({ from: id, to, line, snippet, ret: false, depth: depth + 1 });
-      if (!stack.has(to) && depth + 1 < LIM.d && !again) {
+      if (!stack.has(to) && depth + 1 < LIM.d && (full || !again)) {
         stack.add(to); visit(to, depth + 1, stack); stack.delete(to);
       }
       steps.push({ from: to, to: id, line, snippet: '', ret: true, depth });
@@ -124,6 +124,7 @@ const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 // libraries and builtins that are plumbing, not something the test does in the system under test
 const PLUMBING = new Set('str int float bool list dict set tuple len print isinstance getattr setattr hasattr sorted sum min max range enumerate zip open json os sys time re pathlib path datetime logging log logger subprocess shutil random uuid copy typing collections itertools functools math base64 hashlib traceback dataclasses argparse tempfile csv io textwrap string pytest unittest exception valueerror runtimeerror keyerror type repr format abs any all next iter map filter'.split(' '));
+const BROWSER = /playwright|selenium|cypress|puppeteer|splinter|webdriver/i;
 const HTTP = /^(requests|httpx|aiohttp|urllib|urllib3|http|session)/i;
 const lits = a => [...a.matchAll(/(['"`])((?:\\.|(?!\1).)*)\1/g)].map(m => m[2]);
 const variable = a => { const v = (a.split(',')[0] || '').replace(/^\s*(\w+\s*=)?\s*/, '').trim(); return /^[A-Za-z_][\w.]*$/.test(v) ? '‹' + v.split('.').pop() + '›' : ''; };
@@ -154,7 +155,7 @@ export function describe(snippet, ext, name) {
   if (tail && tg) { // `page.get_by_role('button', name='Save').click()`: find and act in one line
     const [word, name] = tg, w = word ? ' ' + word : '', tgs = (word ? word + ' ' : '') + (name ? '«' + name + '»' : '');
     const val = lits(tail[2])[0] || variable(tail[2]);
-    if (tail[1] === 'fill' || tail[1] === 'type') return one('Type', val, 'into ' + tgs.trim());
+    if (tail[1] === 'fill' || tail[1] === 'type') return one('Fill ' + (word || 'field'), name, val ? 'with ' + (/^‹/.test(val) ? val : '«' + val + '»') : '');
     if (tail[1] === 'select_option') return one('Choose', val, 'in ' + tgs.trim());
     const v = { click: 'Click', dblclick: 'Double-click', check: 'Tick', uncheck: 'Untick', hover: 'Hover over', press: 'Press key in' }[tail[1]];
     return one(v + w, name);
@@ -169,10 +170,10 @@ export function describe(snippet, ext, name) {
   if (/get_by_test_id|get_by_alt_text|get_by_title|getByTestId/.test(sn)) return one('Find element', L[0]);
   if (method === 'wait_for_selector') return one('Wait until', L[0], 'appears');
   if (/^(locator|find_element\w*|query_selector\w*|find_elements?|\$|\$\$)$/.test(method) || /cy\.get\(/.test(sn)) return one('Find', L[L.length - 1]);
-  if (/^(goto|navigate|navigate_to|open|open_url|visit|go_to|to)$/.test(method) || (method === 'get' && /driver|browser|page/.test(callee))) return one('Go to page', L[0]);
+  if (/^(goto|navigate|navigate_to|open|open_url|visit|go_to|to)$/.test(method) || (method === 'get' && /driver|browser|page/.test(callee))) return one('Open page', L[0], BROWSER.test(name || '') ? 'in browser' : '');
   if (/^(dblclick|double_click)$/.test(method)) return one('Double-click', L[0]);
   if (/^(click|tap|press_button)$/.test(method)) return one('Click', L[0]);
-  if (/^(fill|type|send_keys|set_value|input|enter|clear_and_type)$/.test(method)) return A.length > 1 ? one('Type', A[A.length - 1], `into «${A[0]}»`) : one('Type into', A[0]);
+  if (/^(fill|type|send_keys|set_value|input|enter|clear_and_type)$/.test(method)) return A.length > 1 || /,/.test(args) ? one('Fill field', A[0] || variable(args), (A[1] || /,\s*([A-Za-z_][\w.]*)\s*$/.exec(args)) ? 'with ' + (A[1] ? '«' + A[1] + '»' : '‹' + /,\s*([A-Za-z_][\w.]*)\s*$/.exec(args)[1].split('.').pop() + '›') : '') : one('Fill field', A[0]);
   if (/^(set_input_files|upload)$/.test(method)) return one('Upload file', L[0]);
   if (/^(check|tick)$/.test(method)) return one('Tick', L[0]);
   if (/^uncheck$/.test(method)) return one('Untick', L[0]);
@@ -216,43 +217,64 @@ export function script(map, t) {
 const quote = a => (!a ? '' : /^‹/.test(a) ? a : '«' + a + '»');
 const nice = fn => cap(String(fn || '').split('.').map(words).join(' · '));
 export const labelOf = r => [r.verb, quote(r.arg), r.rest].filter(Boolean).join(' ');
+// "Open → Fill ×2 → Click": what a step does, in one line
+const gist = acts => { const out = []; for (const r of acts) { const w = r.verb.split(' ')[0]; const l = out[out.length - 1]; if (l && l[0] === w) l[1]++; else out.push([w, 1]); } return out.map(([w, c]) => w + (c > 1 ? ' ×' + c : '')).join(' → '); };
+const LIMIT = 6; // a step with more actions than this is opened up into its own substeps
 export function chainView(map, t, per = 3) {
   const PER = Math.max(1, per | 0), HEAD = 30, GAP = 22;
   const rows = script(map, t);
-  const leaf = (r, k) => !rows[k + 1] || rows[k + 1].depth <= r.depth;
-  const skip = r => r.kind === 'act' && /^fixture /.test(r.snippet || '');
-  const secs = [], cfg = []; let cur = null;
   const pre = rows.find(r => r.kind === 'pre');
-  rows.forEach((r, k) => {
-    if (r.kind === 'pre' || skip(r)) return;
-    if (r.kind === 'act' && !r.known) { cfg.push({ ...r, label: labelOf(r) }); return; } // plumbing: reading data, logging, helpers
-    if (r.kind === 'call' && !leaf(r, k)) { // a step of the test that has substeps: it becomes a section of the report
-      if (r.depth === 1) { cur = { title: labelOf(r), sub: `${r.file || ''}${r.line ? ':' + r.line : ''} · ${r.fn}`, file: r.file, nodes: [] }; secs.push(cur); }
-      return;
-    }
-    const node = { ...r, label: labelOf(r), sub: nice(r.fn), group: r.path && r.path[0] ? r.path[0].name : '' };
-    if (r.depth === 1 && (!cur || cur.file !== undefined)) { cur = { title: 'In the test', sub: '', nodes: [] }; secs.push(cur); }
-    if (!cur) { cur = { title: 'In the test', sub: '', nodes: [] }; secs.push(cur); }
-    cur.nodes.push(node);
-  });
-  const before = { title: 'Before the test', sub: '', nodes: [] };
-  if (pre) before.nodes.push({ ...pre, label: pre.verb, sub: pre.text });
-  if (cfg.length) before.nodes.push({ i: -1, n: 0, kind: 'cfg', verb: 'Configuration', arg: '', rest: '', label: 'Configuration', sub: cfg.length + ' helper steps', items: cfg, path: [], depth: 1, text: '' });
-  const sections = [...(before.nodes.length ? [before] : []), ...secs.filter(x => x.nodes.length)];
+  // the calls as a tree: the test's own calls are the top level
+  const root = { kids: [] }, stack = [];
+  for (const r of rows) {
+    if (r.kind === 'pre' || (r.kind === 'act' && /^fixture /.test(r.snippet || ''))) continue;
+    const node = { r, kids: [], hi: r.i };
+    while (stack.length && stack[stack.length - 1].r.depth >= r.depth) stack.pop();
+    (stack.length ? stack[stack.length - 1] : root).kids.push(node);
+    stack.forEach(x => { x.hi = r.i; });
+    stack.push(node);
+  }
+  const flat = (n, out = []) => { n.kids.forEach(k => { out.push(k); flat(k, out); }); return out; };
+  const acts = n => flat(n).concat([n]).filter(x => x.r.kind === 'act' && x.r.known);
+  const isFixture = n => /^fixture /.test(n.r.snippet || '');
+  const mk = (n, into, parent) => {
+    const a = acts(n), r = n.r, inner = flat(n);
+    const one = a.length === 1 ? a[0].r : null;
+    const node = { ...r, id: 'c' + r.i, hi: n.hi, nActs: a.length, parent,
+      label: one ? labelOf(one) : labelOf(r),
+      sub: one && one.fn !== r.fn ? nice(r.fn) + ' · ' + nice(one.fn) : a.length > 1 ? gist(a.map(x => x.r)) : nice(r.fn),
+      inner: inner.map(x => ({ ...x.r, label: labelOf(x.r), level: x.r.depth - r.depth })) };
+    into.push(node);
+  };
+  const test = [], setup = [], helpers = [];
+  const place = (n, parent) => {
+    const a = acts(n).length;
+    if (isFixture(n)) { mk(n, setup, parent); return; }
+    if (a === 0 && n.r.kind !== 'act') { mk(n, helpers, parent); return; } // reading data, logging: no action in the system
+    if (n.r.kind === 'act' && !n.r.known) { mk(n, helpers, parent); return; }
+    if (n.kids.length && a > LIMIT) { n.kids.forEach(k => place(k, nice(n.r.fn))); return; } // too much inside for one node
+    mk(n, test, parent);
+  };
+  root.kids.forEach(k => place(k, ''));
+  const secs = [
+    { title: 'Test', sub: (t.nodes.find(n => n.sym && n.sym.k === 'test') || { sym: null }).sym ? short(t.nodes.find(n => n.sym && n.sym.k === 'test').sym) : '', nodes: test },
+    { title: 'Before the test', sub: 'setup and fixtures', nodes: [...(pre ? [{ ...pre, id: 'c' + pre.i, hi: pre.i, label: pre.verb, sub: pre.text, inner: [] }] : []), ...setup] },
+    { title: 'Helpers', sub: 'reading data, logging, calculations: nothing is done in the system', nodes: helpers },
+  ].filter(x => x.nodes.length);
   const nodes = [], edges = [], heads = []; let y = 20, wide = 1;
-  sections.forEach((sc, si) => {
-    heads.push({ num: si + 1, title: sc.title, sub: sc.sub, y: y + 12, file: sc.file });
+  secs.forEach((sc, si) => {
+    heads.push({ num: si + 1, title: sc.title, sub: sc.sub, y: y + 12 });
     y += HEAD;
     sc.nodes.forEach((n, k) => {
-      const id = n.kind === 'cfg' ? 'cfg' : 'c' + n.i, node = { ...n, id, x: 20 + (k % PER) * COLW, y: y + Math.floor(k / PER) * (ROWH + 30), sec: si };
+      const node = { ...n, x: 20 + (k % PER) * COLW, y: y + Math.floor(k / PER) * (ROWH + 30), sec: si };
       nodes.push(node);
-      if (k > 0) edges.push({ key: nodes[nodes.length - 2].id + '>' + id, from: nodes[nodes.length - 2].id, to: id });
+      if (k > 0) edges.push({ key: nodes[nodes.length - 2].id + '>' + n.id, from: nodes[nodes.length - 2].id, to: n.id });
     });
     wide = Math.max(wide, Math.min(sc.nodes.length, PER));
     y += Math.ceil(sc.nodes.length / PER) * (ROWH + 30) + GAP;
   });
-  const real = nodes.filter(n => n.kind !== 'cfg');
+  const byI = [...nodes].sort((a, b) => a.i - b.i);
   return { nodes, sections: heads, pos: new Map(nodes.map(n => [n.id, n])), edges, width: 40 + wide * COLW, height: y + 10,
-    // the step being played -> the action it belongs to (the next action at or after it)
-    activeFor: cur => { const n = real.find(x => x.i >= cur); return n ? n.id : real.length ? real[real.length - 1].id : null; } };
+    // the step being played -> the node it happens in (or the next one)
+    activeFor: cur => { const n = byI.find(x => x.i <= cur && cur <= x.hi) || byI.find(x => x.i >= cur); return n ? n.id : byI.length ? byI[byI.length - 1].id : null; } };
 }

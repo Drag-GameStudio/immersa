@@ -415,3 +415,6 @@ button:active:not(:disabled) { transform: scale(.96); }
 
 .truns .tr-sec { fill: #c9d6ea; font: 600 13px Inter, system-ui, sans-serif; }
 .truns .tr-sec2 { fill: #6e7f99; font: 11px ui-monospace, Consolas, monospace; font-weight: 400; }
+
+.truns .tr-in { font-size: 12.5px; padding: 2px 0; overflow-wrap: anywhere; }
+.truns .tr-in.dim { opacity: .5; }

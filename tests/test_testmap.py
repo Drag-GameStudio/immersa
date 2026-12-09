@@ -436,7 +436,7 @@ class SimpleView(unittest.TestCase):
         rows = node_script(T.analyze(mk(files)), "tests/test_s.py::test_s")
         acts = [r for r in rows if r["kind"] == "act"]
         self.assertIn(("Click", "Save"), [(r["verb"], r["arg"]) for r in acts])
-        self.assertIn(("Type", "Ann"), [(r["verb"], r["arg"]) for r in acts])
+        self.assertIn(("Fill field", "#name"), [(r["verb"], r["arg"]) for r in acts])
         click = next(r for r in acts if r["verb"] == "Click")
         self.assertEqual((click["file"], click["fn"], click["line"]), ("pages.py", "Main.save", 5))
         call = next(r for r in rows if r["kind"] == "call" and r["fn"] == "Main.save")
@@ -455,25 +455,70 @@ class SimpleView(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class StepsChain(unittest.TestCase):
-    def chain(self, files, tid):
+    def chain(self, files, tid, per=3):
         d = T.analyze(mk(files))
-        js = ("import {tree, chainView} from %s;\nconst [m, id] = JSON.parse(process.argv[1]);\nconst c = chainView(m, tree(m, id));\n"
-              "console.log(JSON.stringify({sections: c.sections.map(x => [x.num, x.title]), nodes: c.nodes.map(n => ({sec: n.sec, verb: n.verb, arg: n.arg, label: n.label, kind: n.kind, fn: n.fn, file: n.file, line: n.line, group: n.group, path: n.path.map(p => p.name), x: n.x, y: n.y})), edges: c.edges.length}));" % json.dumps((SRC / "testgraph.js").as_uri()))
-        out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([d, tid])], capture_output=True, text=True, timeout=60)
+        js = ("import {tree, chainView} from %s;\nconst [m, id, per] = JSON.parse(process.argv[1]);\nconst c = chainView(m, tree(m, id, true), per);\n"
+              "console.log(JSON.stringify({sections: c.sections.map(x => [x.num, x.title]), edges: c.edges.length, nodes: c.nodes.map(n => ({sec: n.sec, label: n.label, sub: n.sub, kind: n.kind, fn: n.fn, file: n.file, line: n.line, acts: n.nActs, inner: n.inner.map(x => x.label), y: n.y, parent: n.parent}))}));" % json.dumps((SRC / "testgraph.js").as_uri()))
+        out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([d, tid, per])], capture_output=True, text=True, timeout=60)
         assert out.returncode == 0, out.stderr
         return json.loads(out.stdout)
 
-    FILES = {"pages.py": "def open_menu(page):\n    page.click('menu')\ndef save(page):\n    page.click('Save')\n    page.fill('#n', 'x')\n",
+    PAGES = ("def open_menu(page):\n    page.click('menu')\n"
+             "def save(page):\n    page.click('Save')\n    page.fill('#n', 'x')\n"
+             "def login(page):\n    page.goto('/login')\n    page.get_by_label('User').fill('ann')\n    page.get_by_role('button', name='Submit').click()\n")
+    FILES = {"pages.py": PAGES,
              "steps.py": "from pages import open_menu, save\ndef create(page):\n    open_menu(page)\n    save(page)\n",
-             "tests/test_p.py": "from steps import create\nfrom playwright.sync_api import Page\ndef test_p(page: Page):\n    create(page)\n    page.goto('/done')\n"}
+             "tests/test_p.py": "from steps import create\nfrom pages import login\nfrom playwright.sync_api import Page\ndef test_p(page: Page):\n    login(page)\n    create(page)\n    page.goto('/done')\n"}
 
-    def test_only_the_actions_are_in_the_chain_in_the_order_they_happen(self):
+    def test_the_main_group_is_the_test_itself_one_node_per_step_of_its_body(self):
         c = self.chain(self.FILES, "tests/test_p.py::test_p")
-        self.assertEqual([(n["verb"], n["arg"]) for n in c["nodes"]], [("Click", "menu"), ("Click", "Save"), ("Type", "x"), ("Go to page", "/done")])
-        self.assertEqual(c["edges"], 2)  # arrows only inside a step of the report, nothing goes back
+        self.assertEqual(c["sections"][0], [1, "Test"])
+        main = [n for n in c["nodes"] if n["sec"] == 0]
+        self.assertEqual([n["label"] for n in main], ["Login", "Create", "Open page «/done» in browser"])
+        self.assertEqual([n["acts"] for n in main][:2], [3, 3])
+
+    def test_what_happens_inside_a_step_is_listed_under_it(self):
+        c = self.chain(self.FILES, "tests/test_p.py::test_p")
+        login = c["nodes"][0]
+        self.assertIn("Open page «/login» in browser", login["inner"])
+        self.assertIn("Fill field «User» with «ann»", login["inner"])
+        self.assertIn("Click button «Submit»", login["inner"])
+
+    def test_a_step_with_one_action_is_named_after_the_action(self):
+        files = {"pages.py": self.PAGES, "tests/test_q.py": "from pages import open_menu\nfrom playwright.sync_api import Page\ndef test_q(page: Page):\n    open_menu(page)\n"}
+        c = self.chain(files, "tests/test_q.py::test_q")
+        n = c["nodes"][0]
+        self.assertEqual((n["label"], n["sub"]), ("Click «menu»", "Open menu"))
+        self.assertEqual((n["file"], n["fn"], n["line"]), ("pages.py", "open_menu", 1))
+
+    def test_a_step_with_too_much_inside_is_opened_up_into_its_substeps(self):
+        steps = "".join("def s%d(page):\n    page.click('b%d')\n    page.click('c%d')\n" % (i, i, i) for i in range(4))
+        big = "from h import s0, s1, s2, s3\ndef case(page):\n" + "".join("    s%d(page)\n" % i for i in range(4))
+        files = {"h.py": steps, "case.py": big.replace("from h", "from h"), "tests/test_b.py": "from case import case\nfrom playwright.sync_api import Page\ndef test_b(page: Page):\n    case(page)\n"}
+        c = self.chain(files, "tests/test_b.py::test_b")
+        main = [n for n in c["nodes"] if n["sec"] == 0]
+        self.assertEqual([n["label"] for n in main], ["S0", "S1", "S2", "S3"])  # 8 actions are too many for one node
+        self.assertEqual(main[0]["parent"], "Case")
+
+    def test_plumbing_is_kept_out_of_the_test_group(self):
+        files = {"helpers.py": "import json\ndef load(p):\n    return json.loads(p)\n", "pages.py": self.PAGES,
+                 "tests/test_p.py": "from helpers import load\nfrom pages import open_menu\nfrom playwright.sync_api import Page\ndef test_p(page: Page):\n    load('x')\n    open_menu(page)\n"}
+        c = self.chain(files, "tests/test_p.py::test_p")
+        self.assertEqual([x[1] for x in c["sections"]], ["Test", "Helpers"])
+        self.assertEqual([n["label"] for n in c["nodes"] if n["sec"] == 1], ["Load «x»"])
+
+    def test_the_chain_wraps_into_rows(self):
+        files = {"pages.py": self.PAGES, "tests/test_w.py": "from pages import *\n"}
+        body = "".join("    open_menu(page)\n    save(page)\n    login(page)\n    open_menu(page)\n")
+        files["tests/test_w.py"] = "from pages import open_menu, save, login\nfrom playwright.sync_api import Page\ndef test_w(page: Page):\n" + body
+        c = self.chain(files, "tests/test_w.py::test_w")
+        self.assertEqual(len({n["y"] for n in c["nodes"] if n["sec"] == 0}), 2)  # four steps, three per row
+
+    def test_a_prestart_goes_into_the_setup_group(self):
+        c = self.chain(PRESTART, "tests/ui/test_b.py::test_b2")
+        self.assertIn("pre", [n["kind"] for n in c["nodes"]])
 
     def test_names_say_which_page_is_opened_and_what_is_searched(self):
-        d = {"names": ["goto", "get_by_role", "locator", "fill", "expect", "request"]}
         cases = [("page.goto('/accounts/new')", "playwright"), ("page.get_by_role('button', name='Save').click()", "playwright"), ("page.locator('#acc').click()", "playwright"),
                  ("page.fill('#name', 'Ann')", "playwright"), ("expect(page.get_by_text('Saved')).to_be_visible()", "playwright"), ("requests.post('/api/pay', json=body)", "requests"),
                  ("driver.get('https://bank/login')", "selenium"), ("log.info('loaded')", "logging"), ("expect(page.locator('#t')).to_have_text('Done')", "playwright"),
@@ -482,30 +527,9 @@ class StepsChain(unittest.TestCase):
         out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps(cases)], capture_output=True, text=True, timeout=60)
         assert out.returncode == 0, out.stderr
         got = json.loads(out.stdout)
-        self.assertEqual([g[0] for g in got], ["Go to page «/accounts/new»", "Click button «Save»", "Click «#acc»", "Type «Ann» into «#name»", "Check that «Saved» is visible", "Send POST «/api/pay»", "Go to page «https://bank/login»", "Info «loaded»", "Check text «Done» in «#t»", "Type ‹num› into textbox «Account»"])
+        self.assertEqual([g[0] for g in got], ["Open page «/accounts/new» in browser", "Click button «Save»", "Click «#acc»", "Fill field «#name» with «Ann»", "Check that «Saved» is visible", "Send POST «/api/pay»",
+                                                "Open page «https://bank/login» in browser", "Info «loaded»", "Check text «Done» in «#t»", "Fill textbox «Account» with ‹num›"])
         self.assertEqual([g[1] for g in got], [True] * 7 + [False, True, True])  # logging is plumbing, not a step of the test
-
-    def test_plumbing_goes_to_one_configuration_node_not_into_the_chain(self):
-        files = {"helpers.py": "import json\ndef load(p):\n    return json.loads(p)\n",
-                 "pages.py": "def save(page):\n    page.click('Save')\n",
-                 "tests/test_p.py": "from helpers import load\nfrom pages import save\nfrom playwright.sync_api import Page\ndef test_p(page: Page):\n    load('x')\n    save(page)\n"}
-        d = T.analyze(mk(files))
-        js = ("import {tree, chainView} from %s;\nconst [m, id] = JSON.parse(process.argv[1]);\nconst c = chainView(m, tree(m, id));\nconsole.log(JSON.stringify(c.nodes.map(n => [n.kind, n.label, n.items ? n.items.length : 0])));" % json.dumps((SRC / "testgraph.js").as_uri()))
-        out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([d, "tests/test_p.py::test_p"])], capture_output=True, text=True, timeout=60)
-        assert out.returncode == 0, out.stderr
-        self.assertEqual(json.loads(out.stdout), [["cfg", "Configuration", 1], ["act", "Click «Save»", 0]])
-
-    def test_each_step_knows_where_it_is_written_and_how_the_test_gets_there(self):
-        c = self.chain(self.FILES, "tests/test_p.py::test_p")
-        save = c["nodes"][1]
-        self.assertEqual((save["file"], save["fn"], save["line"]), ("pages.py", "save", 4))
-        self.assertEqual(save["path"], ["create", "save", "playwright"])
-        self.assertEqual(save["group"], "create")
-
-    def test_the_report_has_a_section_per_step_of_the_test(self):
-        c = self.chain(self.FILES, "tests/test_p.py::test_p")
-        self.assertEqual(c["sections"], [[1, "Create"], [2, "In the test"]])
-        self.assertEqual([n["sec"] for n in c["nodes"]], [0, 0, 0, 1])
 
     def test_a_long_test_is_not_cut_in_the_report_views(self):
         n = 120
@@ -519,15 +543,6 @@ class StepsChain(unittest.TestCase):
         got = json.loads(out.stdout)
         self.assertEqual(got[:2], [True, False])
         self.assertGreater(got[2], 4 * n - 10)  # every call and every return, none cut
-
-    def test_the_chain_wraps_into_rows(self):
-        c = self.chain(self.FILES, "tests/test_p.py::test_p")
-        ys = sorted({n["y"] for n in c["nodes"]})
-        self.assertEqual(len(ys), 2)  # four steps, three per row
-
-    def test_a_prestart_is_the_first_step(self):
-        c = self.chain(PRESTART, "tests/ui/test_b.py::test_b2")
-        self.assertEqual(c["nodes"][0]["kind"], "pre")
 
 
 class Wiring(unittest.TestCase):
