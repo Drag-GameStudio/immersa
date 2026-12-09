@@ -166,6 +166,7 @@ class Roles(unittest.TestCase):
         self.assertIn("SimpleList", jsx)
         self.assertIn("tr-mode", jsx)
         self.assertIn("FlowView", jsx)
+        self.assertIn("overview(map, t)", jsx)
         self.assertIn("const [showSelf, setShowSelf] = useState(false)", jsx)
 
 
@@ -450,6 +451,31 @@ class SimpleView(unittest.TestCase):
         from_js = node_script({"tests": [], "syms": {"t": {"f": "a.py", "q": "t", "l": 1, "k": "test", "y": "a.py"}, "e": {"f": "", "q": "oracledb", "l": 0, "k": "ext", "y": ""}},
                                "calls": {"t": [["e", 3, "conn.open_new_session(1)"]]}}, "t")
         self.assertEqual([(r["n"], r["verb"]) for r in from_js], [(1, "Open new session")])
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class MapView(unittest.TestCase):
+    def over(self, files, tid):
+        d = T.analyze(mk(files))
+        js = ("import {tree, overview} from %s;\nconst [m, id] = JSON.parse(process.argv[1]);\nconst o = overview(m, tree(m, id));\n"
+              "console.log(JSON.stringify({nodes: o.nodes.map(n => [n.id, n.col, n.uses || null]), edges: o.edges.map(e => [e.from, e.to, e.n])}));" % json.dumps((SRC / "testgraph.js").as_uri()))
+        out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([d, tid])], capture_output=True, text=True, timeout=60)
+        assert out.returncode == 0, out.stderr
+        return json.loads(out.stdout)
+
+    def test_functions_of_one_file_become_one_node_and_outside_systems_one_each(self):
+        files = {"pages.py": "from playwright.sync_api import sync_playwright\ndef open_menu(page):\n    page.click('m')\ndef save(page):\n    page.click('s')\n",
+                 "tests/test_p.py": "from pages import open_menu, save\nfrom playwright.sync_api import Page\ndef test_p(page: Page):\n    open_menu(page)\n    save(page)\n"}
+        o = self.over(files, "tests/test_p.py::test_p")
+        ids = [n[0] for n in o["nodes"]]
+        self.assertEqual(sorted(ids), ["ext:playwright", "f:pages.py", "f:tests/test_p.py"])
+        pages = next(n for n in o["nodes"] if n[0] == "f:pages.py")
+        self.assertEqual(sorted(pages[2]), ["open_menu", "save"])
+        self.assertIn(["f:tests/test_p.py", "f:pages.py", 2], o["edges"])  # two calls, one arrow
+
+    def test_a_prestart_stays_its_own_node(self):
+        o = self.over(PRESTART, "tests/ui/test_b.py::test_b2")
+        self.assertIn("__prestart", [n[0] for n in o["nodes"]])
 
 
 class Wiring(unittest.TestCase):

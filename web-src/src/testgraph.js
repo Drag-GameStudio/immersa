@@ -158,3 +158,35 @@ export function script(map, t) {
   if (Number.isFinite(top)) rows.forEach(r => { if (r.kind !== 'pre') r.depth -= top - 1; });
   return rows;
 }
+
+// ---- the map: the same test, but one node per file (and per outside system) instead of one per function ----
+export function overview(map, t) {
+  const gid = id => { const s = t.sym(id); return id === PRE ? PRE : !s ? id : s.k === 'ext' ? 'ext:' + s.q : s.f ? 'f:' + s.f : id; };
+  const groups = new Map();
+  for (const n of t.nodes) {
+    const id = gid(n.id), g = groups.get(id) || { id, col: n.col, members: [], first: n.id, sym: null };
+    g.col = Math.min(g.col, n.col); g.members.push(n.id); groups.set(id, g);
+  }
+  const rank = [...groups.values()].sort((a, b) => a.col - b.col);
+  // a node's column = the shortest path from the test, so a file used by two layers sits after the first of them
+  const rows = new Map();
+  for (const g of rank) {
+    const s0 = t.sym(g.first);
+    const names = g.members.map(m => t.sym(m)).filter(Boolean).map(s => short(s).split('::').pop());
+    const uniq = [...new Set(names)];
+    g.uses = uniq;
+    g.sym = s0 && s0.k === 'pre' ? s0
+      : s0 && s0.k === 'ext' ? s0
+      : { ...s0, q: (s0.f || s0.q).split('/').pop(), k: s0.k === 'test' || g.members.some(m => t.sym(m)?.k === 'test') ? 'test' : s0.k, y: s0.y, uses: uniq, all: g.members };
+    const r = rows.get(g.col) || 0; g.row = r; rows.set(g.col, r + 1);
+  }
+  const nodes = rank.map(g => ({ id: g.id, first: g.first, sym: g.sym, col: g.col, row: g.row, x: 20 + g.col * COLW, y: 20 + g.row * ROWH, uses: g.uses, members: g.members }));
+  const pos = new Map(nodes.map(n => [n.id, n]));
+  const ed = new Map();
+  for (const e of t.edges) {
+    const a = gid(e.from), b = gid(e.to); if (a === b) continue;
+    const key = a + '>' + b; if (!ed.has(key)) ed.set(key, { key, from: a, to: b, n: 0 }); ed.get(key).n += e.n;
+  }
+  const maxCol = Math.max(0, ...nodes.map(n => n.col)), maxRow = Math.max(1, ...rows.values());
+  return { nodes, pos, edges: [...ed.values()], width: 40 + (maxCol + 1) * COLW, height: 40 + maxRow * ROWH, idOf: gid };
+}

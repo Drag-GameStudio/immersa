@@ -4,7 +4,7 @@ import * as C from '../core.js';
 import { useCoreEvents } from '../hooks.js';
 import { Ico } from './icons.jsx';
 import { Loader } from './ui.jsx';
-import { PRE, SIZE, chain, dirName, flows, groupTests, layerColor, roleOf, script, short, tree } from '../testgraph.js';
+import { PRE, SIZE, chain, dirName, flows, groupTests, layerColor, overview, roleOf, script, short, tree } from '../testgraph.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const where = s => (s && s.f ? `${s.f}${s.l ? ':' + s.l : ''}` : s ? s.q : '');
@@ -17,7 +17,7 @@ export function TestRunView() {
   const rkey = 'tr-roles:' + (C.state.project?.id || '');
   const [roles, setRoles] = useState(() => { try { return JSON.parse(localStorage.getItem(rkey) || '{}'); } catch { return {}; } });
   const [showSelf, setShowSelf] = useState(false);
-  const [mode, setModeS] = useState(() => { try { return ['simple', 'flow'].includes(localStorage.getItem('tr-mode')) ? localStorage.getItem('tr-mode') : 'graph'; } catch { return 'graph'; } });
+  const [mode, setModeS] = useState(() => { try { return ['simple', 'flow', 'map'].includes(localStorage.getItem('tr-mode')) ? localStorage.getItem('tr-mode') : 'graph'; } catch { return 'graph'; } });
   const setMode = m => { setModeS(m); try { localStorage.setItem('tr-mode', m); } catch { /* no storage */ } };
   const simpleRef = useRef(null);
   const setRole = (f, r) => setRoles(o => { const n = { ...o, [f]: r }; try { localStorage.setItem(rkey, JSON.stringify(n)); } catch { /* no storage */ } return n; });
@@ -31,6 +31,7 @@ export function TestRunView() {
   }, [map, roles, showSelf]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { run.current++; }, []);
   const t = useMemo(() => (map && sel ? tree(map, sel) : null), [map, sel]);
+  const ov = useMemo(() => (t && t.nodes.length ? overview(map, t) : null), [t, map]);
   const noCases = !!map && !map.tests.some(x => roleOf(x, roles) === 'case');
   const keep = x => showSelf || noCases || roleOf(x, roles) === 'case';
   const groups = useMemo(() => (map ? groupTests(map.tests, q, keep) : []), [map, q, roles, showSelf]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -65,7 +66,7 @@ export function TestRunView() {
   }, [cur]);
   useEffect(() => { // the canvas follows the running step
     const el = canvasRef.current, tr = t; if (!el || !tr || cur < 0) return;
-    const s = tr.steps[cur], n = s && tr.pos.get(s.to); if (!n) return;
+    const vw = mode === 'map' && ov ? ov : tr, s = tr.steps[cur], n = s && vw.pos.get(vw.idOf ? vw.idOf(s.to) : s.to); if (!n) return;
     const outX = n.x < el.scrollLeft + 10 || n.x + SIZE.NW > el.scrollLeft + el.clientWidth - 10;
     const outY = n.y < el.scrollTop + 10 || n.y + SIZE.NH > el.scrollTop + el.clientHeight - 10;
     if (outX || outY) el.scrollTo({ left: outX ? Math.max(0, n.x - 150) : el.scrollLeft, top: outY ? Math.max(0, n.y - el.clientHeight / 2) : el.scrollTop, behavior: 'smooth' }); // only when the step leaves the view
@@ -77,12 +78,13 @@ export function TestRunView() {
 
   if (!map) return <div className="wview truns"><Header /><Loader text="Reading the tests (nothing is run)" /></div>;
   const visible = groups.flatMap(g => g.items);
+  const view = mode === 'map' && ov ? ov : t, idOf = view && view.idOf ? view.idOf : x => x;
   const step = t && cur >= 0 ? t.steps[cur] : null;
   const lit = new Set(), litEdges = new Set();
-  if (t && cur >= 0) for (let i = 0; i <= cur; i++) { const s = t.steps[i]; if (!s.ret) { lit.add(s.from); lit.add(s.to); litEdges.add(s.from + '>' + s.to); } }
-  const nowId = step ? step.to : null;
-  const ctr = id => { const n = t.pos.get(id); return n ? [n.x + SIZE.NW / 2, n.y + SIZE.NH / 2] : [0, 0]; };
-  const [px, py] = t && t.nodes.length ? ctr(nowId || sel) : [0, 0];
+  if (t && cur >= 0) for (let i = 0; i <= cur; i++) { const s = t.steps[i]; if (!s.ret) { lit.add(idOf(s.from)); lit.add(idOf(s.to)); litEdges.add(idOf(s.from) + '>' + idOf(s.to)); } }
+  const nowId = step ? idOf(step.to) : null;
+  const ctr = id => { const n = view.pos.get(id); return n ? [n.x + SIZE.NW / 2, n.y + SIZE.NH / 2] : [0, 0]; };
+  const [px, py] = view && view.nodes.length ? ctr(nowId || idOf(sel)) : [0, 0];
   return (
     <div className="wview truns">
       <Header map={map} nCase={nCase} nSelf={nSelf} onReload={() => C.loadTestmap(true)} />
@@ -125,8 +127,9 @@ export function TestRunView() {
               <div className="tr-bar">
                 <div><b>{test.name}</b><small className="muted"> {test.f}:{test.l}</small>{test.why && <small className="tr-why"> · {roleOf(test, roles) === 'self' ? 'program test' : 'product test'}: {test.why}</small>}</div>
                 <span style={{ flex: 1 }} />
-                <div className="seg mini" title="Graph: every call as a node. Flow: a simple top-to-bottom scheme of the steps. List: the same steps as plain lines.">
+                <div className="seg mini" title="Graph: every call as a node. Map: a few nodes, one per file.  Flow: a simple top-to-bottom scheme of the steps. List: the same steps as plain lines.">
                   <button className={mode === 'graph' ? 'on' : ''} onClick={() => setMode('graph')}>Graph</button>
+                  <button className={mode === 'map' ? 'on' : ''} onClick={() => setMode('map')}>Map</button>
                   <button className={mode === 'flow' ? 'on' : ''} onClick={() => setMode('flow')}>Flow</button>
                   <button className={mode === 'simple' ? 'on' : ''} onClick={() => setMode('simple')}>List</button>
                 </div>
@@ -135,7 +138,7 @@ export function TestRunView() {
                 <button className="primary-btn" onClick={() => (playing ? stop() : playOne())}><Ico n={playing ? 'stop' : 'play'} size={13} /> {playing ? 'Stop' : 'Play this test'}</button>
               </div>
             )}
-            {mode !== 'graph' && t && (
+            {(mode === 'simple' || mode === 'flow') && t && (
               <div className="tr-canvas tr-simple" ref={simpleRef}>
                 {mode === 'flow'
                   ? <FlowView rows={script(map, t)} cur={cur} onJump={i => { stop(); setCur(i); }} onOpen={openCode} />
@@ -143,23 +146,23 @@ export function TestRunView() {
                 {t.truncated && <p className="muted small" style={{ padding: '0 20px 12px' }}>The test is long: only the first {t.steps.length / 2 | 0} steps are listed.</p>}
               </div>
             )}
-            <div className="tr-canvas" ref={canvasRef} style={mode !== 'graph' ? { display: 'none' } : undefined}>
-              {t && t.nodes.length > 0 && (
-                <svg width={Math.max(t.width, 600)} height={Math.max(t.height, 120)}>
-                  {t.edges.map(e => {
-                    const a = t.pos.get(e.from), b = t.pos.get(e.to); if (!a || !b) return null;
+            <div className="tr-canvas" ref={canvasRef} style={mode === 'simple' || mode === 'flow' ? { display: 'none' } : undefined}>
+              {view && view.nodes.length > 0 && (
+                <svg width={Math.max(view.width, 600)} height={Math.max(view.height, 120)}>
+                  {view.edges.map(e => {
+                    const a = view.pos.get(e.from), b = view.pos.get(e.to); if (!a || !b) return null;
                     const x1 = a.x + SIZE.NW, y1 = a.y + SIZE.NH / 2, x2 = b.x, y2 = b.y + SIZE.NH / 2, mx = (x1 + x2) / 2;
                     const on = litEdges.has(e.key);
                     return <path key={e.key} className={'tr-edge' + (on ? ' on' : '')} d={x2 > x1 ? `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}` : `M${x1},${y1} C${x1 + 60},${y1 - 40} ${x2 - 60},${y2 - 40} ${x2},${y2}`} />;
                   })}
-                  {t.nodes.map(n => (
-                    <g key={n.id} className={'tr-node' + (n.sym.k === 'pre' ? ' pre' : '') + (lit.has(n.id) || n.id === sel ? ' lit' : '') + (n.id === nowId ? ' now' : '') + (node === n.id ? ' pick' : '')} transform={`translate(${n.x},${n.y})`}
-                      onClick={() => { setNode(n.id); setSide('node'); }}>
-                      <title>{n.sym.k === 'pre' ? 'Shared by the tests: ' + n.sym.items.map(i => short(map.syms[i.id])).join(', ') : where(n.sym)}</title>
+                  {view.nodes.map(n => (
+                    <g key={n.id} className={'tr-node' + (n.sym.k === 'pre' ? ' pre' : '') + (lit.has(n.id) || n.id === idOf(sel) ? ' lit' : '') + (n.id === nowId ? ' now' : '') + (node === n.id ? ' pick' : '')} transform={`translate(${n.x},${n.y})`}
+                      onClick={() => { setNode(n.first || n.id); setSide('node'); }}>
+                      <title>{n.sym.k === 'pre' ? 'Shared by the tests: ' + n.sym.items.map(i => short(map.syms[i.id])).join(', ') : n.uses ? where(n.sym).split(':')[0] + '\nused: ' + n.uses.join(', ') : where(n.sym)}</title>
                       {n.sym.k === 'pre' && <rect className="stack" x="6" y="-6" width={SIZE.NW} height={SIZE.NH} rx="9" style={{ '--lc': layerColor(n.sym) }} />}
                       <rect width={SIZE.NW} height={SIZE.NH} rx="9" style={{ '--lc': layerColor(n.sym) }} />
                       <text x="10" y="16" className="t1">{short(n.sym).slice(0, 27)}</text>
-                      <text x="10" y="30" className="t2">{(n.sym.k === 'pre' ? (n.sym.drivers.length ? n.sym.drivers.join(' · ') + ' · ' : '') + n.sym.items.length + ' shared' : n.sym.k === 'ext' ? 'outside code' : dirName(n.sym)).slice(0, 34)}</text>
+                      <text x="10" y="30" className="t2">{(n.sym.k === 'pre' ? (n.sym.drivers.length ? n.sym.drivers.join(' · ') + ' · ' : '') + n.sym.items.length + ' shared' : n.sym.k === 'ext' ? 'outside code' : n.uses ? n.uses.slice(0, 2).join(', ') + (n.uses.length > 2 ? ' +' + (n.uses.length - 2) : '') : dirName(n.sym)).slice(0, 34)}</text>
                     </g>
                   ))}
                   <circle className="tr-pkt" r="7" style={{ transform: `translate(${px}px,${py}px)`, transitionDuration: `${(step?.ret ? 220 : 520) / speed}ms`, opacity: cur >= 0 ? 1 : 0 }} />
