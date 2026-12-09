@@ -239,5 +239,44 @@ class Safety(unittest.TestCase):
         self.assertEqual(asyncio.run(V.remove({}, "local", "a;b")), "bad volume name")
 
 
+class CaddyDuplicateSites(unittest.TestCase):
+    """The same address in two files made Caddy refuse everything ("ambiguous site definition"): publishing moves the older file aside."""
+
+    def test_older_file_with_the_same_address_is_moved_not_deleted(self):
+        import shutil
+        import subprocess
+        import tempfile
+        from services.agent import oracle as O
+        if os.name == "nt" or not shutil.which("bash"):
+            self.skipTest("the command runs on the Linux server: needs bash and POSIX paths")
+        host = "be-friends-together.38-45-82-88.nip.io"
+        with tempfile.TemporaryDirectory() as t:
+            home = Path(t)
+            sites = home / "vrsb-edge" / "sites"
+            sites.mkdir(parents=True)
+            (sites / "old-id.caddy").write_text(f"{host} {{\n\treverse_proxy 127.0.0.1:1\n}}\n")
+            (sites / "other.caddy").write_text("other.example.org {\n\treverse_proxy 127.0.0.1:2\n}\n")
+            (sites / "similar.caddy").write_text(f"x.{host} {{\n\treverse_proxy 127.0.0.1:3\n}}\n")  # another address ending the same: stays
+            bin_ = home / "bin"
+            bin_.mkdir()
+            (bin_ / "sudo").write_text("#!/bin/sh\nexit 0\n")  # the Caddy reload
+            (bin_ / "sudo").chmod(0o755)
+            old_home = O.home
+            O.home = lambda: str(home)
+            try:
+                cmd = O.publish_script(host, "new-id", 8001, f"{host} {{\\n\\treverse_proxy 127.0.0.1:8001\\n}}\\n")
+            finally:
+                O.home = old_home
+            r = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertFalse((sites / "old-id.caddy").exists())
+            self.assertEqual(len(list((home / "vrsb-edge" / "sites-old").glob("old-id.caddy.*"))), 1)  # kept, outside the imported folder
+            self.assertTrue((sites / "other.caddy").exists() and (sites / "similar.caddy").exists())
+            self.assertIn("127.0.0.1:8001", (sites / "new-id.caddy").read_text())
+            r = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"})
+            self.assertEqual(r.returncode, 0, r.stderr)  # publishing again rewrites its own file and touches nothing else
+            self.assertTrue((sites / "new-id.caddy").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
