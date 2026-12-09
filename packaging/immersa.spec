@@ -11,6 +11,7 @@ for pkg in ("services", "shared", "uvicorn", "anyio", "starlette", "fastapi", "h
         pass
 hidden += ["launcher", "immersa_gui", "webview", "proxy_tools", "bottle", "sqlite3", "ssl", "asyncio", "encodings.idna"]
 datas = [
+    (str(ROOT / "VERSION"), "."),  # the one place the version number lives
     (str(ROOT / "web"), "web"),
     (str(ROOT / "tools"), "tools"),
     (str(ROOT / "services" / "agent" / "scripts"), "services/agent/scripts"),
@@ -41,7 +42,11 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 # Two programs from the same files: Immersa.exe (a window, no console) and Immersa-cli.exe (server in a console, like start.bat).
-_ver = str(ROOT / "packaging" / "version_info.txt")
+_parts = ((ROOT / "VERSION").read_text(encoding="utf-8").strip().split(".") + ["0"] * 4)[:4]  # the exe's file properties come from VERSION too
+_gen = ROOT / "build" / "version_info.generated.txt"
+_gen.parent.mkdir(exist_ok=True)
+_gen.write_text((ROOT / "packaging" / "version_info.txt").read_text(encoding="utf-8").replace("@V_TUPLE@", ", ".join(_parts)).replace("@V_DOT@", ".".join(_parts)), encoding="utf-8")
+_ver = str(_gen)
 _ico = str(ROOT / "docs" / "immersa.ico")
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Immersa", console=False, icon=_ico, version=_ver, upx=False)
 exe_cli = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Immersa-cli", console=True, icon=_ico, version=_ver, upx=False)

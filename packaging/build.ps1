@@ -2,7 +2,7 @@
 param([string]$Version = '')
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
-if (-not $Version) { $Version = (Select-String -Path shared\config.py -Pattern 'VERSION = "([^"]+)"').Matches[0].Groups[1].Value }
+if (-not $Version) { $Version = (Get-Content VERSION -Raw).Trim() }  # the version lives in the VERSION file only
 Write-Host "Building Immersa $Version"
 python -m venv .build-venv
 .\.build-venv\Scripts\python.exe -m pip install -q --upgrade pip

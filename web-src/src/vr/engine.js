@@ -3,6 +3,7 @@ import { FONT as AFONT } from './theme.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
 import * as C from '../core.js';
+import { ICONS } from '../icons.js';
 import { createSky, createFloor, createFlowMaterial, FlowCurve, frameTexture, createBeam, createOrbit } from './effects.js';
 import { createWorlds } from './worlds3d.js';
 const { state } = C;
@@ -172,6 +173,20 @@ const FADE_TEX = (() => {
   g.addColorStop(0, 'rgba(7,10,16,0)'); g.addColorStop(1, 'rgba(7,10,16,0.95)'); c.fillStyle = g; c.fillRect(0, 0, 4, 64);
   return new THREE.CanvasTexture(cv);
 })();
+// The icons of the PC UI, drawn on a canvas: the same outline paths (icons.js) through Path2D, so VR and PC show one icon set instead of emoji.
+const iconPaths = {};
+// Buttons get an icon by what they say, so the labels stay plain words (no emoji, no symbol typed into the text).
+const ICON_FOR = [[/^Send$/, 'up'], [/^(Talk|Ask about this)/, 'mic'], [/^Stop/, 'stop'], [/^(Close|Clear selection|Remove|Delete)/, 'cross'], [/^Up$/, 'up'], [/^Import/, 'import'], [/^Optimize/, 'bolt'],
+  [/^Arrange/, 'grid'], [/^Home$/, 'home'], [/^Risks/, 'alert'], [/^(New project|Add)/, 'plus'], [/^(Refresh|Rescan|Restore)/, 'restore'], [/^Details$/, 'search']];
+const iconFor = label => (ICON_FOR.find(([r]) => r.test(label)) || [])[1];
+function drawIco(ctx, name, x, y, size, color, lw = 1.7) {
+  const d = ICONS[name]; if (!d) return false;
+  const p = iconPaths[name] || (iconPaths[name] = new Path2D(d));
+  ctx.save(); ctx.translate(x, y); ctx.scale(size / 24, size / 24);
+  ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke(p); ctx.restore();
+  return true;
+}
+
 class Win {
   constructor(id, title, icon, { w = 0.55, maxH = 0.7, follow = false, onClick = () => {}, world = null, when = null, everywhere = false } = {}) {
     Object.assign(this, { id, title, icon, w, maxH, follow, onClick, world, when, everywhere, ap: 0, blocks: [], regions: [], scroll: 0, scrollT: 0, contentH: 0,
@@ -208,14 +223,15 @@ class Win {
   }
   set(blocks) { this.blocks = blocks; this.dirty = true; this.laid = null; }
   drawHead() {
-    const sig = [this.title, this.badge, this.badgeColor, this.collapsed].join('|');
+    const sig = [this.title, this.icon, this.badge, this.badgeColor, this.collapsed].join('|');
     if (sig === this.headSig) return;
     this.headSig = sig;
     const cv = this.head.userData.canvas, ctx = cv.getContext('2d'), W = this.W, H = Math.round(HEAD_H * PPM);
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); ctx.setTransform(K, 0, 0, K, 0, 0);
     rrect(ctx, 2, 2, W - 4, H - 4, 26, 'rgba(44,44,46,0.92)');
     ctx.fillStyle = 'rgba(235,235,245,0.3)'; rrect(ctx, W / 2 - 36, 10, 72, 7, 3.5, 'rgba(235,235,245,0.3)');
-    ctx.fillStyle = '#f5f5f7'; ctx.font = FONT(32, true); ctx.fillText(this.title, 30, H / 2 + 14);
+    const hasIco = drawIco(ctx, this.icon, 28, H / 2 - 17, 34, '#f5f5f7');
+    ctx.fillStyle = '#f5f5f7'; ctx.font = FONT(32, true); ctx.fillText(this.title, hasIco ? 74 : 30, H / 2 + 14);
     if (this.badge) {
       ctx.font = FONT(26, true); const bw = ctx.measureText(this.badge).width + 28, bx = W - 92 - bw;
       rrect(ctx, bx, H / 2 - 20, bw, 40, 20, this.badgeColor); ctx.fillStyle = '#fff'; ctx.fillText(this.badge, bx + 14, H / 2 + 9);
@@ -279,14 +295,16 @@ class Win {
         ctx.font = FONT(size, true);
         let x = PAD, rowY = y;
         for (const it of b.items) {
-          const bw = Math.min(inner, ctx.measureText(it.label).width + 34);
+          const ico = it.icon === null ? null : (it.icon || iconFor(it.label)), iw = ico ? Math.round(size * 0.95) + 9 : 0;
+          const bw = Math.min(inner, ctx.measureText(it.label).width + 34 + iw);
           if (x + bw > W - PAD && x > PAD) { x = PAD; rowY += bh + gap; }
           const bx = x, by = rowY;
           push((c, hov) => {
             const fill = it.danger ? '#ff453a' : it.active ? '#0a84ff' : hov && !it.disabled ? 'rgba(118,118,128,0.42)' : 'rgba(118,118,128,0.26)';
             rrect(c, bx, by, bw, bh, bh / 2, fill);
             c.globalAlpha = it.disabled ? 0.35 : 1; c.font = FONT(size, true); c.fillStyle = '#ffffff';
-            c.fillText(it.label, bx + 17, by + bh / 2 + size * 0.36); c.globalAlpha = 1;
+            if (ico) drawIco(c, ico, bx + 15, by + bh / 2 - size * 0.475, size * 0.95, '#ffffff', 1.9);
+            c.fillText(it.label, bx + 17 + iw, by + bh / 2 + size * 0.36); c.globalAlpha = 1;
           }, by, by + bh);
           if (!it.disabled) regions.push({ id: it.id, x: bx, y: by, w: bw, h: bh, op: ops.length - 1 });
           x += bw + gap;
@@ -664,7 +682,7 @@ function startTrace(i) {
 }
 function traceStatus(p) {
   const e = trace.e, done = p.hop >= p.path.length - 1;
-  setStatus(`${e.method} ${e.path}${e.auth ? ' 🔒' : ''} — ${e.desc}\n` + (done ? `response returned to the client in ${p.path.length - 1} steps`
+  setStatus(`${e.method} ${e.path}${e.auth ? ' · auth' : ''} — ${e.desc}\n` + (done ? `response returned to the client in ${p.path.length - 1} steps`
     : `Step ${p.hop + 1}/${p.path.length - 1}: ${C.cardName(p.path[p.hop])} → ${C.cardName(p.path[p.hop + 1])} · ${C.linkLabel(p.path[p.hop], p.path[p.hop + 1])}`), '#58a6ff');
 }
 function endTrace() { trace = null; dirty('endpoints'); }
@@ -678,7 +696,8 @@ function showToast(w) {
   const sv = C.SEV[w.severity];
   const m = canvasPlane(0.62, 0.15, 1240), cv = m.userData.canvas, ctx = cv.getContext('2d'), W = cv.width, H = cv.height;
   rrect(ctx, 4, 4, W - 8, H - 8, 30, '#1a0d10f2', sv.color, 8);
-  ctx.fillStyle = sv.color; ctx.font = FONT(34, true); ctx.fillText(`${sv.icon} ${sv.label} · ${w.type}`, 36, 62);
+  drawIco(ctx, sv.icon, 34, 30, 38, sv.color, 2);
+  ctx.fillStyle = sv.color; ctx.font = FONT(34, true); ctx.fillText(`${sv.label} · ${w.type}`, 84, 62);
   ctx.fillStyle = '#fff'; ctx.font = FONT(38, true); ctx.fillText(wrap(ctx, w.title, W - 72)[0], 36, 116);
   ctx.fillStyle = '#c3ccd6'; ctx.font = FONT(28); ctx.fillText(wrap(ctx, w.fix ? '' + w.fix : w.detail, W - 72)[0] || '', 36, 162);
   m.userData.tex.needsUpdate = true;
@@ -704,16 +723,16 @@ function updateToasts(dt) {
 // =====================================================================
 var menusReady = false;
 let archTab = null, devTier = false, codeTab = 'tree';
-const control = new Win('dock', 'Immersa', '◎', { w: 0.6, maxH: 0.42, onClick: handle, everywhere: true });
-const chatW = new Win('chat', 'Claude', '💬', { w: 0.58, maxH: 0.8, follow: true, onClick: handle, when: () => state.chatOpen });
-const detailsW = new Win('details', 'Component', '🔍', { w: 0.52, maxH: 0.8, onClick: handle, world: 'arch', when: () => !!archTab });
-const importW = new Win('import', 'Import project', '📥', { w: 0.6, maxH: 0.75, onClick: handle, world: 'hub' }); importW.hidden = true;
-const logicW = new Win('logic', 'Module', '🧠', { w: 0.6, maxH: 0.85, onClick: handle, world: 'logic', when: () => !!logicMod });
-const devopsW = new Win('devopsw', 'Load test', '⚡', { w: 0.54, maxH: 0.8, onClick: handle, world: 'devops', when: () => false });
+const control = new Win('dock', 'Immersa', 'home', { w: 0.6, maxH: 0.42, onClick: handle, everywhere: true });
+const chatW = new Win('chat', 'Claude', 'chat', { w: 0.58, maxH: 0.8, follow: true, onClick: handle, when: () => state.chatOpen });
+const detailsW = new Win('details', 'Component', 'search', { w: 0.52, maxH: 0.8, onClick: handle, world: 'arch', when: () => !!archTab });
+const importW = new Win('import', 'Import project', 'import', { w: 0.6, maxH: 0.75, onClick: handle, world: 'hub' }); importW.hidden = true;
+const logicW = new Win('logic', 'Module', 'logic', { w: 0.6, maxH: 0.85, onClick: handle, world: 'logic', when: () => !!logicMod });
+const devopsW = new Win('devopsw', 'Load test', 'bolt', { w: 0.54, maxH: 0.8, onClick: handle, world: 'devops', when: () => false });
 const menuWs = Object.fromEntries([['hub', 'Home', '◎'], ['arch', 'Architecture', '1'], ['logic', 'Logic', '2'], ['code', 'Code', '3']].map(([w, t, i]) => [w, new Win('menu_' + w, t + ' · menu', i, { w: 0.46, maxH: 0.6, onClick: handle, world: w })]));
 const devopsM = new Win('menu_devops', 'DevOps', '4', { w: 0.7, maxH: 0.9, onClick: handle, world: 'devops', when: () => false });
 menusReady = true;
-const codeW = new Win('code', 'Project files', '🗂', { w: 0.62, maxH: 0.9, onClick: handle, world: 'code' });
+const codeW = new Win('code', 'Project files', 'folder', { w: 0.62, maxH: 0.9, onClick: handle, world: 'code' });
 // старые имена ведут в общие инспекторы: каждое окно показывает только свою вкладку
 const warningsW = detailsW, endpointsW = detailsW, simW = devopsW, historyW = codeW, treeW = codeW, fileW = codeW, consoleW = chatW;
 const tabsArch = () => ({ t: 'btns', size: 21, items: [
@@ -740,7 +759,7 @@ function openFile(i) {
   fileData = null; renderFileW(); renderTree();
   if (i == null) return;
   const f = state.codemap.files[i];
-  C.loadFile(f.p).then(d => { if (W3.code.sel === i) { fileData = d; renderFileW(); fileW.scroll = fileW.scrollT = 0; } }).catch(e => { fileData = { path: f.p, binary: false, text: '⚠ ' + e.message }; renderFileW(); });
+  C.loadFile(f.p).then(d => { if (W3.code.sel === i) { fileData = d; renderFileW(); fileW.scroll = fileW.scrollT = 0; } }).catch(e => { fileData = { path: f.p, binary: false, text: '' + e.message }; renderFileW(); });
   if (codeW.collapsed) { codeW.collapsed = false; codeW.dirty = true; }
 }
 // переход между мирами: вспышка HUD вокруг головы + пружинное появление нового мира
@@ -792,12 +811,12 @@ function renderHistory() {
   if (codeTab !== 'versions') return;
   const hst = state.history || { available: true, commits: [] };
   if (!hst.available) { historyW.set([tabsCode(), { t: 'text', text: 'Git not found — install Git and restart the server.', color: '#ff7b72', size: 23 }]); return; }
-  historyW.title = 'Versions'; historyW.icon = '🕘';
+  historyW.title = 'Versions'; historyW.icon = 'clock';
   const blocks = [tabsCode(), { t: 'btns', size: 24, items: [{ id: 'savever', label: 'Save version' }] }];
   if (!hst.commits.length) blocks.push({ t: 'text', text: 'Versions are saved automatically after each Claude step.', color: '#8b949e', size: 22 });
   hst.commits.slice(0, 40).forEach((c, i) => {
     const armed = armedVersion === c.hash;
-    blocks.push({ t: 'item', click: i ? 'ver:' + c.hash : null, title: armed ? '⏪ Press again to restore here' : c.subject, color: armed ? '#ff7b72' : null,
+    blocks.push({ t: 'item', click: i ? 'ver:' + c.hash : null, title: armed ? 'Press again to restore here' : c.subject, color: armed ? '#ff7b72' : null,
       border: armed ? '#da3633' : null, badge: i === 0 ? 'CURRENT' : c.short, badgeColor: i === 0 ? '#2f81f7' : '#30363d', badgeText: i === 0 ? '#fff' : '#c9d1d9',
       sub: `${armed ? c.subject + '\n' : ''}${C.ago(c.ts)}${c.files ? ` · ${c.files} file(s) +${c.plus} −${c.minus}` : ''}`, subSize: 20, titleSize: 23, mb: 8 });
   });
@@ -812,10 +831,10 @@ function renderControl() {
     { t: 'btns', size: 26, items: C.WORLDS.filter(x => !x.pcOnly).map(x => ({ id: 'world:' + x.id, label: x.title, active: x.id === w, disabled: x.id !== 'hub' && !hasP })) },
     ...(pl ? [{ t: 'btns', size: 26, items: [{ id: 'chat:open', label: 'Plan waiting — open', active: true }] }] : []),
     ...(hasP && w !== 'hub' ? [{ t: 'btns', size: 25, items: [
-      { id: 'rec', label: rec ? '⏹ Send' : 'Talk', danger: rec },
+      { id: 'rec', label: rec ? 'Send' : 'Talk', danger: rec },
       { id: 'chat', label: state.chatOpen ? 'Hide' : `Claude${state.unread ? ` · ${state.unread}` : ''}`, active: state.chatOpen },
       ...ctx] }] : []),
-    ...(busy ? [{ t: 'btns', size: 26, items: [{ id: 'stop', label: '■ Stop Claude', danger: true }] }] : []),
+    ...(busy ? [{ t: 'btns', size: 26, items: [{ id: 'stop', label: 'Stop Claude', danger: true }] }] : []),
     { t: 'text', text: busy ? `${busy.title}…` : statusText, color: busy ? '#e3b341' : statusColor, size: 20 },
   ]);
   control.title = w === 'hub' ? 'Immersa' : (state.project?.title || 'Immersa');
@@ -841,8 +860,8 @@ function renderChat() {
     blocks.push({ t: 'text', text: C.fmtTime(m.ts), size: 17, color: '#56606d', align: m.role === 'user' ? 'right' : 'left', mb: 10, bubble: m.role === 'user' });
   }
   if (state.busy) blocks.push({ t: 'text', text: `${state.busy.title}…`, color: '#e3b341', size: 23, mb: 4 });
-  if (state.busy) for (const e of state.activity.slice(-3)) { const [col, ic] = C.KIND[e.kind] || C.KIND.info; blocks.push({ t: 'text', text: `${ic} ${e.text.slice(0, 220)}`, color: col, size: 19, mono: true, mb: 2 }); }
-  blocks.push({ t: 'gap', h: 6 }, { t: 'btns', size: 25, items: [{ id: 'rec', label: C.recording() ? '⏹ Send' : 'Talk', danger: C.recording() }, ...(state.busy ? [{ id: 'stop', label: '■ Stop', danger: true }] : []), { id: 'chat', label: '✕ Hide' }] });
+  if (state.busy) for (const e of state.activity.slice(-3)) { const [col] = C.KIND[e.kind] || C.KIND.info; blocks.push({ t: 'text', text: e.text.slice(0, 220), color: col, size: 19, mono: true, mb: 2 }); }
+  blocks.push({ t: 'gap', h: 6 }, { t: 'btns', size: 25, items: [{ id: 'rec', label: C.recording() ? 'Send' : 'Talk', danger: C.recording() }, ...(state.busy ? [{ id: 'stop', label: '■ Stop', danger: true }] : []), { id: 'chat', label: '✕ Hide' }] });
   chatW.set(blocks);
   chatW.badge = msgs.length ? String(msgs.length) : '';
 }
@@ -858,7 +877,7 @@ function renderWarnings() {
       sub: `${w.detail}${w.fix ? `\n${w.fix}` : ''}${w.cards.length ? `\n↳ ${w.cards.map(C.cardName).join(', ')}` : ''}`, mb: 4 });
     blocks.push({ t: 'btns', size: 20, items: [{ id: 'fix:' + i, label: 'Ask Claude to fix', disabled: !!state.busy }], mb: 14 });
   });
-  detailsW.title = 'Risks'; detailsW.icon = '🛡'; detailsW.badge = '';
+  detailsW.title = 'Risks'; detailsW.icon = 'shield'; detailsW.badge = '';
   detailsW.set([tabsArch(), ...blocks]);
 }
 const openGroups = new Set(JSON.parse(localStorage.getItem('vrsb-vr-groups') || '[]'));
@@ -872,10 +891,10 @@ function renderEndpoints() {
     blocks.push({ t: 'item', click: 'grp:' + g, title: `${open ? '▾' : '▸'} ${g}`, badge: String(eps.length), badgeColor: '#30363d', badgeText: '#c9d1d9', bg: '#0f1824', mb: 8 });
     if (!open) continue;
     for (const e of eps) blocks.push({ t: 'item', click: 'ep:' + e.i, active: trace?.i === e.i, badge: e.method, badgeColor: C.METHOD_COLORS[e.method] || '#8b949e',
-      title: e.path + (e.auth ? ' 🔒' : ''), titleSize: 23, sub: `${e.desc}\n${e.flow.map(C.cardName).join(' → ')}`, subSize: 19, mb: 6 });
+      title: e.path + (e.auth ? ' · auth' : ''), titleSize: 23, sub: `${e.desc}\n${e.flow.map(C.cardName).join(' → ')}`, subSize: 19, mb: 6 });
     blocks.push({ t: 'gap', h: 8 });
   }
-  detailsW.title = 'Request map'; detailsW.icon = '🛣'; detailsW.badge = '';
+  detailsW.title = 'Request map'; detailsW.icon = 'route'; detailsW.badge = '';
   detailsW.set([tabsArch(), ...blocks]);
 }
 function renderSim() { renderDevopsW(); }
@@ -883,7 +902,7 @@ function renderDetails() {
   if (archTab === 'risks') return renderWarnings();
   if (archTab === 'api') return renderEndpoints();
   if (archTab !== 'card') return;
-  detailsW.title = 'Component'; detailsW.icon = '🔍';
+  detailsW.title = 'Component'; detailsW.icon = 'search';
   const c = selectedId && C.cardById(selectedId);
   if (!c) { detailsW.set([{ t: 'text', text: 'Point at a card and pull the trigger — its details, connections and risks appear here.', color: '#8b949e', size: 23 }]); detailsW.badge = ''; return; }
   const b = C.board(), { name } = C.choiceFor(c), ws = C.warningsFor(c.id);
@@ -893,13 +912,13 @@ function renderDetails() {
     { t: 'text', text: name, bold: true, size: 34, mb: 4 }, { t: 'text', text: c.why, size: 23, color: '#c3ccd6' },
     { t: 'hdr', text: 'By setup' }, { t: 'kv', rows: b.setups.map(s => [s.title, s.choices[c.id] || c.name, s.id === b.activeSetup ? '#79b8ff' : null]) },
     { t: 'hdr', text: 'Connections' }, { t: 'text', text: [...out.map(l => `→ ${C.cardName(l.to)} · ${l.label}`), ...inn.map(l => `← ${C.cardName(l.from)} · ${l.label}`)].join('\n') || '—', size: 22 },
-    ...(ws.length ? [{ t: 'hdr', text: 'Risks' }, ...ws.map(w => ({ t: 'text', text: `${C.SEV[w.severity].icon} ${w.title}`, color: C.SEV[w.severity].color, size: 22 }))] : []),
+    ...(ws.length ? [{ t: 'hdr', text: 'Risks' }, ...ws.map(w => ({ t: 'text', text: w.title, color: C.SEV[w.severity].color, size: 22 }))] : []),
     ...(c.alternatives.length ? [{ t: 'hdr', text: 'Alternatives' }, { t: 'btns', size: 21, items: c.alternatives.map((a, i) => ({ id: 'alt:' + i, label: '⇄ ' + a })) }] : []),
     { t: 'hdr', text: 'In code' },
     { t: 'btns', size: 22, items: [{ id: 'world:logic', label: `Modules · ${C.modulesOfCard(c.id).length}`, disabled: !C.modulesOfCard(c.id).length }, { id: 'world:code', label: `Files · ${C.filesOfCard(c.id).length}` }] },
-    { t: 'btns', size: 23, items: [{ id: 'askcard', label: C.recording() ? '⏹ Send' : 'Ask about this', danger: C.recording() }, { id: 'delcard', label: '✕ Remove' }] },
+    { t: 'btns', size: 23, items: [{ id: 'askcard', label: C.recording() ? 'Send' : 'Ask about this', danger: C.recording() }, { id: 'delcard', label: '✕ Remove' }] },
   ]);
-  detailsW.badge = ws.length ? `⚠ ${ws.length}` : ''; detailsW.badgeColor = ws[0] ? C.SEV[ws[0].severity].color : '#2f81f7';
+  detailsW.badge = ws.length ? `${ws.length}` : ''; detailsW.badgeColor = ws[0] ? C.SEV[ws[0].severity].color : '#2f81f7';
 }
 function renderAllWindows() { renderControl(); renderChat(); renderConsole(); renderWarnings(); renderEndpoints(); renderSim(); renderDetails(); renderHistory(); renderLogicW(); renderDevopsW(); renderMenus(); renderTree(); renderFileW(); }
 
@@ -909,7 +928,7 @@ function renderLogicW() {
   const m = logicMod && C.logic().find(x => x.id === logicMod);
   if (!m) { logicW.set([{ t: 'text', text: C.logic().length ? 'Point at a module and pull the trigger — its functions, step-by-step logic and calls appear here.' : 'No logic yet. Press “Map the logic” on the dock.', color: '#8b949e', size: 23 }]); logicW.badge = String(C.logic().length || ''); return; }
   const card = C.cardById(m.card), blocks = [
-    { t: 'btns', size: 20, items: [{ id: 'lclose', label: '✕ Close' }] },
+    { t: 'btns', size: 20, items: [{ id: 'lclose', label: 'Close' }] },
     { t: 'text', text: `${(m.kind || '').toUpperCase()} · ${card ? C.choiceFor(card).name : m.card}`, color: C.COLORS[card?.category] || '#8b949e', bold: true, size: 20, mb: 2 },
     { t: 'text', text: m.name, bold: true, size: 34, mb: 4 },
     ...(m.purpose ? [{ t: 'text', text: m.purpose, size: 23, color: '#c3ccd6' }] : []),
@@ -918,7 +937,7 @@ function renderLogicW() {
   if (m.data?.length) blocks.push({ t: 'kv', rows: [['Data', m.data.join(', ')]] });
   blocks.push({ t: 'hdr', text: 'Functions' });
   for (const f of m.functions) {
-    blocks.push({ t: 'item', title: f.signature || f.name, titleSize: 23, color: '#d2a8ff', sub: [f.purpose, ...(f.steps || []).map((x, i) => `${i + 1}. ${x}`), ...(f.errors?.length ? ['⚠ ' + f.errors.join(' · ')] : [])].filter(Boolean).join('\n'), subSize: 20, mb: 4 });
+    blocks.push({ t: 'item', title: f.signature || f.name, titleSize: 23, color: '#d2a8ff', sub: [f.purpose, ...(f.steps || []).map((x, i) => `${i + 1}. ${x}`), ...(f.errors?.length ? ['' + f.errors.join(' · ')] : [])].filter(Boolean).join('\n'), subSize: 20, mb: 4 });
     if (f.calls?.length) blocks.push({ t: 'btns', size: 18, items: f.calls.slice(0, 8).map(c => ({ id: 'lm:' + String(c).split('.')[0], label: '→ ' + c })), mb: 10 });
   }
   logicW.set(blocks); logicW.badge = `${m.functions.length} fn`;
@@ -928,11 +947,11 @@ function renderDevopsW() {}
 const openDirs = new Set();
 function renderTree() {
   if (codeTab !== 'tree') return;
-  codeW.title = 'Project files'; codeW.icon = '🗂';
+  codeW.title = 'Project files'; codeW.icon = 'folder';
   const cm = state.codemap?.pid === state.project?.id ? state.codemap : null;
   if (!cm) { treeW.set([tabsCode(), { t: 'text', text: 'Scanning files (read-only)…', color: '#8b949e', size: 23 }]); return; }
   const blocks = [tabsCode(), { t: 'text', text: `${cm.files.length}${cm.truncated ? '+' : ''} files · ${cm.edges.length} imports · ${cm.http.length} API calls`, size: 20, color: '#8fb3c7' },
-    { t: 'btns', size: 20, items: [{ id: 'rescan', label: 'Rescan' }, ...(W3.code.sel != null ? [{ id: 'cf:-1', label: '✕ Clear selection' }] : [])] }];
+    { t: 'btns', size: 20, items: [{ id: 'rescan', label: 'Rescan' }, ...(W3.code.sel != null ? [{ id: 'cf:-1', label: 'Clear selection' }] : [])] }];
   const dirs = new Map(); cm.files.forEach((f, i) => { const d = f.p.includes('/') ? f.p.slice(0, f.p.lastIndexOf('/')) : ''; if (!dirs.has(d)) dirs.set(d, []); dirs.get(d).push(i); });
   let rows = 0;
   for (const d of [...dirs.keys()].sort()) {
@@ -946,14 +965,14 @@ function renderTree() {
 let fileData = null;
 function renderFileW() {
   if (codeTab !== 'file') return;
-  codeW.title = 'File'; codeW.icon = '📄';
+  codeW.title = 'File'; codeW.icon = 'file';
   const cm = state.codemap, i = W3.code.sel;
   if (!cm || i == null) { fileW.set([tabsCode(), { t: 'text', text: 'Point at a file cube in the galaxy (or pick one in Project files) and pull the trigger to see its connections and code.', color: '#8b949e', size: 23 }]); fileW.badge = ''; return; }
   const f = cm.files[i], blocks = [tabsCode(), { t: 'text', text: f.p, bold: true, size: 27, mono: true, mb: 2 }, { t: 'text', text: `${f.l} · ${f.n || '?'} lines · ${(f.s / 1024).toFixed(1)} KB`, size: 19, color: '#6e7f99' }];
   const mods = C.logic().filter(m => (m.files || []).some(x => x === f.p || f.p.endsWith('/' + x) || x.endsWith('/' + f.p)));
   if (mods.length) blocks.push({ t: 'btns', size: 19, items: mods.map(m => ({ id: 'lm:' + m.id, label: '' + m.name })) });
   const L = (title, list, mk) => { if (list.length) blocks.push({ t: 'hdr', text: `${title} · ${list.length}` }, { t: 'btns', size: 18, items: list.slice(0, 14).map(mk) }); };
-  L('⬅ Imports', cm.out[i], j => ({ id: 'cf:' + j, label: cm.files[j].p.split('/').pop() }));
+  L('← Imports', cm.out[i], j => ({ id: 'cf:' + j, label: cm.files[j].p.split('/').pop() }));
   L('Used by', cm.inn[i], j => ({ id: 'cf:' + j, label: cm.files[j].p.split('/').pop() }));
   L('Calls API', cm.calls.filter(c => c.f === i), c => ({ id: c.to >= 0 ? 'cf:' + cm.routes[c.to].f : 'noop', label: `${c.method} ${c.path}${c.to < 0 ? ' ✗' : ''}` }));
   L('Routes', cm.routes.filter(r => r.f === i), r => ({ id: 'noop', label: `${r.method} ${r.path}` }));
@@ -973,7 +992,7 @@ async function renderImport(path) {
   importW.set([
     { t: 'text', text: 'The project is linked READ-ONLY: Claude reads the code and builds the architecture, logic and file map without changing anything.', size: 21, color: '#9ff3ff' },
     { t: 'text', text: imp.path, mono: true, size: 21, bg: '#0a0e14', mb: 6 },
-    { t: 'btns', size: 22, items: [{ id: 'imp:go', label: 'Import this folder' }, { id: 'imp:up', label: '⬆ Up', disabled: !imp.parent }, { id: 'imp:home', label: '🏠' },
+    { t: 'btns', size: 22, items: [{ id: 'imp:go', label: 'Import this folder' }, { id: 'imp:up', label: 'Up', disabled: !imp.parent }, { id: 'imp:home', label: 'Home' },
       ...imp.drives.map(d => ({ id: 'imp:drive:' + d, label: d })), { id: 'imp:close', label: '✕' }] },
     ...imp.dirs.slice(0, 120).map(d => ({ t: 'text', click: 'imp:dir:' + d, text: '' + d, size: 23, mb: 2 })),
   ]);
@@ -1040,7 +1059,7 @@ function dvBlocks() {
   const p = state.project, D = dv.d, busy = state.busy, t = dv.tab, B = [];
   B.push({ t: 'btns', size: 21, items: [...DV_TABS.map(([id, n]) => ({ id: 'dv:tab:' + id, label: n, active: t === id })), { id: 'dv:tab:servers', label: 'Servers →', active: t === 'servers' || t === 'opt' }] });
   if (!p) return [...B, { t: 'text', text: 'Open a project first.', color: mutc, size: 22 }];
-  if (dv.err) B.push({ t: 'text', text: '⚠ ' + dv.err, size: 19, color: badc });
+  if (dv.err) B.push({ t: 'text', text: '' + dv.err, size: 19, color: badc });
   const T = (text, o = {}) => B.push({ t: 'text', text, size: 20, ...o });
   const ora = p.meta?.deploy?.oracle;
 
@@ -1055,7 +1074,7 @@ function dvBlocks() {
       B.push({ t: 'btns', size: 24, items: [{ id: 'dv:deploy', label, active: true, disabled: !!M }] });
       if (M) T(M, { size: 18, color: warnc });
       const ch = plan?.changes;
-      if (ch) { const parts = [ch.code?.length ? `✎ ${ch.code.length} code file(s)` : '', ...(ch.servicesAdded || []).map(x => '＋ ' + x), ...(ch.servicesRemoved || []).map(x => '－ ' + x), ...(ch.cardsAdded || []).map(x => '＋ card ' + x)].filter(Boolean); if (parts.length) T('Changes: ' + parts.join('  ·  '), { size: 17, color: '#93a4b8', mono: true }); }
+      if (ch) { const parts = [ch.code?.length ? `${ch.code.length} code file(s)` : '', ...(ch.servicesAdded || []).map(x => '＋ ' + x), ...(ch.servicesRemoved || []).map(x => '－ ' + x), ...(ch.cardsAdded || []).map(x => '＋ card ' + x)].filter(Boolean); if (parts.length) T('Changes: ' + parts.join('  ·  '), { size: 17, color: '#93a4b8', mono: true }); }
     }
     if (live) T(ora.url, { color: '#8ab4ff', mono: true, size: 19 });
     if (D.app) {
@@ -1076,7 +1095,7 @@ function dvBlocks() {
     const S = D.secrets; if (!S) { T('Loading…', { color: mutc }); return B; }
     const rows = S.secrets || [], needed = rows.filter(r => r.state === 'needed').length;
     T('API keys, tokens and passwords of this app — saved only on this PC, never in Git or in the chat.', { size: 18, color: '#93a4b8' });
-    if (S.git?.length) T('⚠ Secret files are already in this project’s Git history: ' + S.git.join(', '), { size: 18, color: badc });
+    if (S.git?.length) T('Secret files are already in this project’s Git history: ' + S.git.join(', '), { size: 18, color: badc });
     if (needed) T(`${needed} variable(s) are read by the app but still empty.`, { size: 18, color: warnc });
     if (!rows.length) T('No variables yet.', { color: mutc });
     for (const r of rows) {
@@ -1099,7 +1118,7 @@ function dvBlocks() {
     const s = D.stats, A = D.arch;
     B.push({ t: 'btns', size: 20, items: [{ id: 'dv:mon:refresh', label: 'Refresh' }, { id: dv.ask === 'clean' ? 'dv:mon:clean!' : 'dv:mon:clean', label: dv.ask === 'clean' ? 'Free up now' : 'Free up space', danger: dv.ask === 'clean' }, { id: 'dv:mon:alert', label: (D.st?.alerts !== false ? '☑ ' : '☐ ') + 'Alert me' }, ...(A?.nodes?.length ? [{ id: 'dv:mon:sync', label: 'Sync cards' }] : [])] });
     if (dv.ask === 'clean') T(dv.clean ? (dv.clean.images?.length ? `Removes ${dv.clean.images.length} unused Docker image(s), about ${gbv(dv.clean.total)}. Data, databases and the previous version of every app are kept.` : 'No unused images — nothing to remove.') : 'Looking for unused images…', { size: 18, color: warnc });
-    if (s?.error && !/No server is selected/i.test(s.error)) T('⚠ ' + s.error, { size: 18, color: badc });
+    if (s?.error && !/No server is selected/i.test(s.error)) T('' + s.error, { size: 18, color: badc });
     if (s?.error && /No server is selected/i.test(s.error)) T('No server is selected — set one active in Servers.', { size: 19, color: warnc });
     if (s && !s.error) {
       const m = s.mem, dk = s.disk, sw = s.swap, pc = x => Math.round(x.used / x.total * 100);
@@ -1134,7 +1153,7 @@ function dvBlocks() {
     B.push({ t: 'hdr', text: 'What to request' });
     B.push({ t: 'item', title: (dv.picks.has(0) ? '☑ ' : '☐ ') + 'GET /', sub: 'the main page', click: 'dv:lt:pick:0', active: dv.picks.has(0), titleSize: 21, subSize: 16, mb: 3 });
     eps.forEach((e, i) => B.push({ t: 'item', title: (dv.picks.has(i + 1) ? '☑ ' : '☐ ') + `${e.method} ${e.path}`, click: 'dv:lt:pick:' + (i + 1), active: dv.picks.has(i + 1), titleSize: 21, mb: 3, mono: true }));
-    B.push({ t: 'btns', size: 24, items: running ? [{ id: 'dv:lt:stop', label: '■ Stop test', danger: true }] : [{ id: 'dv:lt:start', label: dv.busy === 'lt' ? 'Starting…' : 'Start the test', active: true, disabled: !!dv.busy || !dv.picks.size }] });
+    B.push({ t: 'btns', size: 24, items: running ? [{ id: 'dv:lt:stop', label: 'Stop test', danger: true }] : [{ id: 'dv:lt:start', label: dv.busy === 'lt' ? 'Starting…' : 'Start the test', active: true, disabled: !!dv.busy || !dv.picks.size }] });
     if (r) {
       const ms = n => (n >= 1000 ? (n / 1000).toFixed(2) + ' s' : (n >= 100 ? Math.round(n) : (+n).toFixed(1)) + ' ms');
       B.push({ t: 'hdr', text: running ? `Running · ${Math.round(r.elapsed)} of ${r.cfg?.duration} s` : 'Result' });
@@ -1146,7 +1165,7 @@ function dvBlocks() {
   } else if (t === 'memory') {
     const m = D.mem; if (!m) { T('Loading…', { color: mutc }); return B; }
     T('Claude reads this file at the start of every task, so decisions are not forgotten between chats. Say “запомни …” (or “remember …”) to add a line.', { size: 18, color: '#93a4b8' });
-    B.push({ t: 'btns', size: 22, items: [{ id: 'rec', label: C.recording() ? '⏹ Send' : 'Talk', danger: C.recording() }, { id: 'dv:mem:reload', label: 'Reload' }] });
+    B.push({ t: 'btns', size: 22, items: [{ id: 'rec', label: C.recording() ? 'Send' : 'Talk', danger: C.recording() }, { id: 'dv:mem:reload', label: 'Reload' }] });
     T(m.text || '(empty)', { size: 17, mono: true, bg: '#0b0f17', color: '#c9d1d9' });
     T(m.path || '', { size: 15, color: '#6e7f99', mono: true });
   } else if (t === 'tidy') {
@@ -1164,11 +1183,11 @@ function dvBlocks() {
     B.push({ t: 'btns', size: 21, items: [...(sure.length ? [{ id: 'dv:ty:all', label: `Remove all AI marked (${sure.length})`, disabled: !!dv.busy }] : []), { id: 'dv:ty:scan', label: dv.busy === 'scan' ? 'Checking…' : 'Check now', active: true, disabled: !!dv.busy }] });
   } else if (t === 'servers') {
     const hs = D.hosts; if (!hs) { T('Loading servers…', { color: mutc }); return B; }
-    B.push({ t: 'btns', size: 21, items: [{ id: 'dv:tab:opt', label: '⚡ Optimize a server' }, { id: 'dv:srv:reload', label: 'Refresh' }] });
+    B.push({ t: 'btns', size: 21, items: [{ id: 'dv:tab:opt', label: 'Optimize a server' }, { id: 'dv:srv:reload', label: 'Refresh' }] });
     if (!hs.length) T('No servers yet. Adding a server needs typing (address, login, key) — do it once on the PC: Servers → Add server. After that you can pick it here in VR.', { size: 19, color: warnc });
     for (const h of hs) {
       const bad = (h.report || []).some(x => x.level === 'bad');
-      B.push({ t: 'item', title: h.name + (h.active ? '  · ACTIVE' : ''), sub: `${h.deployUser || h.user}@${h.host}:${h.port}${h.error ? '\n⚠ ' + h.error : ''}`, badge: HOST_ST[h.status] || h.status, badgeColor: h.status === 'ready' ? okc : h.status === 'error' ? badc : warnc, active: h.active, titleSize: 23, subSize: 17, mb: 4 });
+      B.push({ t: 'item', title: h.name + (h.active ? '  · ACTIVE' : ''), sub: `${h.deployUser || h.user}@${h.host}:${h.port}${h.error ? '\n' + h.error : ''}`, badge: HOST_ST[h.status] || h.status, badgeColor: h.status === 'ready' ? okc : h.status === 'error' ? badc : warnc, active: h.active, titleSize: 23, subSize: 17, mb: 4 });
       const it = [];
       if (!h.trusted) T('Confirm the fingerprint on the PC first (Servers → “Yes, this is my server”).', { size: 17, color: warnc });
       else {
@@ -1178,7 +1197,7 @@ function dvBlocks() {
         if (h.status === 'ready') it.push({ id: 'dv:opt:' + h.id, label: 'Optimize…' });
       }
       if (it.length) B.push({ t: 'btns', size: 20, items: it.map(x => ({ ...x, disabled: !!dv.busy })) });
-      for (const r of h.report || []) T(`${r.level === 'ok' ? '✓' : r.level === 'warn' ? '⚠' : '✗'} ${r.title}: ${r.detail || ''}`, { size: 15, mono: true, color: r.level === 'ok' ? '#7ee787' : r.level === 'warn' ? warnc : badc, mb: 2 });
+      for (const r of h.report || []) T(`${r.level === 'ok' ? '✓' : r.level === 'warn' ? '!' : '✗'} ${r.title}: ${r.detail || ''}`, { size: 15, mono: true, color: r.level === 'ok' ? '#7ee787' : r.level === 'warn' ? warnc : badc, mb: 2 });
       B.push({ t: 'gap', h: 8 });
     }
   } else if (t === 'opt') {
@@ -1301,7 +1320,7 @@ function dvScene() {
     const M = ready.length ? C.deployBlock('docker') : 'Set up a server first (Servers)', plan = D.plan, ch = plan?.changes;
     const live = !!(ora?.ok && ora.running !== false && !ora.deleted), bkOn = D.st?.backupBeforeDeploy !== false;
     const label = !ora?.ok || ora.deleted ? 'Deploy (AI)' : plan ? (plan.ai ? 'Update (AI)' : plan.kind === 'none' ? 'Redeploy (script)' : 'Update (script)') : 'Update';
-    const parts = ch ? [ch.code?.length ? `✎ ${ch.code.length} code file(s)` : '', ...(ch.servicesAdded || []).map(x => '＋ ' + x), ...(ch.servicesRemoved || []).map(x => '－ ' + x)].filter(Boolean) : [];
+    const parts = ch ? [ch.code?.length ? `${ch.code.length} code file(s)` : '', ...(ch.servicesAdded || []).map(x => '＋ ' + x), ...(ch.servicesRemoved || []).map(x => '－ ' + x)].filter(Boolean) : [];
     const a = band(1.7);
     P('dp', 0, a, 5, 1.7, { label: 'Deploy', title: p.title || p.id, text: busy ? busy.title + '…' : O ? 'to ' + O.name : 'no server yet', sub: M && !busy ? M : parts.join('   '), color: busy ? C0.amber : C0.blue });
     P('live', 5, a, 3, 0.85, { label: live ? 'Live now' : 'Address', title: ora?.url ? String(ora.url).replace('https://', '') : 'not deployed yet', mono: true, titleSize: 30, color: live ? C0.green : C0.grey });
@@ -1406,7 +1425,7 @@ function dvScene() {
     bar([{ key: 'so', title: 'Optimize a server', role: 'primary', click: 'dv:tab:opt', w: 2.8 }, { key: 'sr', title: 'Refresh', role: 'neutral', click: 'dv:srv:reload', w: 1.7 }]);
     if (!hs.length) P('snone', 0, band(1.2), 8, 1.2, { label: 'Servers', text: 'No servers yet. Adding one needs typing (address, login, key): do it once on the PC under Servers → Add server. Then pick it here.', color: C0.amber });
     const shown = hs.slice(0, 6), a = band(Math.ceil(shown.length / 3) * 1.3 - 0.1 || 0.1);
-    shown.forEach((h, i) => P('sh:' + h.id, (i % 3) * 2.7, a + Math.floor(i / 3) * 1.3, 2.6, 1.2, { label: h.active ? 'active server' : 'server', title: h.name, titleSize: 32, text: `${h.deployUser || h.user}@${h.host}`, sub: h.error ? '⚠ ' + h.error : '', badge: HOST_ST[h.status] || h.status, badgeColor: h.status === 'ready' ? C0.green : h.status === 'error' ? C0.red : C0.amber, color: h.active ? C0.blue : h.status === 'ready' ? C0.green : C0.grey, active: dv.sel === h.id, click: 'dv:srv:sel:' + h.id }));
+    shown.forEach((h, i) => P('sh:' + h.id, (i % 3) * 2.7, a + Math.floor(i / 3) * 1.3, 2.6, 1.2, { label: h.active ? 'active server' : 'server', title: h.name, titleSize: 32, text: `${h.deployUser || h.user}@${h.host}`, sub: h.error ? '' + h.error : '', badge: HOST_ST[h.status] || h.status, badgeColor: h.status === 'ready' ? C0.green : h.status === 'error' ? C0.red : C0.amber, color: h.active ? C0.blue : h.status === 'ready' ? C0.green : C0.grey, active: dv.sel === h.id, click: 'dv:srv:sel:' + h.id }));
     const h = hs.find(x => x.id === dv.sel);
     if (h) {
       const bad = (h.report || []).some(x => x.level === 'bad'), btns = [];
@@ -1418,7 +1437,7 @@ function dvScene() {
         if (h.status === 'ready') btns.push({ key: 'x4', title: 'Optimize', role: 'warn', click: 'dv:opt:' + h.id, w: 1.8 });
         if (btns.length) bar(btns);
       }
-      const rep = h.report || []; if (rep.length) P('srep', 0, band(1.5), 8, 1.5, { label: 'Check report', text: rep.slice(0, 5).map(x => `${x.level === 'ok' ? '✓' : x.level === 'warn' ? '⚠' : '✗'} ${x.title}`).join('\n'), mono: true, textSize: 23, color: bad ? C0.red : C0.green });
+      const rep = h.report || []; if (rep.length) P('srep', 0, band(1.5), 8, 1.5, { label: 'Check report', text: rep.slice(0, 5).map(x => `${x.level === 'ok' ? '✓' : x.level === 'warn' ? '!' : '✗'} ${x.title}`).join('\n'), mono: true, textSize: 23, color: bad ? C0.red : C0.green });
     }
   } else if (t === 'opt') {
     const hs = (D.hosts || []).filter(h => h.status === 'ready'), sc = dv.scan, j = dv.job, host = (D.hosts || []).find(x => x.id === dv.sid);
@@ -1446,8 +1465,8 @@ function dvScene() {
 // ---- menus of the other sections
 function sectionBlocks(w) {
   const busy = state.busy, b = C.board(), hasP = !!state.project;
-  if (w === 'hub') return [{ t: 'btns', size: 24, items: [{ id: 'menu:new', label: '＋ New project' }, { id: 'menu:import', label: '📥 Import project' }] }, { t: 'text', text: 'Pick a project on the tiles, or start a new one by voice.', size: 19, color: '#8b949e' }];
-  if (w === 'arch') return [{ t: 'btns', size: 24, items: [{ id: 'relayout', label: '▦ Arrange', disabled: b.cards.length < 2 }, { id: 'arch:risks', label: `⚠ Risks · ${b.warnings.length}`, active: archTab === 'risks' }, { id: 'arch:api', label: `Requests · ${b.endpoints.length}`, active: archTab === 'api' }] }];
+  if (w === 'hub') return [{ t: 'btns', size: 24, items: [{ id: 'menu:new', label: '＋ New project' }, { id: 'menu:import', label: 'Import project' }] }, { t: 'text', text: 'Pick a project on the tiles, or start a new one by voice.', size: 19, color: '#8b949e' }];
+  if (w === 'arch') return [{ t: 'btns', size: 24, items: [{ id: 'relayout', label: 'Arrange', disabled: b.cards.length < 2 }, { id: 'arch:risks', label: `Risks · ${b.warnings.length}`, active: archTab === 'risks' }, { id: 'arch:api', label: `Requests · ${b.endpoints.length}`, active: archTab === 'api' }] }];
   if (w === 'logic') { const fc = state.focusCard && C.cardById(state.focusCard); return [{ t: 'btns', size: 24, items: [{ id: 'run:logic', label: C.logic().length ? 'Rebuild logic' : 'Map the logic', disabled: !!busy || !b.cards.length }, ...(fc ? [{ id: 'unfocus', label: `◉ ${C.choiceFor(fc).name} ✕`, active: true }] : [])] }]; }
   if (w === 'code') { const fc = state.focusCard && C.cardById(state.focusCard); return [{ t: 'btns', size: 24, items: [{ id: 'impl', label: 'Write the code', disabled: !!busy || !b.cards.length || !!state.project?.meta?.readonly }, ...(fc ? [{ id: 'unfocus', label: `◉ ${C.choiceFor(fc).name} ✕`, active: true }] : [])] }]; }
   return [];
@@ -1456,7 +1475,7 @@ function renderMenus() { for (const w of ['hub', 'arch', 'logic', 'code']) menuW
 
 async function toggleRec(cardId) {
   try {
-    if (!C.recording()) { await C.startRec(); setStatus('Listening… press “⏹ Send” when you’re done.', '#ff7b72'); C.beep(880, 0.08); return; }
+    if (!C.recording()) { await C.startRec(); setStatus('Listening… press “Send” when you’re done.', '#ff7b72'); C.beep(880, 0.08); return; }
     const { b64, seconds } = C.stopRec(); C.beep(520, 0.08);
     if (seconds < 0.7) return setStatus('Too short — try again');
     setStatus('Transcribing and sending to Claude…', '#e3b341');
@@ -1479,7 +1498,7 @@ async function handle(id) {
     if (id === 'tests:write') { await C.runTask('tests'); C.setChatOpen(true); return setStatus('Claude is writing scenario tests and checking them on the site…', '#5ee7ff'); }
     if (id === 'test:deployed') { const d = state.project.meta.deploy; await C.runTest(d.oracle?.ok ? 'oracle' : 'local'); return setStatus('Testing the deployment: containers, endpoints, logs, HTTPS…', '#5ee7ff'); }
     if (id === 'oracle') { await C.runOracle(); C.setChatOpen(true); return setStatus('Deploying to your server (set it up first in the PC app: Servers).', '#5ee7ff'); }
-    if (id === 'hostdown') { setStatus('Stopping hosting…', '#e3b341'); const r = await C.hostingDown(); return setStatus('⏹ ' + (r.message || 'hosting stopped'), '#8fb3c7'); }
+    if (id === 'hostdown') { setStatus('Stopping hosting…', '#e3b341'); const r = await C.hostingDown(); return setStatus((r.message || 'hosting stopped'), '#8fb3c7'); }
     if (id === 'cloud') { await C.runOracle(); C.setChatOpen(true); return setStatus('Deploying to your server.', '#5ee7ff'); }
     if (id.startsWith('free:')) { const t = id.slice(5); setStatus(`Freeing space on ${t === 'oracle' ? 'the server' : 'this PC'}… (data is kept)`, '#e3b341'); const r = await C.cleanup(t, 'free'); return setStatus('✓ ' + r.message, '#3fb950'); }
     if (id === 'chat:open') { C.setChatOpen(true); chatW.scroll = Infinity; return; }
@@ -1530,7 +1549,7 @@ async function handle(id) {
       armedVersion = null; renderHistory();
       setStatus('Restoring project…', '#e3b341');
       await C.restoreVersion(hsh);
-      return setStatus(`⏪ Restored to ${hsh.slice(0, 7)}. The previous state was saved as a version.`, '#3fb950');
+      return setStatus(`Restored to ${hsh.slice(0, 7)}. The previous state was saved as a version.`, '#3fb950');
     }
     if (id === 'resetwin') { localStorage.removeItem(LAYOUT_KEY); savedLayout = {}; windows.forEach(w => w.place(null)); return saveLayout(); }
     if (id === 'newproj') { selectedId = null; C.sim.running = false; await C.newProject(); return setStatus('New project created. Press “Talk” and describe your idea.', '#79b8ff'); }

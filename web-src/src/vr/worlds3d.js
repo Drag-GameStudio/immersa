@@ -112,7 +112,7 @@ export function createWorlds(X) {
           if (tag) { c.font = FONT(19, true); c.fillStyle = HUD; c.fillText(tag, 24, 84); }
           lines(c, p.summary || (p.cards ? '' : 'Empty — describe your idea'), 24, tag ? 116 : 96, W - 48, 26, 3, FONT(21), '#93a4b8');
           (p.categories || []).forEach((k, j) => { c.fillStyle = C.COLORS[k] || C.COLORS.other; c.beginPath(); c.arc(30 + j * 20, H - 62, 6, 0, 7); c.fill(); });
-          c.font = FONT(21, true); c.fillStyle = '#c9d1d9'; c.fillText(`${p.cards} components · ${p.modules || 0} modules${p.warnings ? `  ·  ⚠ ${p.warnings}` : ''}`, 24, H - 24);
+          c.font = FONT(21, true); c.fillStyle = '#c9d1d9'; c.fillText(`${p.cards} components · ${p.modules || 0} modules${p.warnings ? `  ·  ${p.warnings} risk(s)` : ''}`, 24, H - 24);
           if (p.prices?.length) { c.textAlign = 'right'; c.fillStyle = '#7ee787'; c.fillText(p.prices.map(money).join(' · '), W - 24, H - 24); c.textAlign = 'left'; }
         }, { color: p.id === state.current ? HUD : '#2f81f7', delay: i * 0.05, onClick: () => X.openProject(p.id) });
         t.sel = p.id === state.current; t.redraw();
@@ -475,7 +475,7 @@ export function createWorlds(X) {
       if (i !== sel) setScale(i, 1.5);
       const f = cm.files[i];
       G.remove(hoverLabel); hoverLabel.material.map.dispose(); hoverLabel.material.dispose();
-      hoverLabel = label(`${f.p}  ·  ${cm.out[i].length}→ ${cm.inn[i].length}←${cm.httpOut[i].length ? ` 🌐${cm.httpOut[i].length}` : ''}`, '#ffffff', 0.032);
+      hoverLabel = label(`${f.p}  ·  ${cm.out[i].length}→ ${cm.inn[i].length}←${cm.httpOut[i].length ? ` · web ${cm.httpOut[i].length}` : ''}`, '#ffffff', 0.032);
       hoverLabel.position.copy(pos[i]).add(new THREE.Vector3(0, 0.05, 0)).multiplyScalar(0.97); G.add(hoverLabel);
     }
     function update(dt, time) {

@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
+import { Ico } from './icons.jsx';
+import { ICONS } from '../icons.js';
 import { createPortal } from 'react-dom';
 
 // First-run onboarding: a short spotlight tour over the real UI.
@@ -7,12 +9,12 @@ export const tourDone = () => { try { return !!localStorage.getItem(KEY); } catc
 const markDone = () => { try { localStorage.setItem(KEY, '1'); } catch { /* ignore */ } };
 
 const STEPS = [
-  { title: 'Welcome to Immersa', text: 'Turn an idea into a running, tested app. You describe it — Claude designs, codes, deploys and tests it, and you stay in control at every step.', badge: '◎' },
+  { title: 'Welcome to Immersa', text: 'Turn an idea into a running, tested app. You describe it — Claude designs, codes, deploys and tests it, and you stay in control at every step.', badge: 'home' },
   { target: '[data-w="arch"]', badge: '1', title: 'Architecture', text: 'Claude lays out what the system is made of — frontend, backend, database — as cards. Click any card for details; risks are flagged in red.' },
   { target: '[data-w="logic"]', badge: '2', title: 'Logic', text: 'How each part works, step by step: modules, flows and endpoints. Use it to check the idea before any code is written.' },
   { target: '[data-w="code"]', badge: '3', title: 'Code', text: 'Every file and how they connect. Claude writes the code straight into your project folder.' },
   { target: '[data-w="devops"]', badge: '4', title: 'DevOps', text: 'Add your own server by IP and login, let Immersa check and set it up, then deploy your apps there with one button — with tests, a live map of what runs where, and sizing with monthly cost.' },
-  { target: '.hub-actions', badge: '✦', title: 'Start here', text: 'Create a new project and describe your idea in the chat (or by voice). Claude always shows a plan first — nothing runs until you approve it. Everything is saved in the project’s .immersa_cache folder.', last: true },
+  { target: '.hub-actions', badge: 'sparkle', title: 'Start here', text: 'Create a new project and describe your idea in the chat (or by voice). Claude always shows a plan first — nothing runs until you approve it. Everything is saved in the project’s .immersa_cache folder.', last: true },
 ];
 
 export function Tour({ onClose, onNew, onImport }) {
@@ -59,7 +61,7 @@ export function Tour({ onClose, onNew, onImport }) {
         ? <div className="tour-hole" style={{ left: rect.x - pad, top: rect.y - pad, width: rect.w + pad * 2, height: rect.h + pad * 2 }} />
         : <div className="tour-dim" />}
       <div className={'tour-card' + (rect ? '' : ' center')} style={cardStyle} key={i}>
-        <div className="tour-head"><b className="tour-badge">{s.badge}</b><h3>{s.title}</h3></div>
+        <div className="tour-head"><b className="tour-badge">{ICONS[s.badge] ? <Ico n={s.badge} size={15} /> : s.badge}</b><h3>{s.title}</h3></div>
         <p>{s.text}</p>
         <div className="tour-foot">
           <div className="tour-dots">{STEPS.map((_, k) => <i key={k} className={k === i ? 'on' : ''} onClick={() => setI(k)} />)}</div>

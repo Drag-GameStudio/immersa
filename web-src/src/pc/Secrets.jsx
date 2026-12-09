@@ -1,7 +1,8 @@
-// Secrets (API keys, tokens, passwords): the DevOps "Secrets" tab and the 🔑 dialog of the chat.
+// Secrets (API keys, tokens, passwords): the DevOps "Secrets" tab and the key dialog of the chat.
 // Values live only on this PC (deploy/.env + user-secrets.json), never in git and never in the chat. Claude sees the names only.
 import { useEffect, useRef, useState } from 'react';
 import * as C from '../core.js';
+import { Ico } from './icons.jsx';
 import { useUi } from './ui.jsx';
 
 const STATE_TXT = { set: 'set', auto: 'generated for you', needed: 'needed by the app', empty: 'empty' };
@@ -11,7 +12,7 @@ const GUESS = [[/^sk-ant-/, 'ANTHROPIC_API_KEY'], [/^sk-/, 'OPENAI_API_KEY'], [/
 const guess = v => (GUESS.find(([rx]) => rx.test((v || '').trim())) || [])[1] || '';
 const cleanName = s => s.toUpperCase().replace(/[^A-Z0-9_]/g, '_').replace(/^(\d)/, '_$1').slice(0, 64);
 
-/** The 🔑 button of the chat opens this: the key goes straight to the secret store, the chat only gets "saved NAME". */
+/** The key button of the chat opens this: the key goes straight to the secret store, the chat only gets "saved NAME". */
 export function KeyDialog() {
   const { closeModal, toast } = useUi();
   const [name, setName] = useState(''), [val, setVal] = useState(''), [what, setWhat] = useState(''), [wire, setWire] = useState(true), [busy, setBusy] = useState(false);
@@ -99,14 +100,14 @@ export function SecretsPanel({ goDeploy }) {
     <div className="hs-panel sc-panel">
       <div className="sv-head"><h3>Secrets</h3><span className="muted small">API keys, tokens and passwords of this app — saved only on this PC, never in Git or in the chat</span></div>
       {err && <div className="hs-err small">{err}</div>}
-      {data?.git?.length > 0 && <div className="sc-warn small">⚠ These files with secrets are already inside this project's Git history: <code>{data.git.join(', ')}</code>. Remove them from Git and replace the keys — anything that was pushed before is no longer private.</div>}
+      {data?.git?.length > 0 && <div className="sc-warn small"><Ico n="alert" size={13} /> These files with secrets are already inside this project's Git history: <code>{data.git.join(', ')}</code>. Remove them from Git and replace the keys — anything that was pushed before is no longer private.</div>}
       {needed > 0 && <div className="sc-warn soft small">{needed} variable{needed > 1 ? 's are' : ' is'} read by the app but still empty — set {needed > 1 ? 'them' : 'it'} below.</div>}
       {changed && (
         <div className="sc-note small">Saved. The running site gets the new values with the next update.
           <button className="mini primary-btn" onClick={goDeploy}>Go to Deploy</button></div>
       )}
       <div className="sc-list">
-        {data && !rows.length && <div className="muted small">No variables yet. Add the first key below, or press 🔑 in the chat and paste it there.</div>}
+        {data && !rows.length && <div className="muted small">No variables yet. Add the first key below, or press the key button in the chat and paste it there.</div>}
         {rows.map(r => <Row key={r.name} s={r} reload={load} flash={() => setChanged(true)} />)}
       </div>
       <div className="sc-add">

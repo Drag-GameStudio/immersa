@@ -1,4 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ICONS } from '../icons.js';
+import { Ico } from './icons.jsx';
 import * as C from '../core.js';
 import { state } from '../core.js';
 import { useCoreEvents } from '../hooks.js';
@@ -31,6 +33,7 @@ export function UiProvider({ children }) {
     <Ctx.Provider value={value}>
       {children}
       <div id="toasts">
+        <TestToast />
         {toasts.map(t => (
           <div key={t.id} className="toast" style={{ '--sc': t.color }} onClick={() => { t.onClick?.(); setToasts(x => x.filter(y => y.id !== t.id)); }}>
             <b>{t.title}</b><div style={{ whiteSpace: 'pre-line' }}>{t.text}</div>
@@ -41,6 +44,54 @@ export function UiProvider({ children }) {
         {modal && <div className={'box ' + modalCls}>{modal}</div>}
       </div>
     </Ctx.Provider>
+  );
+}
+
+// ---------- a notification on the right while tests run: how many passed, how many failed, and the result at the end ----------
+function TestToast() {
+  useCoreEvents('testLive');
+  const L = state.testLive;
+  const [gone, setGone] = useState(null);
+  const [, tick] = useState(0);
+  const [dx, setDx] = useState(0), [drag, setDrag] = useState(false), [fly, setFly] = useState(false);
+  const x0 = useRef(null);
+  useEffect(() => { if (!L || L.ended) return; const t = setInterval(() => tick(x => x + 1), 1000); return () => clearInterval(t); }, [L?.startedAt, L?.ended]);
+  useEffect(() => { if (L?.ended && L.ok) { const t = setTimeout(() => setGone(L.startedAt), 10000); return () => clearTimeout(t); } }, [L?.ended, L?.ok, L?.startedAt]);
+  if (!L || gone === L.startedAt) return null;
+  const rows = L.checks.filter(Boolean), skipped = rows.filter(c => c.skipped).length;
+  const ran = rows.filter(c => !c.skipped), failed = ran.filter(c => !c.ok && !c.ignored).length, passed = ran.filter(c => c.ok || c.ignored).length;
+  const total = Math.max(L.total || 0, rows.length), done = rows.length;
+  const secs = Math.round(((L.endedAt || Date.now()) - L.startedAt) / 1000);
+  const where = L.target === 'local' ? 'on this PC' : L.target ? 'on the server' : '';
+  const open = () => { C.setWorld('devops'); C.setDevTab('tests'); dismiss(); };
+  const st = !L.ended ? 'run' : L.ok ? 'ok' : 'bad';
+  const dismiss = () => { setFly(true); setTimeout(() => { setGone(L.startedAt); setFly(false); setDx(0); }, 220); }; // the run itself goes on, only the card leaves
+  const down = e => { if (e.target.closest('button')) return; x0.current = e.clientX; setDrag(true); try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* no active pointer */ } };
+  const move = e => { if (x0.current != null) setDx(Math.max(0, e.clientX - x0.current)); }; // swipe to the right, the way it came in
+  const up = () => { if (x0.current == null) return; x0.current = null; setDrag(false); if (dx > 70) dismiss(); else setDx(0); };
+  const bad = ran.filter(c => !c.ok && !c.ignored).slice(0, 3);
+  return (
+    <div className={'toast test-toast tt-' + st} role="status" aria-live="polite" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+      onKeyDown={e => { if (e.key === 'Escape') dismiss(); }}
+      style={{ transform: `translateX(${fly ? 420 : dx}px)`, opacity: fly ? 0 : Math.max(0.35, 1 - dx / 260), transition: drag ? 'none' : 'transform .22s var(--ease), opacity .22s', touchAction: 'pan-y' }}>
+      <div className="tt-head">
+        <b>{st === 'run' ? 'Running tests' : st === 'ok' ? 'All tests passed' : `${failed || 'Some'} test${failed === 1 ? '' : 's'} failed`}</b>
+        <span className="muted small">{where}</span>
+        <span style={{ flex: 1 }} />
+        <button className="ghost tt-x" title="Dismiss (or swipe it to the right)" onClick={dismiss}><Ico n="cross" size={12} /></button>
+      </div>
+      <div className="tt-bar"><i style={{ width: (L.ended ? 100 : total ? Math.min(100, (done / total) * 100) : 12) + '%' }} /></div>
+      <div className="tt-nums">
+        <span className="ok"><Ico n="check" size={12} /> {passed} passed</span>
+        <span className={failed ? 'bad' : 'muted'}><Ico n="cross" size={12} /> {failed} failed</span>
+        {skipped > 0 && <span className="muted">{skipped} skipped</span>}
+        <span style={{ flex: 1 }} />
+        <span className="muted">{st === 'run' ? `${done}${total ? ' / ' + total : ''}` : ''} {secs}s</span>
+      </div>
+      {st === 'run' && L.phase && <div className="muted small tt-phase">{L.phase}</div>}
+      {bad.map((c, i) => <div key={i} className="small tt-fail">{String(c.name).replace(/^[a-z]+:\s*/i, '')}</div>)}
+      {L.ended && <div className="tt-act"><button className="mini" onClick={open}>{st === 'ok' ? 'Open results' : 'See what failed'}</button></div>}
+    </div>
   );
 }
 
@@ -138,7 +189,8 @@ export function mdToHtml(s) {
   MD.set(s, r); return r;
 }
 function mdRaw(s) {
-  // Line-based markdown for chat messages: paragraphs, real lists, status lines (✓ ⚠ ✕), log blocks and code.
+  const svgIco = n => `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`;
+// Line-based markdown for chat messages: paragraphs, real lists, status lines (✓ ⚠ ✕), log blocks and code.
   const inline = x => x
     .replace(/`([^`\n]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
@@ -163,7 +215,7 @@ function mdRaw(s) {
     if ((m = line.match(ST))) {
       flushPara(); flushList();
       const k = /✓|✔/.test(m[1]) ? 'ok' : /⚠/.test(m[1]) ? 'warn' : m[1] === '·' ? 'skip' : 'bad';
-      out.push(`<div class="msl msl-${k}"><i>${m[1] === '·' ? '–' : m[1].replace('️', '')}</i><span>${inline(m[2])}</span></div>`); continue;
+      out.push(`<div class="msl msl-${k}"><i>${svgIco({ ok: 'check', warn: 'alert', skip: 'minus', bad: 'cross' }[k])}</i><span>${inline(m[2])}</span></div>`); continue;
     }
     if ((m = line.match(/^\s*(?:[-*•])\s+(.+)$/))) { flushPara(); if (list?.t !== 'ul') { flushList(); list = { t: 'ul', items: [] }; } list.items.push(m[1]); continue; }
     if ((m = line.match(/^\s*\d+[.)]\s+(.+)$/))) { flushPara(); if (list?.t !== 'ol') { flushList(); list = { t: 'ol', items: [] }; } list.items.push(m[1]); continue; }

@@ -291,7 +291,7 @@ def build_prompt(p: dict) -> str:
             groups.setdefault(e.get("group") or "Other", []).append(e)
         for g, es in groups.items():
             L.append(f"### {g}")
-            L += [f"- `{e['method']} {e['path']}` — {e.get('desc', '')}{' 🔒' if e.get('auth') else ''}  (path: {' → '.join(e.get('flow') or [])})" for e in es]
+            L += [f"- `{e['method']} {e['path']}` — {e.get('desc', '')}{' (sign-in required)' if e.get('auth') else ''}  (path: {' → '.join(e.get('flow') or [])})" for e in es]
     mods = (m.get("logic") or {}).get("modules") or []
     if mods:
         L += ["", "## Code logic"]
@@ -312,7 +312,7 @@ def build_prompt(p: dict) -> str:
     sel = next((t for t in tiers if t.get("id") == act), None)
     if tiers:
         L += ["", "## Infrastructure and pricing", "| Tier | $/mo | Users | RPS | p95 |", "|---|---|---|---|---|"]
-        L += [f"| {t.get('title', t.get('id'))}{' ✅' if t is sel else ''} | {t.get('monthlyUsd')} | {t.get('users', '')} | {t.get('rps', '')} | {t.get('p95Ms', '')} ms |" for t in tiers]
+        L += [f"| {t.get('title', t.get('id'))}{' (selected)' if t is sel else ''} | {t.get('monthlyUsd')} | {t.get('users', '')} | {t.get('rps', '')} | {t.get('p95Ms', '')} ms |" for t in tiers]
         if sel:
             L += ["", f"Deploying the “{sel.get('title')}” tier:"]
             L += [f"- {s.get('card')}: {s.get('provider')} {s.get('plan')} — ${s.get('priceUsd')}/mo ({s.get('limits', '')})" for s in sel.get("services") or []]

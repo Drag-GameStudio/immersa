@@ -1135,7 +1135,7 @@ async def execute(run: Run, b: "RunIn") -> None:
                     if found:
                         b.text = clean
                         MEM.add(p, "Saved secret(s) from the chat: " + ", ".join(k for k, _ in found))
-                        await activity(pid, "secrets", "info", "🔑 key(s) saved as " + ", ".join(k for k, _ in found) + " — hidden from the chat and from Git")
+                        await activity(pid, "secrets", "info", "key(s) saved as " + ", ".join(k for k, _ in found) + " — hidden from the chat and from Git")
                 except (SS.SecretError, OSError) as e:
                     await activity(pid, "secrets", "info", f"could not save a key: {e}")
                 mr = MEM.REMEMBER.match(b.text)
@@ -1296,13 +1296,13 @@ async def execute(run: Run, b: "RunIn") -> None:
             await message(pid, "assistant", f"Spec ready ({len(md)} characters):\n{where}", {"spec": True})
     except (ClaudeError, ServiceError) as e:
         try:
-            await message(pid, "system", "❌ " + str(e))
+            await message(pid, "system", "✗ " + str(e))
         except ServiceError:
             pass
     except Exception as e:  # чтобы задача никогда не «зависла» в занятом состоянии
         import traceback; traceback.print_exc()
         try:
-            await message(pid, "system", f"❌ {e.__class__.__name__}: {e}")
+            await message(pid, "system", f"✗ {e.__class__.__name__}: {e}")
         except ServiceError:
             pass
     finally:
@@ -2470,7 +2470,7 @@ async def domain_set(pid: str, b: DomainIn):
         raise AppError(400, str(e))
     await sync_url(pid, url)
     ok, note = await DM.wait_https(host)
-    await activity(pid, "domain", "info", f"🌐 address switched to {url}")
+    await activity(pid, "domain", "info", f"address switched to {url}")
     await publish({"type": "project", "pid": pid})
     return {"ok": ok, "url": url, "note": note}
 
@@ -2523,7 +2523,7 @@ async def secrets_put(pid: str, b: SecretIn):
         SS.put(p["workDir"], w, b.name, b.value)
     except SS.SecretError as e:
         raise AppError(400, str(e))
-    await activity(pid, "secrets", "info", f"🔑 secret {b.name.strip()} saved (value hidden) — it reaches the server on the next deploy")
+    await activity(pid, "secrets", "info", f"secret {b.name.strip()} saved (value hidden) — it reaches the server on the next deploy")
     return _secret_view(p, w)
 
 
@@ -2538,7 +2538,7 @@ async def secrets_bulk(pid: str, b: BulkIn):
             SS.put(p["workDir"], w, k, v)
         except SS.SecretError:
             continue
-    await activity(pid, "secrets", "info", f"🔑 {len(items)} secret(s) saved: {', '.join(list(items)[:8])} (values hidden)")
+    await activity(pid, "secrets", "info", f"{len(items)} secret(s) saved: {', '.join(list(items)[:8])} (values hidden)")
     return _secret_view(p, w, {"added": list(items)})
 
 
@@ -2582,7 +2582,7 @@ async def secrets_extract(pid: str, b: ExtractIn):
         except SS.SecretError:
             pass
     if found:
-        await activity(pid, "secrets", "info", "🔑 key(s) in your message saved as " + ", ".join(k for k, _ in found) + " — hidden from the chat and from Git")
+        await activity(pid, "secrets", "info", "key(s) in your message saved as " + ", ".join(k for k, _ in found) + " — hidden from the chat and from Git")
     return {"text": clean, "saved": [k for k, _ in found]}
 
 

@@ -1,4 +1,5 @@
-// Тонкие линейные иконки в духе SF Symbols (stroke 1.6, скругления)
+// Тонкие линейные иконки в духе SF Symbols (stroke 1.6, скругления). Общий набор для PC и VR лежит в ../icons.js
+import { ICONS } from '../icons.js';
 const P = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round' };
 const S = ({ children, size = 17 }) => <svg width={size} height={size} viewBox="0 0 24 24" {...P}>{children}</svg>;
 export const Mic = p => <S {...p}><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></S>;
@@ -11,3 +12,6 @@ export const Close = p => <S {...p}><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" /><
 
 export const Clip = p => <S {...p}><path d="M20 11.5l-7.8 7.8a5 5 0 0 1-7-7l8.2-8.2a3.4 3.4 0 0 1 4.8 4.8l-8.3 8.3a1.8 1.8 0 0 1-2.5-2.5l7.6-7.6" /></S>;
 export const Key = p => <S {...p}><circle cx="8" cy="15" r="4" /><path d="M11 12l9-9M16 7l3 3M14 9l2 2" /></S>;
+
+/** Any icon of the shared set by name: <Ico n="chat" size={16} />. Without a name (unknown) nothing is drawn. */
+export const Ico = ({ n, size = 16, style, className }) => ICONS[n] ? <svg width={size} height={size} viewBox="0 0 24 24" {...P} style={{ flex: 'none', verticalAlign: '-0.2em', ...style }} className={className} aria-hidden="true"><path d={ICONS[n]} /></svg> : null;

@@ -680,3 +680,27 @@ button.ver-upd{border:0;cursor:pointer;font-family:inherit}
 .file-pick { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .file-pick input[type=file] { display: none; }
 .file-pick .file-name { font-size: 13px; opacity: .75; }
+
+/* ---------- notification while tests run ---------- */
+.test-toast { --sc: var(--acc); padding: 12px 14px 12px; border-radius: var(--r) !important; cursor: default; }
+.test-toast.tt-ok { --sc: var(--ok); } .test-toast.tt-bad { --sc: var(--bad); }
+.tt-head { display: flex; align-items: center; gap: 8px; } .tt-head b { font: 600 14px var(--font-d); color: var(--text); }
+.tt-x { width: 22px; height: 22px; padding: 0 !important; display: inline-flex; align-items: center; justify-content: center; border-radius: 50% !important; background: transparent !important; }
+.tt-bar { height: 4px; border-radius: 99px; background: var(--fill); margin: 9px 0 8px; overflow: hidden; }
+.tt-bar i { display: block; height: 100%; border-radius: 99px; background: var(--sc); transition: width .35s var(--ease); }
+.tt-run .tt-bar i { background-image: linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,.35), rgba(255,255,255,0)); background-size: 60px 100%; background-repeat: no-repeat; animation: tt-sheen 1.4s linear infinite; background-color: var(--sc); }
+@keyframes tt-sheen { from { background-position: -60px 0; } to { background-position: 360px 0; } }
+.tt-nums { display: flex; gap: 12px; font: 500 12.5px var(--font); align-items: center; } .tt-nums span { display: inline-flex; gap: 4px; align-items: center; }
+.tt-nums .ok { color: var(--ok); } .tt-nums .bad { color: var(--bad); }
+.tt-phase { margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tt-fail { margin-top: 5px; color: var(--bad); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tt-act { margin-top: 10px; display: flex; justify-content: flex-end; }
+
+/* ---------- native feel: chrome behaves like an application, content like a document ---------- */
+.pc button, .pc .wn, .pc .roundbtn, .pc .pill, .pc [role="tab"], #top { cursor: default; user-select: none; -webkit-user-select: none; }
+.pc .sheet .pbody, .pc .msg, .pc code, .pc pre, .pc input, .pc textarea { user-select: text; -webkit-user-select: text; cursor: auto; }
+.pc input, .pc textarea { cursor: text; }
+html, body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+.pc button:focus { outline: none; }
+.pc button:focus-visible, .pc [role="tab"]:focus-visible, .pc a:focus-visible { outline: 2px solid rgba(10, 132, 255, .85); outline-offset: 2px; }
+#worldNav .wn[aria-selected="true"] { color: var(--text); }
