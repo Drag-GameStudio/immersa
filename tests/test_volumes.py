@@ -247,8 +247,8 @@ class CaddyDuplicateSites(unittest.TestCase):
         import subprocess
         import tempfile
         from services.agent import oracle as O
-        if not shutil.which("bash"):
-            self.skipTest("needs bash")
+        if os.name == "nt" or not shutil.which("bash"):
+            self.skipTest("the command runs on the Linux server: needs bash and POSIX paths")
         host = "be-friends-together.38-45-82-88.nip.io"
         with tempfile.TemporaryDirectory() as t:
             home = Path(t)
