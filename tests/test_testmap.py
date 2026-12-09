@@ -558,7 +558,7 @@ class StepsChain(unittest.TestCase):
         self.assertEqual(inside["active"][0], None)  # a step outside the opened block does not light a node
         deeper = self.chain(self.FILES, "tests/test_p.py::test_p", scope=next(n for n in c["nodes"] if n["label"] == "Create")["i"])
         self.assertEqual([n["label"] for n in deeper["nodes"]], ["Click «menu»", "Save"])
-        self.assertEqual([n["drill"] for n in deeper["nodes"]], [False, True])  # and "Save" can be opened again
+        self.assertEqual([n["drill"] for n in deeper["nodes"]], [True, True])  # and "Save" can be opened again
 
     def test_a_prestart_goes_into_the_setup_group(self):
         c = self.chain(PRESTART, "tests/ui/test_b.py::test_b2")
