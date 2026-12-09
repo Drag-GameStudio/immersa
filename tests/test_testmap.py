@@ -167,6 +167,8 @@ class Roles(unittest.TestCase):
         self.assertIn("tr-mode", jsx)
         self.assertIn("chainView(map, t", jsx)
         self.assertIn("ChainDetail", jsx)
+        self.assertIn("playFrom", jsx)
+        self.assertIn("Fold all", jsx)
         self.assertIn("const [showSelf, setShowSelf] = useState(false)", jsx)
 
 
@@ -455,11 +457,11 @@ class SimpleView(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class StepsChain(unittest.TestCase):
-    def chain(self, files, tid, per=3):
+    def chain(self, files, tid, per=3, fold=()):
         d = T.analyze(mk(files))
-        js = ("import {tree, chainView} from %s;\nconst [m, id, per] = JSON.parse(process.argv[1]);\nconst c = chainView(m, tree(m, id, true), per);\n"
-              "console.log(JSON.stringify({sections: c.sections.map(x => [x.num, x.title]), edges: c.edges.length, nodes: c.nodes.map(n => ({sec: n.sec, label: n.label, sub: n.sub, kind: n.kind, fn: n.fn, file: n.file, line: n.line, acts: n.nActs, inner: n.inner.map(x => x.label), y: n.y, parent: n.parent}))}));" % json.dumps((SRC / "testgraph.js").as_uri()))
-        out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([d, tid, per])], capture_output=True, text=True, timeout=60)
+        js = ("import {tree, chainView} from %s;\nconst [m, id, per, fold] = JSON.parse(process.argv[1]);\nconst c = chainView(m, tree(m, id, true), per, t => fold.includes(t));\n"
+              "console.log(JSON.stringify({heads: c.sections.map(x => [x.title, x.collapsed, x.count]), active: [...Array(60).keys()].map(i => c.activeFor(i)), sections: c.sections.map(x => [x.num, x.title]), edges: c.edges.length, nodes: c.nodes.map(n => ({sec: n.sec, label: n.label, sub: n.sub, kind: n.kind, fn: n.fn, file: n.file, line: n.line, acts: n.nActs, inner: n.inner.map(x => x.label), y: n.y, parent: n.parent}))}));" % json.dumps((SRC / "testgraph.js").as_uri()))
+        out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([d, tid, per, list(fold)])], capture_output=True, text=True, timeout=60)
         assert out.returncode == 0, out.stderr
         return json.loads(out.stdout)
 
@@ -513,6 +515,23 @@ class StepsChain(unittest.TestCase):
         files["tests/test_w.py"] = "from pages import open_menu, save, login\nfrom playwright.sync_api import Page\ndef test_w(page: Page):\n" + body
         c = self.chain(files, "tests/test_w.py::test_w")
         self.assertEqual(len({n["y"] for n in c["nodes"] if n["sec"] == 0}), 2)  # four steps, three per row
+
+    def test_the_test_starts_where_the_work_with_the_product_starts(self):
+        files = {"pages.py": self.PAGES, "db.py": "import oracledb\ndef connect_db():\n    return oracledb.connect('x')\n",
+                 "tests/test_s.py": "from pages import open_menu\nfrom db import connect_db\nfrom playwright.sync_api import Page\ndef test_s(page: Page):\n    connect_db()\n    open_menu(page)\n"}
+        c = self.chain(files, "tests/test_s.py::test_s")
+        self.assertEqual([n["label"] for n in c["nodes"] if n["sec"] == 0], ["Click «menu»"])
+        self.assertIn("Before the test", [h[0] for h in c["heads"]])
+        setup = [n["label"] for n in c["nodes"] if n["sec"] != 0 and n["kind"] != "pre"]
+        self.assertIn("Sign in / connect", setup)
+
+    def test_a_folded_group_hides_its_nodes_and_the_play_stops_on_its_heading(self):
+        c = self.chain(self.FILES, "tests/test_p.py::test_p", fold=["Test"])
+        self.assertEqual([n for n in c["nodes"] if n["sec"] == 0], [])
+        self.assertEqual(c["heads"][0], ["Test", True, 3])
+        self.assertIn("sec0", c["active"])
+        c2 = self.chain(self.FILES, "tests/test_p.py::test_p")
+        self.assertNotIn("sec0", c2["active"])
 
     def test_a_prestart_goes_into_the_setup_group(self):
         c = self.chain(PRESTART, "tests/ui/test_b.py::test_b2")

@@ -39,9 +39,10 @@ export function TestRunView() {
     const ro = new ResizeObserver(f); ro.observe(el); return () => ro.disconnect();
   }, [map, mode]);
   const t = useMemo(() => (map && sel ? tree(map, sel, mode !== 'graph') : null), [map, sel, mode]);
-  const [cw, setCw] = useState(800);
-  const ch = useMemo(() => (t && t.nodes.length ? chainView(map, t, Math.floor((cw - 24) / SIZE.COLW)) : null), [t, map, cw]);
-  const [cn, setCn] = useState(null);
+  const [cw, setCw] = useState(800), [cn, setCn] = useState(null), [tog, setTog] = useState({});
+  const isCol = title => (tog[sel + '|' + title] ?? title !== 'Test'); // the setup is folded: the test starts where the work with the product starts
+  const ch = useMemo(() => (t && t.nodes.length ? chainView(map, t, Math.floor((cw - 24) / SIZE.COLW), isCol) : null), [t, map, cw, tog, sel]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fold = (title, v) => setTog(o => ({ ...o, [sel + '|' + title]: v ?? !isCol(title) }));
   const noCases = !!map && !map.tests.some(x => roleOf(x, roles) === 'case');
   const keep = x => showSelf || noCases || roleOf(x, roles) === 'case';
   const groups = useMemo(() => (map ? groupTests(map.tests, q, keep) : []), [map, q, roles, showSelf]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -50,11 +51,11 @@ export function TestRunView() {
   const test = map?.tests.find(x => x.id === sel);
 
   const stop = () => { run.current++; setPlaying(false); };
-  const walk = async (id, my) => {
+  const walk = async (id, my, from = 0) => {
     const tr = tree(map, id, modeRef.current !== 'graph'), quick = modeRef.current !== 'graph';
-    setSel(id); setNode(null); setSide('steps'); setCur(-1);
+    setSel(id); setNode(null); setSide('steps'); setCur(from > 0 ? from - 1 : -1);
     await sleep(350 / speedRef.current);
-    for (let i = 0; i < tr.steps.length; i++) {
+    for (let i = from; i < tr.steps.length; i++) {
       if (run.current !== my) return false;
       if (quick && tr.steps[i].ret) continue; // the report views only move forward
       setCur(i);
@@ -66,6 +67,7 @@ export function TestRunView() {
     return true;
   };
   const playOne = async () => { if (!sel) return; const my = ++run.current; setPlaying(true); await walk(sel, my); if (run.current === my) setPlaying(false); };
+  const playFrom = async i => { if (!sel) return; const my = ++run.current; setPlaying(true); await walk(sel, my, i); if (run.current === my) setPlaying(false); };
   const playMany = async list => {
     const my = ++run.current; setPlaying(true); setDone({});
     for (const x of list) { if (run.current !== my) return; if (!(await walk(x.id, my))) return; }
@@ -140,6 +142,7 @@ export function TestRunView() {
               <div className="tr-bar">
                 <div><b>{test.name}</b><small className="muted"> {test.f}:{test.l}</small>{test.why && <small className="tr-why"> · {roleOf(test, roles) === 'self' ? 'program test' : 'product test'}: {test.why}</small>}</div>
                 <span style={{ flex: 1 }} />
+                {mode === 'steps' && ch && <><button className="ghost-btn" onClick={() => ch.sections.forEach(x => fold(x.title, true))}>Fold all</button><button className="ghost-btn" onClick={() => ch.sections.forEach(x => fold(x.title, false))}>Unfold all</button></>}
                 <div className="seg mini" title="Graph: every call as a node. Steps: only the actions of the test, one after another. List: the same steps as plain lines.">
                   <button className={mode === 'graph' ? 'on' : ''} onClick={() => setMode('graph')}>Graph</button>
                   <button className={mode === 'steps' ? 'on' : ''} onClick={() => setMode('steps')}>Steps</button>
@@ -165,9 +168,9 @@ export function TestRunView() {
                     const on = litEdges.has(e.key);
                     return <path key={e.key} className={'tr-edge' + (on ? ' on' : '')} d={chainMode && b.y > a.y ? `M${a.x + SIZE.NW / 2},${a.y + SIZE.NH} C${a.x + SIZE.NW / 2},${a.y + SIZE.NH + 34} ${b.x + SIZE.NW / 2},${b.y - 34} ${b.x + SIZE.NW / 2},${b.y}` : x2 > x1 ? `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}` : `M${x1},${y1} C${x1 + 60},${y1 - 40} ${x2 - 60},${y2 - 40} ${x2},${y2}`} />;
                   })}
-                  {chainMode && ch.sections.map(sc => <text key={sc.num} x="20" y={sc.y} className="tr-sec"><tspan>{sc.num}. {sc.title}</tspan>{sc.sub && <tspan className="tr-sec2" dx="12">{sc.sub}</tspan>}</text>)}
+                  {chainMode && ch.sections.map(sc => <text key={sc.num} x="20" y={sc.y} className={'tr-sec' + (sc.id === nowId ? ' now' : '')} onClick={() => fold(sc.title)}><tspan className="tr-chev">{sc.collapsed ? '▸' : '▾'} </tspan><tspan>{sc.num}. {sc.title}</tspan>{sc.collapsed ? <tspan className="tr-sec2" dx="12">{sc.count} step{sc.count === 1 ? '' : 's'} · click to unfold</tspan> : sc.sub && <tspan className="tr-sec2" dx="12">{sc.sub}</tspan>}</text>)}
                   {view.nodes.map(n => chainMode ? (
-                    <g key={n.id} className={'tr-node ' + (n.kind === 'cfg' ? 'pre' : n.kind) + (lit.has(n.id) ? ' lit' : '') + (n.id === nowId ? ' now' : '') + (cn && cn.id === n.id ? ' pick' : '')} transform={`translate(${n.x},${n.y})`} onClick={() => { setCn(n); setSide('node'); }}>
+                    <g key={n.id} className={'tr-node ' + (n.kind === 'cfg' ? 'pre' : n.kind) + (lit.has(n.id) ? ' lit' : '') + (n.id === nowId ? ' now' : '') + (cn && cn.id === n.id ? ' pick' : '')} transform={`translate(${n.x},${n.y})`} onClick={() => { setCn(n); setSide('node'); }} onDoubleClick={() => { stop(); playFrom(n.i); }}>
                       <title>{`${n.label}\n${n.kind === 'cfg' ? n.sub : (n.file || '') + (n.line ? ':' + n.line : '') + ' · ' + n.fn}`}</title>
                       <rect width={SIZE.NW} height={SIZE.NH} rx="9" style={{ '--lc': n.kind === 'act' ? '#3fb950' : n.kind === 'pre' || n.kind === 'cfg' ? '#e3b341' : '#58a6ff' }} />
                       <text x="10" y="16" className="t1">{n.label.length > 33 ? n.label.slice(0, 32) + '…' : n.label}</text>
@@ -199,7 +202,7 @@ export function TestRunView() {
             </div>
             <div className="tr-sidebody" ref={logRef}>
               {side === 'steps' && t && <Steps t={t} map={map} cur={cur} onJump={i => { stop(); setCur(i); }} />}
-              {side === 'node' && chainMode && cn && <ChainDetail r={cn} onOpen={openCode} />}
+              {side === 'node' && chainMode && cn && <ChainDetail r={cn} onOpen={openCode} onPlay={i => { stop(); playFrom(i); }} />}
               {side === 'node' && !chainMode && node && (node === PRE ? <PrestartDetail map={map} t={t} onOpen={openCode} /> : <Detail map={map} id={node} onOpen={openCode} />)}
               {side === 'cov' && <Coverage map={map} onOpen={openCode} />}
             </div>
@@ -227,10 +230,11 @@ function SimpleList({ rows, cur, onJump, onOpen }) {
   );
 }
 
-function ChainDetail({ r, onOpen }) {
+function ChainDetail({ r, onOpen, onPlay }) {
   return (
     <div className="tr-detail">
       <h4>{r.label || labelOf(r)}</h4>
+      {typeof r.i === 'number' && r.i >= 0 && <button className="ghost-btn" onClick={() => onPlay(r.i)} title="Continue the test from this step: the steps before it are shown as done">▶ Play from here</button>}
       {r.kind === 'cfg'
         ? <>
           <p className="muted small">The plumbing around the test: reading data, logging, helper calls. It is not something the test does in the system, so it is kept out of the chain.</p>

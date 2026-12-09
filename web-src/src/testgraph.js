@@ -220,7 +220,7 @@ export const labelOf = r => [r.verb, quote(r.arg), r.rest].filter(Boolean).join(
 // "Open → Fill ×2 → Click": what a step does, in one line
 const gist = acts => { const out = []; for (const r of acts) { const w = r.verb.split(' ')[0]; const l = out[out.length - 1]; if (l && l[0] === w) l[1]++; else out.push([w, 1]); } return out.map(([w, c]) => w + (c > 1 ? ' ×' + c : '')).join(' → '); };
 const LIMIT = 6; // a step with more actions than this is opened up into its own substeps
-export function chainView(map, t, per = 3) {
+export function chainView(map, t, per = 3, isCollapsed = () => false) {
   const PER = Math.max(1, per | 0), HEAD = 30, GAP = 22;
   const rows = script(map, t);
   const pre = rows.find(r => r.kind === 'pre');
@@ -240,7 +240,7 @@ export function chainView(map, t, per = 3) {
   const mk = (n, into, parent) => {
     const a = acts(n), r = n.r, inner = flat(n);
     const one = a.length === 1 ? a[0].r : null;
-    const node = { ...r, id: 'c' + r.i, hi: n.hi, nActs: a.length, parent,
+    const node = { ...r, id: 'c' + r.i, hi: n.hi, nActs: a.length, prod: a.filter(x => !/^Sign in/.test(x.r.verb)).length, parent,
       label: one ? labelOf(one) : labelOf(r),
       sub: one && one.fn !== r.fn ? nice(r.fn) + ' · ' + nice(one.fn) : a.length > 1 ? gist(a.map(x => x.r)) : nice(r.fn),
       inner: inner.map(x => ({ ...x.r, label: labelOf(x.r), level: x.r.depth - r.depth })) };
@@ -256,25 +256,33 @@ export function chainView(map, t, per = 3) {
     mk(n, test, parent);
   };
   root.kids.forEach(k => place(k, ''));
+  const first = test.findIndex(n => n.prod > 0); // the test starts where the work with the product starts; what comes before (connections, preparation) is setup
+  if (first > 0) setup.push(...test.splice(0, first));
   const secs = [
     { title: 'Test', sub: (t.nodes.find(n => n.sym && n.sym.k === 'test') || { sym: null }).sym ? short(t.nodes.find(n => n.sym && n.sym.k === 'test').sym) : '', nodes: test },
     { title: 'Before the test', sub: 'setup and fixtures', nodes: [...(pre ? [{ ...pre, id: 'c' + pre.i, hi: pre.i, label: pre.verb, sub: pre.text, inner: [] }] : []), ...setup] },
     { title: 'Helpers', sub: 'reading data, logging, calculations: nothing is done in the system', nodes: helpers },
   ].filter(x => x.nodes.length);
-  const nodes = [], edges = [], heads = []; let y = 20, wide = 1;
+  const nodes = [], edges = [], heads = [], all = [], pos = new Map(); let y = 20, wide = 1;
   secs.forEach((sc, si) => {
-    heads.push({ num: si + 1, title: sc.title, sub: sc.sub, y: y + 12 });
+    const col = isCollapsed(sc.title), id = 'sec' + si;
+    heads.push({ num: si + 1, id, title: sc.title, sub: sc.sub, y: y + 12, collapsed: col, count: sc.nodes.length });
+    pos.set(id, { id, x: 20, y: y - 4 });
     y += HEAD;
+    const placed = [];
     sc.nodes.forEach((n, k) => {
-      const node = { ...n, x: 20 + (k % PER) * COLW, y: y + Math.floor(k / PER) * (ROWH + 30), sec: si };
-      nodes.push(node);
-      if (k > 0) edges.push({ key: nodes[nodes.length - 2].id + '>' + n.id, from: nodes[nodes.length - 2].id, to: n.id });
+      const node = { ...n, x: 20 + (k % PER) * COLW, y: y + Math.floor(k / PER) * (ROWH + 30), sec: si, secId: id, hidden: col };
+      all.push(node);
+      if (col) return;
+      nodes.push(node); placed.push(node);
+      if (k > 0) edges.push({ key: placed[placed.length - 2].id + '>' + n.id, from: placed[placed.length - 2].id, to: n.id });
     });
-    wide = Math.max(wide, Math.min(sc.nodes.length, PER));
-    y += Math.ceil(sc.nodes.length / PER) * (ROWH + 30) + GAP;
+    if (!col) { wide = Math.max(wide, Math.min(sc.nodes.length, PER)); y += Math.ceil(sc.nodes.length / PER) * (ROWH + 30); }
+    y += GAP;
   });
-  const byI = [...nodes].sort((a, b) => a.i - b.i);
-  return { nodes, sections: heads, pos: new Map(nodes.map(n => [n.id, n])), edges, width: 40 + wide * COLW, height: y + 10,
+  nodes.forEach(n => pos.set(n.id, n));
+  const byI = [...all].sort((a, b) => a.i - b.i);
+  return { nodes, sections: heads, pos, edges, width: 40 + wide * COLW, height: y + 10,
     // the step being played -> the node it happens in (or the next one)
-    activeFor: cur => { const n = byI.find(x => x.i <= cur && cur <= x.hi) || byI.find(x => x.i >= cur); return n ? n.id : byI.length ? byI[byI.length - 1].id : null; } };
+    activeFor: cur => { const n = byI.find(x => x.i <= cur && cur <= x.hi) || byI.find(x => x.i >= cur) || byI[byI.length - 1]; return n ? (n.hidden ? n.secId : n.id) : null; } };
 }

@@ -418,3 +418,7 @@ button:active:not(:disabled) { transform: scale(.96); }
 
 .truns .tr-in { font-size: 12.5px; padding: 2px 0; overflow-wrap: anywhere; }
 .truns .tr-in.dim { opacity: .5; }
+
+.truns .tr-sec { cursor: pointer; }
+.truns .tr-sec.now { fill: #7ee787; }
+.truns .tr-chev { fill: #6e7f99; }
