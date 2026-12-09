@@ -23,6 +23,7 @@ export function TestRunView() {
   const setRole = (f, r) => setRoles(o => { const n = { ...o, [f]: r }; try { localStorage.setItem(rkey, JSON.stringify(n)); } catch { /* no storage */ } return n; });
   const modeRef = useRef('graph');
   modeRef.current = mode;
+  useEffect(() => { setDrill([]); setCn(null); }, [sel]);
   const run = useRef(0), speedRef = useRef(1), logRef = useRef(null), canvasRef = useRef(null);
   speedRef.current = speed;
   useEffect(() => { if (!map) C.loadTestmap(); }, [map]);
@@ -46,9 +47,10 @@ export function TestRunView() {
     const ro = new ResizeObserver(f); ro.observe(el); return () => ro.disconnect();
   }, [map, mode]);
   const t = useMemo(() => (map && sel ? tree(map, sel, mode !== 'graph') : null), [map, sel, mode]);
-  const [cw, setCw] = useState(800), [cn, setCn] = useState(null), [tog, setTog] = useState({});
-  const isCol = title => (tog[sel + '|' + title] ?? title !== 'Test'); // the setup is folded: the test starts where the work with the product starts
-  const ch = useMemo(() => (t && t.nodes.length ? chainView(map, t, Math.floor((cw - 24) / SIZE.COLW), isCol) : null), [t, map, cw, tog, sel]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [cw, setCw] = useState(800), [cn, setCn] = useState(null), [tog, setTog] = useState({}), [drill, setDrill] = useState([]);
+  const scope = drill.length ? drill[drill.length - 1].i : null;
+  const isCol = title => (tog[sel + '|' + title] ?? (title === 'Before the test' || title === 'Helpers')); // the setup is folded: the test starts where the work with the product starts
+  const ch = useMemo(() => (t && t.nodes.length ? chainView(map, t, Math.floor((cw - 24) / SIZE.COLW), isCol, scope) : null), [t, map, cw, tog, sel, drill]); // eslint-disable-line react-hooks/exhaustive-deps
   const fold = (title, v) => setTog(o => ({ ...o, [sel + '|' + title]: v ?? !isCol(title) }));
   const noCases = !!map && !map.tests.some(x => roleOf(x, roles) === 'case');
   const keep = x => showSelf || noCases || roleOf(x, roles) === 'case';
@@ -157,7 +159,15 @@ export function TestRunView() {
                 </div>
                 <label className="small muted">Speed <select value={speed} onChange={e => setSpeed(+e.target.value)}><option value={0.5}>0.5×</option><option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option></select></label>
                 <button className="ghost-btn" onClick={() => openCode(test.f)}>Open in Code</button>
+                {chainMode && cn && cn.i >= 0 && <button className="ghost-btn" onClick={() => { stop(); playFrom(cn.i); }} title="Run the test from the selected step">▶ From selected step</button>}
                 <button className="primary-btn" onClick={() => (playing ? stop() : playOne())}><Ico n={playing ? 'stop' : 'play'} size={13} /> {playing ? 'Stop' : 'Play this test'}</button>
+              </div>
+            )}
+            {chainMode && drill.length > 0 && (
+              <div className="tr-crumbs">
+                <button className="ghost-btn" onClick={() => { stop(); setDrill(d => d.slice(0, -1)); setCn(null); }}>← Up</button>
+                <a onClick={() => { stop(); setDrill([]); setCn(null); }}>Test</a>
+                {drill.map((d, k) => <span key={d.i}> › {k === drill.length - 1 ? <b>{d.label}</b> : <a onClick={() => { stop(); setDrill(x => x.slice(0, k + 1)); setCn(null); }}>{d.label}</a>}</span>)}
               </div>
             )}
             {(mode === 'simple') && t && (
@@ -167,7 +177,7 @@ export function TestRunView() {
               </div>
             )}
             <div className="tr-canvas" ref={canvasRef} style={mode === 'simple' ? { display: 'none' } : undefined}>
-              {view && view.nodes.length > 0 && (
+              {view && (chainMode ? view.sections.length > 0 : view.nodes.length > 0) && (
                 <svg width={Math.max(view.width, 600)} height={Math.max(view.height, 120)}>
                   {view.edges.map(e => {
                     const a = view.pos.get(e.from), b = view.pos.get(e.to); if (!a || !b) return null;
@@ -177,11 +187,13 @@ export function TestRunView() {
                   })}
                   {chainMode && ch.sections.map(sc => <text key={sc.num} x="20" y={sc.y} className={'tr-sec' + (sc.id === nowId ? ' now' : '')} onClick={() => fold(sc.title)}><tspan className="tr-chev">{sc.collapsed ? '▸' : '▾'} </tspan><tspan>{sc.num}. {sc.title}</tspan>{sc.collapsed ? <tspan className="tr-sec2" dx="12">{sc.count} step{sc.count === 1 ? '' : 's'} · click to unfold</tspan> : sc.sub && <tspan className="tr-sec2" dx="12">{sc.sub}</tspan>}</text>)}
                   {view.nodes.map(n => chainMode ? (
-                    <g key={n.id} className={'tr-node ' + (n.kind === 'cfg' ? 'pre' : n.kind) + (lit.has(n.id) ? ' lit' : '') + (n.id === nowId ? ' now' : '') + (cn && cn.id === n.id ? ' pick' : '')} transform={`translate(${n.x},${n.y})`} onClick={() => { setCn(n); setSide('node'); }} onDoubleClick={() => { stop(); playFrom(n.i); }}>
+                    <g key={n.id} className={'tr-node ' + (n.kind === 'cfg' ? 'pre' : n.kind) + (lit.has(n.id) ? ' lit' : '') + (n.id === nowId ? ' now' : '') + (cn && cn.id === n.id ? ' pick' : '')} transform={`translate(${n.x},${n.y})`} onClick={() => { setCn(n); setSide('node'); }} onDoubleClick={() => { if (n.drill) { stop(); setDrill(d => [...d, { i: n.i, label: n.label }]); setCn(null); } }}>
                       <title>{`${n.label}\n${n.kind === 'cfg' ? n.sub : (n.file || '') + (n.line ? ':' + n.line : '') + ' · ' + n.fn}`}</title>
                       <rect width={SIZE.NW} height={SIZE.NH} rx="9" style={{ '--lc': n.kind === 'act' ? '#3fb950' : n.kind === 'pre' || n.kind === 'cfg' ? '#e3b341' : '#58a6ff' }} />
-                      <text x="10" y="16" className="t1">{n.label.length > 33 ? n.label.slice(0, 32) + '…' : n.label}</text>
-                      <text x="10" y="30" className="t2">{(n.sub || '').slice(0, 40)}</text>
+                      <text x="10" y="16" className="t1">{n.label.length > 27 ? n.label.slice(0, 26) + '…' : n.label}</text>
+                      <text x="10" y="30" className="t2">{(n.sub || '').slice(0, 34)}</text>
+                      {n.i >= 0 && <g className="go" transform={`translate(${SIZE.NW - 22},${n.drill ? 3 : 10})`} onClick={e => { e.stopPropagation(); stop(); playFrom(n.i); }}><title>Run the test from this step</title><circle r="8" cx="8" cy="8" /><path d="M6,4.5 L12,8 L6,11.5 Z" /></g>}
+                      {n.drill && <g className="go" transform={`translate(${SIZE.NW - 22},${19})`} onClick={e => { e.stopPropagation(); stop(); setDrill(d => [...d, { i: n.i, label: n.label }]); setCn(null); }}><title>Open this step: see its substeps as nodes</title><circle r="8" cx="8" cy="8" /><path d="M4.5,6 L8,10 L11.5,6" className="chev" /></g>}
                     </g>
                   ) : (
                     <g key={n.id} className={'tr-node' + (n.sym.k === 'pre' ? ' pre' : '') + (lit.has(n.id) || (!chainMode && n.id === sel) ? ' lit' : '') + (chainMode ? ' ' + n.kind : '') + (n.id === nowId ? ' now' : '') + (node === n.id ? ' pick' : '')} transform={`translate(${n.x},${n.y})`}
@@ -209,7 +221,7 @@ export function TestRunView() {
             </div>
             <div className="tr-sidebody" ref={logRef}>
               {side === 'steps' && t && <Steps t={t} map={map} cur={cur} onJump={i => { stop(); setCur(i); }} />}
-              {side === 'node' && chainMode && cn && <ChainDetail r={cn} onOpen={openCode} onPlay={i => { stop(); playFrom(i); }} />}
+              {side === 'node' && chainMode && cn && <ChainDetail r={cn} onOpen={openCode} onPlay={i => { stop(); playFrom(i); }} onDrill={n => { stop(); setDrill(d => [...d, { i: n.i, label: n.label }]); setCn(null); }} />}
               {side === 'node' && !chainMode && node && (node === PRE ? <PrestartDetail map={map} t={t} onOpen={openCode} /> : <Detail map={map} id={node} onOpen={openCode} />)}
               {side === 'cov' && <Coverage map={map} onOpen={openCode} />}
             </div>
@@ -237,11 +249,12 @@ function SimpleList({ rows, cur, onJump, onOpen }) {
   );
 }
 
-function ChainDetail({ r, onOpen, onPlay }) {
+function ChainDetail({ r, onOpen, onPlay, onDrill }) {
   return (
     <div className="tr-detail">
       <h4>{r.label || labelOf(r)}</h4>
-      {typeof r.i === 'number' && r.i >= 0 && <button className="ghost-btn" onClick={() => onPlay(r.i)} title="Continue the test from this step: the steps before it are shown as done">▶ Play from here</button>}
+      {typeof r.i === 'number' && r.i >= 0 && <button className="ghost-btn" onClick={() => onPlay(r.i)} title="Run the test from this step: the steps before it are shown as done">▶ Run from here</button>}
+      {r.drill && <button className="ghost-btn" onClick={() => onDrill(r)} title="See the substeps of this step as nodes">⤵ Open inside</button>}
       {r.kind === 'cfg'
         ? <>
           <p className="muted small">The plumbing around the test: reading data, logging, helper calls. It is not something the test does in the system, so it is kept out of the chain.</p>

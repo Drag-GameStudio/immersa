@@ -168,6 +168,8 @@ class Roles(unittest.TestCase):
         self.assertIn("chainView(map, t", jsx)
         self.assertIn("ChainDetail", jsx)
         self.assertIn("playFrom", jsx)
+        self.assertIn("view.sections.length > 0", jsx)  # everything folded still draws the headings
+        self.assertIn("Open inside", jsx)
         self.assertIn("Fold all", jsx)
         self.assertIn("const [showSelf, setShowSelf] = useState(false)", jsx)
 
@@ -463,11 +465,11 @@ class SimpleView(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class StepsChain(unittest.TestCase):
-    def chain(self, files, tid, per=3, fold=()):
+    def chain(self, files, tid, per=3, fold=(), scope=None):
         d = T.analyze(mk(files))
-        js = ("import {tree, chainView} from %s;\nconst [m, id, per, fold] = JSON.parse(process.argv[1]);\nconst c = chainView(m, tree(m, id, true), per, t => fold.includes(t));\n"
-              "console.log(JSON.stringify({heads: c.sections.map(x => [x.title, x.collapsed, x.count]), active: [...Array(60).keys()].map(i => c.activeFor(i)), sections: c.sections.map(x => [x.num, x.title]), edges: c.edges.length, nodes: c.nodes.map(n => ({sec: n.sec, label: n.label, sub: n.sub, kind: n.kind, fn: n.fn, file: n.file, line: n.line, acts: n.nActs, inner: n.inner.map(x => x.label), y: n.y, parent: n.parent}))}));" % json.dumps((SRC / "testgraph.js").as_uri()))
-        out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([d, tid, per, list(fold)])], capture_output=True, text=True, timeout=60)
+        js = ("import {tree, chainView} from %s;\nconst [m, id, per, fold, scope] = JSON.parse(process.argv[1]);\nconst c = chainView(m, tree(m, id, true), per, t => fold.includes(t), scope);\n"
+              "console.log(JSON.stringify({heads: c.sections.map(x => [x.title, x.collapsed, x.count]), active: [...Array(60).keys()].map(i => c.activeFor(i)), sections: c.sections.map(x => [x.num, x.title]), edges: c.edges.length, nodes: c.nodes.map(n => ({i: n.i, drill: n.drill, sec: n.sec, label: n.label, sub: n.sub, kind: n.kind, fn: n.fn, file: n.file, line: n.line, acts: n.nActs, inner: n.inner.map(x => x.label), y: n.y, parent: n.parent}))}));" % json.dumps((SRC / "testgraph.js").as_uri()))
+        out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([d, tid, per, list(fold), scope])], capture_output=True, text=True, timeout=60)
         assert out.returncode == 0, out.stderr
         return json.loads(out.stdout)
 
@@ -538,6 +540,19 @@ class StepsChain(unittest.TestCase):
         self.assertIn("sec0", c["active"])
         c2 = self.chain(self.FILES, "tests/test_p.py::test_p")
         self.assertNotIn("sec0", c2["active"])
+
+    def test_a_big_block_can_be_opened_and_its_substeps_become_the_nodes(self):
+        c = self.chain(self.FILES, "tests/test_p.py::test_p")
+        login = next(n for n in c["nodes"] if n["label"] == "Login")
+        self.assertTrue(login["drill"])
+        self.assertFalse(next(n for n in c["nodes"] if n["label"].startswith("Open page «/done»"))["drill"])
+        inside = self.chain(self.FILES, "tests/test_p.py::test_p", scope=login["i"])
+        self.assertEqual(inside["sections"], [[1, "Inside «Login»"]])
+        self.assertEqual([n["label"] for n in inside["nodes"]], ["Open page «/login» in browser", "Fill field «User» with «ann»", "Click button «Submit»"])
+        self.assertEqual(inside["active"][0], None)  # a step outside the opened block does not light a node
+        deeper = self.chain(self.FILES, "tests/test_p.py::test_p", scope=next(n for n in c["nodes"] if n["label"] == "Create")["i"])
+        self.assertEqual([n["label"] for n in deeper["nodes"]], ["Click «menu»", "Save"])
+        self.assertEqual([n["drill"] for n in deeper["nodes"]], [False, True])  # and "Save" can be opened again
 
     def test_a_prestart_goes_into_the_setup_group(self):
         c = self.chain(PRESTART, "tests/ui/test_b.py::test_b2")

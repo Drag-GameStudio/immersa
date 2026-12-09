@@ -220,7 +220,7 @@ export const labelOf = r => [r.verb, quote(r.arg), r.rest].filter(Boolean).join(
 // "Open → Fill ×2 → Click": what a step does, in one line
 const gist = acts => { const out = []; for (const r of acts) { const w = r.verb.split(' ')[0]; const l = out[out.length - 1]; if (l && l[0] === w) l[1]++; else out.push([w, 1]); } return out.map(([w, c]) => w + (c > 1 ? ' ×' + c : '')).join(' → '); };
 const LIMIT = 6; // a step with more actions than this is opened up into its own substeps
-export function chainView(map, t, per = 3, isCollapsed = () => false) {
+export function chainView(map, t, per = 3, isCollapsed = () => false, scope = null) {
   const PER = Math.max(1, per | 0), HEAD = 30, GAP = 22;
   const rows = script(map, t);
   const pre = rows.find(r => r.kind === 'pre');
@@ -240,12 +240,14 @@ export function chainView(map, t, per = 3, isCollapsed = () => false) {
   const mk = (n, into, parent) => {
     const a = acts(n), r = n.r, inner = flat(n);
     const one = a.length === 1 ? a[0].r : null;
-    const node = { ...r, id: 'c' + r.i, hi: n.hi, nActs: a.length, prod: a.filter(x => !/^Sign in/.test(x.r.verb)).length, parent,
+    const node = { ...r, id: 'c' + r.i, hi: n.hi, drill: inner.length > 1, nActs: a.length, prod: a.filter(x => !/^Sign in/.test(x.r.verb)).length, parent,
       label: one ? labelOf(one) : labelOf(r),
       sub: one && one.fn !== r.fn ? nice(r.fn) + ' · ' + nice(one.fn) : a.length > 1 ? gist(a.map(x => x.r)) : nice(r.fn),
       inner: inner.map(x => ({ ...x.r, label: labelOf(x.r), level: x.r.depth - r.depth })) };
     into.push(node);
   };
+  let top = root, scopeInfo = null; // drilled into a big block: its own substeps become the nodes
+  if (scope != null) { const f = flat(root).find(n => n.r.i === scope); if (f) { top = f; scopeInfo = { lo: f.r.i, hi: f.hi, label: f.r.kind === 'act' ? labelOf(f.r) : (acts(f).length === 1 ? labelOf(acts(f)[0].r) : labelOf(f.r)), sub: `${f.r.file || ''}${f.r.line ? ':' + f.r.line : ''} · ${f.r.fn}` }; } }
   const test = [], setup = [], helpers = [];
   const place = (n, parent) => {
     const a = acts(n).length;
@@ -255,12 +257,12 @@ export function chainView(map, t, per = 3, isCollapsed = () => false) {
     if (n.kids.length && a > LIMIT) { n.kids.forEach(k => place(k, nice(n.r.fn))); return; } // too much inside for one node
     mk(n, test, parent);
   };
-  root.kids.forEach(k => place(k, ''));
+  top.kids.forEach(k => place(k, ''));
   const first = test.findIndex(n => n.prod > 0); // the test starts where the work with the product starts; what comes before (connections, preparation) is setup
-  if (first > 0) setup.push(...test.splice(0, first));
+  if (first > 0 && !scopeInfo) setup.push(...test.splice(0, first));
   const secs = [
-    { title: 'Test', sub: (t.nodes.find(n => n.sym && n.sym.k === 'test') || { sym: null }).sym ? short(t.nodes.find(n => n.sym && n.sym.k === 'test').sym) : '', nodes: test },
-    { title: 'Before the test', sub: 'setup and fixtures', nodes: [...(pre ? [{ ...pre, id: 'c' + pre.i, hi: pre.i, label: pre.verb, sub: pre.text, inner: [] }] : []), ...setup] },
+    { title: scopeInfo ? 'Inside «' + scopeInfo.label + '»' : 'Test', sub: scopeInfo ? scopeInfo.sub : (t.nodes.find(n => n.sym && n.sym.k === 'test') || { sym: null }).sym ? short(t.nodes.find(n => n.sym && n.sym.k === 'test').sym) : '', nodes: test },
+    { title: 'Before the test', sub: 'setup and fixtures', nodes: scopeInfo ? [] : [...(pre ? [{ ...pre, id: 'c' + pre.i, hi: pre.i, label: pre.verb, sub: pre.text, inner: [] }] : []), ...setup] },
     { title: 'Helpers', sub: 'reading data, logging, calculations: nothing is done in the system', nodes: helpers },
   ].filter(x => x.nodes.length);
   const nodes = [], edges = [], heads = [], all = [], pos = new Map(); let y = 20, wide = 1;
@@ -284,5 +286,6 @@ export function chainView(map, t, per = 3, isCollapsed = () => false) {
   const byI = [...all].sort((a, b) => a.i - b.i);
   return { nodes, sections: heads, pos, edges, width: 40 + wide * COLW, height: y + 10,
     // the step being played -> the node it happens in (or the next one)
-    activeFor: cur => { const n = byI.find(x => x.i <= cur && cur <= x.hi) || byI.find(x => x.i >= cur) || byI[byI.length - 1]; return n ? (n.hidden ? n.secId : n.id) : null; } };
+    scope: scopeInfo,
+    activeFor: cur => { if (scopeInfo && (cur < scopeInfo.lo || cur > scopeInfo.hi)) return null; const n = byI.find(x => x.i <= cur && cur <= x.hi) || byI.find(x => x.i >= cur) || byI[byI.length - 1]; return n ? (n.hidden ? n.secId : n.id) : null; } };
 }

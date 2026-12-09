@@ -422,3 +422,12 @@ button:active:not(:disabled) { transform: scale(.96); }
 .truns .tr-sec { cursor: pointer; }
 .truns .tr-sec.now { fill: #7ee787; }
 .truns .tr-chev { fill: #6e7f99; }
+
+.truns .tr-node .go { opacity: 0; cursor: pointer; transition: opacity .15s; }
+.truns .tr-node:hover .go, .truns .tr-node.pick .go { opacity: 1; }
+.truns .tr-node .go circle { fill: #1b2b44; stroke: #3b5a8a; }
+.truns .tr-node .go:hover circle { fill: #2a4a7a; }
+.truns .tr-node .go path { fill: #9fc3ff; }
+.truns .tr-node .go path.chev { fill: none; stroke: #9fc3ff; stroke-width: 1.6; }
+.truns .tr-crumbs { display: flex; gap: 6px; align-items: center; font-size: 13px; padding: 0 2px; }
+.truns .tr-crumbs a { color: #8fb4ff; cursor: pointer; }
