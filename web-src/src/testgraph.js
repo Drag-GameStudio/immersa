@@ -240,7 +240,7 @@ export function chainView(map, t, per = 3, isCollapsed = () => false, scope = nu
   const mk = (n, into, parent) => {
     const a = acts(n), r = n.r, inner = flat(n);
     const one = a.length === 1 ? a[0].r : null;
-    const node = { ...r, id: 'c' + r.i, hi: n.hi, drill: inner.filter(x => x.r.kind === 'act' && x.r.known).length > 1, nActs: a.length, prod: a.filter(x => !/^Sign in/.test(x.r.verb)).length, parent,
+    const node = { ...r, id: 'c' + r.i, hi: n.hi, drill: inner.length > 0, nActs: a.length, prod: a.filter(x => !/^Sign in/.test(x.r.verb)).length, parent,
       label: one ? labelOf(one) : labelOf(r),
       sub: one && one.fn !== r.fn ? nice(r.fn) + ' · ' + nice(one.fn) : a.length > 1 ? gist(a.map(x => x.r)) : nice(r.fn),
       inner: inner.filter(x => x.r.kind === 'act' && x.r.known).map(x => ({ ...x.r, label: labelOf(x.r), level: x.r.depth - r.depth })) };
