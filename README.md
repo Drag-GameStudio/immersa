@@ -126,6 +126,14 @@ Keep the window open. If Immersa is not installed yet, it runs the installer fir
 - **Headset:** `http://<PC IP>:8080` plus the PIN shown in the window. Do this once in the headset browser: `chrome://flags` → "Insecure origins treated as secure" → add this address → Enabled.
 - **Restart without closing the window:** create `data/restart.request` containing service names (for example `agent gateway`) or `all`.
 
+### Any code, not only web apps
+
+Immersa works on any code: a web app, a bot, a script, a command-line tool, a library, a worker, an ML project, a desktop app or a game. Each project has a **kind** (the chip in the top bar). It is guessed from the folder (`shared/kinds.py`), the AI confirms it when it builds the architecture, and you can change it by hand; a hand-picked kind is never overwritten.
+
+- Every kind gets **Architecture** (the real parts by role: entry points, core logic, modules, data, external services, config, output), **Logic** (how the parts call each other) and **Code** (files and imports, for most languages).
+- The parts that only make sense for a web app (DevOps, Servers, Optimize, the request map, hosting plans and load tests) are shown for web apps, and for projects whose kind is not known yet. A bot, a script or a library does not see them.
+- To check non-web code, ask Claude in the chat: it runs the program or its tests in your project folder and shows the result.
+
 The version is shown next to the logo. When a newer version is tagged on GitHub, an **Update available** button appears there and opens the release page.
 
 API docs of each service: `http://127.0.0.1:<port>/docs` (this PC only).

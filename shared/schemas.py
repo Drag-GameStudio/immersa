@@ -11,7 +11,9 @@ from pydantic import BaseModel, Field
 from .util import new_id
 
 CAT_LAYER = {"platform": 0, "frontend": 0, "assets": 0, "engine": 1, "auth": 1, "backend": 1, "ai": 2, "other": 2,
-             "database": 3, "hosting": 3, "tools": 3}
+             "database": 3, "hosting": 3, "tools": 3,
+             # roles of code that is not a web app (see shared/kinds.py): what starts it, what it is made of, what it touches, what it produces
+             "entry": 0, "core": 2, "module": 2, "data": 3, "external": 3, "config": 3, "output": 3}
 SETUP_IDS = ["min", "mid", "max"]
 SETUP_TITLES = {"min": "Free", "mid": "Standard", "max": "Scale"}
 SEVS = ["critical", "high", "medium", "low"]
@@ -102,7 +104,7 @@ def _nums(a: Any, n: int) -> list[float] | None:
 
 
 def empty_board() -> dict:
-    return {"title": "", "summary": "", "cards": [], "links": [], "setups": [], "endpoints": [], "warnings": [], "activeSetup": "mid"}
+    return {"title": "", "summary": "", "kind": "", "cards": [], "links": [], "setups": [], "endpoints": [], "warnings": [], "activeSetup": "mid"}
 
 
 def normalize_board(b: dict | None) -> dict:
@@ -176,7 +178,8 @@ def normalize_board(b: dict | None) -> dict:
         })
     warnings.sort(key=lambda w: SEVS.index(w["severity"]))
 
-    return {"title": str(b.get("title") or ""), "summary": str(b.get("summary") or ""), "cards": cards, "links": links,
+    from .kinds import valid as _valid_kind
+    return {"title": str(b.get("title") or ""), "summary": str(b.get("summary") or ""), "kind": _valid_kind(b.get("kind")), "cards": cards, "links": links,
             "setups": setups, "endpoints": endpoints, "warnings": warnings[:20],
             "activeSetup": b.get("activeSetup") if b.get("activeSetup") in SETUP_IDS else "mid"}
 
@@ -184,7 +187,7 @@ def normalize_board(b: dict | None) -> dict:
 def for_ai(b: dict) -> dict:
     """Архитектура без координат — для промптов и для .vrsb/architecture.json."""
     return {
-        "title": b.get("title", ""), "summary": b.get("summary", ""),
+        "title": b.get("title", ""), "summary": b.get("summary", ""), "kind": b.get("kind", ""),
         "cards": [{k: c[k] for k in ("id", "layer", "category", "name", "why", "alternatives")} for c in b.get("cards", [])],
         "links": b.get("links", []), "setups": b.get("setups", []), "endpoints": b.get("endpoints", []),
         "warnings": [{k: v for k, v in w.items() if k != "id"} for w in b.get("warnings", [])],

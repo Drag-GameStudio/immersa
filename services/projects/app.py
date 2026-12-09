@@ -18,6 +18,7 @@ from shared.client import publish
 from shared.config import DATA, HOME, IS_WIN, ROOT
 from shared.schemas import empty_board, merge_positions, normalize_board
 from shared.util import new_id, now_ms, slug
+from shared import kinds as KD
 from shared import projcache as PC
 import asyncio
 
@@ -284,7 +285,7 @@ def summary(p: dict) -> dict:
             "warnings": len(p["board"]["warnings"]), "missing": not Path(p["workDir"]).exists(), "workDir": p["workDir"],
             "summary": p["board"].get("summary", "")[:200], "readonly": bool(m.get("readonly")), "imported": bool(m.get("imported")),
             "modules": len((m.get("logic") or {}).get("modules") or []), "prices": [t.get("monthlyUsd") for t in tiers],
-            "categories": [c["category"] for c in p["board"]["cards"]][:14]}
+            "categories": [c["category"] for c in p["board"]["cards"]][:14], "kind": KD.valid(p["board"].get("kind"))}
 
 
 @app.get("/projects")
@@ -321,7 +322,7 @@ async def get_project(pid: str, chat: int = 300):
     wd = Path(p["workDir"])
     from .codemap import count_code
     return p | {"chat": chat_of(pid, chat), "workDirAbs": str(wd), "missing": not wd.exists(), "hasSpec": (wd / "SPEC.md").exists(),
-                "codeFiles": count_code(str(wd))}
+                "codeFiles": count_code(str(wd)), **{("kind" if k == "kind" else "kind" + k.capitalize()): v for k, v in (await asyncio.to_thread(KD.resolve, p["board"], wd)).items()}}
 
 
 class PatchIn(BaseModel):

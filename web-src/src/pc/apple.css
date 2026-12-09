@@ -704,3 +704,8 @@ html, body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent
 .pc button:focus { outline: none; }
 .pc button:focus-visible, .pc [role="tab"]:focus-visible, .pc a:focus-visible { outline: 2px solid rgba(10, 132, 255, .85); outline-offset: 2px; }
 #worldNav .wn[aria-selected="true"] { color: var(--text); }
+
+/* ---------- what kind of code this is ---------- */
+.kind-chip { appearance: none; -webkit-appearance: none; border: 1px solid var(--line, rgba(255,255,255,.14)); background: var(--fill); color: var(--text-2, var(--text)); border-radius: 99px; padding: 5px 12px; font: 500 12px var(--font); max-width: 200px; cursor: default; }
+.kind-chip:hover { color: var(--text); }
+.kind-chip:focus-visible { outline: 2px solid rgba(10, 132, 255, .85); outline-offset: 2px; }

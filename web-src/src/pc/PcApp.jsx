@@ -219,7 +219,7 @@ function ArchInspector({ fit }) {
           <div className="seg mini">
             <button className={tab === 'card' ? 'on' : ''} disabled={!selectedId} onClick={() => setTab('card')}>Component</button>
             <button className={tab === 'risks' ? 'on' : ''} onClick={() => setTab('risks')}>Risks</button>
-            <button className={tab === 'api' ? 'on' : ''} onClick={() => setTab('api')}>Requests</button>
+            {C.isWeb() && <button className={tab === 'api' ? 'on' : ''} onClick={() => setTab('api')}>Requests</button>}
           </div>
           <button className="ghost" onClick={close}>✕</button>
         </div>
@@ -311,6 +311,7 @@ function TopBar() {
       <WorldNav />
       <div id="grow" />
       {state.busy && <StopBtn />}
+      {state.project && state.world !== 'hub' && <KindChip />}
       {state.project && state.world !== 'hub' && <button className="proj-pill" onClick={() => C.setWorld('hub')} title="Switch project">{state.project.title}</button>}
       {state.project && <button className={'roundbtn' + (C.recording() ? ' rec' : '')} title="Talk to Claude" onClick={mic}>{stt ? <i className="lt-spin" /> : <Mic />}</button>}
       <ThemeBtn />
@@ -387,6 +388,20 @@ function Settings({ first }) {
         <button onClick={closeModal}>{first ? 'Later' : 'Cancel'}</button>
       </div>
     </>
+  );
+}
+
+// What this code is (web app, bot, script, library...). Guessed from the folder until the architecture says it; the person can correct it.
+function KindChip() {
+  useCoreEvents('project');
+  const p = state.project; if (!p) return null;
+  const k = p.kind || '';
+  const why = p.kindSource === 'guess' ? 'Guessed from the folder: ' + (p.kindReason || '') + '. Pick another if it is wrong.' : p.kindSource === 'board' ? 'What this code is. Web-only tabs (DevOps, Servers) are shown for web apps.' : 'Not known yet: it is set when the architecture is built.';
+  return (
+    <select className="kind-chip" value={k} title={why} onChange={e => C.setKind(e.target.value)} aria-label="Kind of project">
+      {!k && <option value="">Kind: not set</option>}
+      {Object.entries(C.KINDS).map(([id, t]) => <option key={id} value={id}>{t}</option>)}
+    </select>
   );
 }
 

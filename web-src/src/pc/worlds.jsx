@@ -23,7 +23,7 @@ const fail = toast => e => toast('Error', e.message, '#ff7b72');
 
 // ===================== навигация между мирами =====================
 export function WorldNav() {
-  useCoreEvents('world');
+  useCoreEvents('world', 'project');
   const ref = useRef(null);
   const [pill, setPill] = useState(null);
   useLayoutEffect(() => {
@@ -31,7 +31,7 @@ export function WorldNav() {
     if (el) setPill({ left: el.offsetLeft, width: el.offsetWidth });
   }, [state.world]);
   const usable = w => w.id === 'hub' || w.global || !!state.project;
-  const shown = C.WORLDS;
+  const shown = C.visibleWorlds();
   useEffect(() => { // Ctrl/Cmd + 1..7 switch the world, like the tabs of a native app
     const k = e => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || !/^[1-9]$/.test(e.key)) return;
@@ -50,7 +50,7 @@ export function WorldNav() {
   return (
     <div id="worldNav" ref={ref} role="tablist" aria-label="Sections" onKeyDown={arrows}>
       {pill && <div className="wn-pill" style={{ transform: `translateX(${pill.left}px)`, width: pill.width }} />}
-      {C.WORLDS.map(w => (
+      {shown.map(w => (
         <button key={w.id} data-w={w.id} className={'wn' + (state.world === w.id ? ' on' : '')} style={{ '--wc': w.color }} title={`${w.hint}  ·  Ctrl+${shown.indexOf(w) + 1}`} role="tab" aria-selected={state.world === w.id} tabIndex={state.world === w.id ? 0 : -1}
           onClick={() => C.setWorld(w.id)} disabled={w.id !== 'hub' && !w.global && !state.project}>
           <span className="wi"><Icon id={w.id} /></span><span className="wt">{w.title}</span>
@@ -91,7 +91,7 @@ export function BuildBar() {
   const steps = [
     ['arch', 'Architecture', p.board.cards.length > 0],
     ['logic', 'Logic', (m.logic?.modules || []).length > 0],
-    ['devops', 'DevOps', (m.devops?.tiers || []).length > 0],
+    ...(C.isWeb() ? [['devops', 'DevOps', (m.devops?.tiers || []).length > 0]] : []),
     ['prompt', 'Prompt', !!m.prompt?.text],
   ];
   const openPrompt = async () => {

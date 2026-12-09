@@ -1,8 +1,11 @@
 // Общее ядро для VR и ПК: API, PIN, живой поток (SSE), проекты, симуляция, запись голоса.
 
 export const COLORS = { platform: '#a371f7', frontend: '#58a6ff', backend: '#3fb950', database: '#d29922', engine: '#f778ba',
-  ai: '#ff7b72', auth: '#79c0ff', hosting: '#56d4dd', tools: '#8b949e', assets: '#e3b341', other: '#6e7681' };
-export const LINK_COLORS = { http: '#58a6ff', ws: '#a371f7', sql: '#d29922', queue: '#f778ba', sdk: '#3fb950', file: '#8b949e', cdn: '#56d4dd' };
+  ai: '#ff7b72', auth: '#79c0ff', hosting: '#56d4dd', tools: '#8b949e', assets: '#e3b341', other: '#6e7681',
+  // roles of code that is not a web app
+  entry: '#58a6ff', core: '#3fb950', module: '#a371f7', data: '#d29922', external: '#f778ba', config: '#8b949e', output: '#56d4dd' };
+export const LINK_COLORS = { http: '#58a6ff', ws: '#a371f7', sql: '#d29922', queue: '#f778ba', sdk: '#3fb950', file: '#8b949e', cdn: '#56d4dd',
+  call: '#58a6ff', event: '#f778ba', cli: '#e3b341', schedule: '#d29922' };
 export const SEV = { critical: { color: '#ff4d4f', label: 'CRITICAL', icon: 'octagon' }, high: { color: '#ff7b72', label: 'HIGH', icon: 'alert' },
   medium: { color: '#d29922', label: 'MEDIUM', icon: 'alert' }, low: { color: '#8b949e', label: 'LOW', icon: 'ring' } };
 export const METHOD_COLORS = { GET: '#3fb950', POST: '#58a6ff', PUT: '#d29922', PATCH: '#e3b341', DELETE: '#ff7b72', WS: '#a371f7' };
@@ -39,11 +42,26 @@ export const WORLDS = [
   { id: 'servers', icon: 'S', title: 'Servers', color: '#64d2ff', hint: 'All connected servers and their state', global: true, pcOnly: true },
   { id: 'optimize', icon: 'bolt', title: 'Optimize', color: '#ffd60a', hint: 'One shared database and cache for all apps on a server', global: true, pcOnly: true },
 ];
+// What the code IS. Immersa works on any code; the tabs that only make sense for a web app (DevOps, Servers, Optimize) are shown for web apps
+// and for projects whose kind is not known yet - never for a bot, a script, a library...
+export const KINDS = { web: 'Web app / API', bot: 'Bot', script: 'Script or job', cli: 'Command-line tool', lib: 'Library / package', worker: 'Worker / pipeline',
+  ml: 'ML / data science', app: 'Desktop, mobile or game', other: 'Other' };
+const WEB_ONLY = ['devops', 'servers', 'optimize'];
+export const projectKind = () => state.project?.kind || '';
+export const isWeb = () => { const k = projectKind(); return !k || k === 'web'; };
+export const visibleWorlds = () => WORLDS.filter(w => isWeb() || !WEB_ONLY.includes(w.id));
+export function setKind(k) { // the person corrects the guess: it is saved in the board and wins over any later guess
+  if (!state.project || !(k in KINDS)) return;
+  state.project.board.kind = k; state.project.kind = k; state.project.kindSource = 'board';
+  saveBoardSoon(); emit('project', state.project, false);
+  if (!visibleWorlds().some(w => w.id === state.world)) setWorld('arch');
+}
 // Which chat belongs to what is on screen: Architecture / Logic / Code -> architecture chat; DevOps -> DevOps chat, its Tests tab -> Tests chat; Servers / Optimize -> DevOps chat.
 export const chatChannel = () => (state.world === 'devops' ? (state.devTab === 'tests' ? 'tests' : 'devops') : state.world === 'servers' || state.world === 'optimize' ? 'devops' : 'arch');
 export function setDevTab(t) { if (state.devTab !== t) { state.devTab = t; emit('devTab', t); } }
 export function setWorld(w) {
   if (w === state.world) return;
+  if (!visibleWorlds().some(x => x.id === w)) return; // this tab does not exist for this kind of code
   const from = state.world;
   state.world = w; localStorage.setItem('vrsb-world', w);
   emit('world', w, from);
@@ -173,7 +191,7 @@ function onTestProgress(m) {
   if (!tlT) tlT = setTimeout(() => { tlT = null; emit('testLive', state.testLive); }, 60); // не чаще ~16 раз в секунду
 }
 
-try { if (localStorage.getItem('immersa-debug')) window.__immersa = { state, onTestProgress }; } catch { /* no storage */ } // a hook for trying the UI by hand (localStorage immersa-debug=1)
+try { if (localStorage.getItem('immersa-debug')) window.__immersa = { state, onTestProgress, setKind, visibleWorlds }; } catch { /* no storage */ } // a hook for trying the UI by hand (localStorage immersa-debug=1)
 
 export async function selectProject(pid, fromServer) {
   if (!pid) return;
@@ -197,6 +215,7 @@ export async function reloadProject(switched) {
       const prevWarn = new Set((state.project?.id === p.id ? state.project.board.warnings : p.board.warnings).map(w => w.id));
       if (switched || state.codemap?.pid !== p.id) { state.codemap = null; state.focusCard = null; }
       state.project = p; state.busy = p.busy;
+      if (!visibleWorlds().some(w => w.id === state.world)) setWorld('arch'); // the project is not a web app: its web tabs are gone
       emit('project', p, !!switched);
       emit('busy', p.busy);
       if (!switched) {

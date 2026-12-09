@@ -17,23 +17,30 @@ CATALOG = _catalog()
 
 SCHEMA = """{
  "title":"short name","summary":"2–3 sentences: what it is and who it is for",
- "cards":[{"id":"kebab-id","layer":0,"category":"platform|frontend|backend|database|engine|ai|auth|hosting|tools|assets|other","name":"technology","why":"one sentence","alternatives":["…","…"]}],
- "links":[{"from":"caller","to":"callee","label":"REST /api/x, SQL, WebSocket…","kind":"http|ws|sql|queue|sdk|file|cdn"}],
+ "kind":"web|bot|script|cli|lib|worker|ml|app|other",
+ "cards":[{"id":"kebab-id","layer":0,"category":"platform|frontend|backend|database|engine|ai|auth|hosting|tools|assets|entry|core|module|data|external|config|output|other","name":"technology or component","why":"one sentence","alternatives":["…","…"]}],
+ "links":[{"from":"caller","to":"callee","label":"REST /api/x, SQL, calls parse(), reads config.yaml, sends a message…","kind":"http|ws|sql|queue|sdk|file|cdn|call|event|cli|schedule"}],
  "setups":[{"id":"min","title":"Free","summary":"…","users":"up to 100 a day","monthlyCost":"$0","capacityRps":20,"baseLatencyMs":300,"choices":{"card-id":"technology or —"}},{"id":"mid",…},{"id":"max",…}],
  "endpoints":[{"group":"Auth","method":"POST","path":"/api/auth/login","desc":"…","auth":false,"flow":["client","api","db","api","client"]}],
  "warnings":[{"severity":"critical|high|medium|low","type":"security|architecture|performance|cost|reliability","title":"…","detail":"what the risk is","fix":"how to fix it","cards":["card-id"]}]
 }"""
 
 RULES = """JSON rules: 6–14 cards; layer 0 client, 1 entry/API/auth, 2 logic/services/AI, 3 data/infrastructure.
+kind — first decide what the code IS: web (HTTP routes + front end), bot (chat / platform events), script (runs and exits, maybe on a schedule), cli (commands with arguments),
+lib (imported by other programs), worker (queue / stream / file jobs), ml (data and models), app (desktop, mobile or game), other. It works for ANY code, not only web apps.
+For every kind except web use the ROLE categories: entry (what starts it: a command, an event, a schedule, a user), core (the main logic), module (a part of it), data (files, database,
+cache, state), external (a third-party API, SDK or service it calls), ai (a model), config (settings, secrets), output (what it produces: messages, files, reports), tools (build, test, run).
+The cards are the REAL parts of this code (modules, processes, entry points), not generic technologies; their order of layers is entry → flow control → logic → data / external.
+Only web apps get hosting, setups and endpoints: for any other kind endpoints and setups are empty arrays and warnings are about the code (bugs, error handling, secrets, races, tests).
 links — who calls whom, only existing ids, every card in at least one link.
-setups — exactly three (min, mid, max) with realistic capacityRps and baseLatencyMs; choices — each card's technology in that setup ("—" if not needed).
-endpoints — 6–20 main requests GROUPED by group (Auth, Users, Content, Admin, Files…); flow — the request path by id there and back; auth — whether sign-in is required. No backend — empty array.
+setups — web apps only: exactly three (min, mid, max) with realistic capacityRps and baseLatencyMs; choices — each card's technology in that setup ("—" if not needed). Other kinds: [].
+endpoints — web apps only: 6–20 main requests GROUPED by group (Auth, Users, Content, Admin, Files…); flow — the request path by id there and back; auth — whether sign-in is required. No backend — empty array.
 warnings — 3–8 real risks of THIS project: vulnerabilities (OWASP: injection, auth/IDOR, file upload, secrets, CORS, rate limits, XSS), architecture problems (single point of failure, bottlenecks, no cache/queues/backups/monitoring), cost.
 Keep the ids of existing cards. Prefer free and open-source solutions. Write all human-readable text in English."""
 
 
 LOGIC_SCHEMA = """{
- "modules":[{"id":"kebab-id","card":"architecture card id","name":"AuthService","kind":"ui|controller|service|model|repo|job|lib|config",
+ "modules":[{"id":"kebab-id","card":"architecture card id","name":"AuthService","kind":"ui|controller|service|model|repo|job|lib|config|command|handler|task|pipeline|util",
    "purpose":"one sentence","files":["relative/path/to/file.py"],"data":["User","Session"],
    "functions":[{"name":"login","signature":"login(email, password) -> Token","purpose":"…","steps":["step 1","step 2"],
                  "calls":["users-repo.get_by_email"],"errors":["401 wrong password"]}]}]
@@ -190,14 +197,27 @@ def exec_prompt(p: dict, plan: dict) -> str:
             f"Plan:\n{plan.get('plan', '')}\n\n{blocks_help()}\n\n{world_ctx(p)}")
 
 
+def kind_hint(p: dict) -> str:
+    """A guess of what kind of code the folder is (shared/kinds.py), for the AI to confirm - it may be any code, not only a web app."""
+    from shared import kinds as KD
+    try:
+        k, why = KD.detect(p.get("workDir") or "")
+    except OSError:
+        k, why = "", ""
+    if not k:
+        return "This may be ANY kind of code (a web app, a bot, a script, a command-line tool, a library, a worker, ML, a desktop app or a game): say which in the `kind` field.\n"
+    extra = "" if KD.KINDS[k]["web"] else (" It is not a web app: describe its real entry points (commands, events, schedules), modules, data and external services, and leave endpoints and setups empty.")
+    return f"A quick look at the folder suggests: {KD.KINDS[k]['title']} ({why}). Confirm or correct it in the `kind` field.{extra}\n"
+
+
 def analyze_prompt(p: dict) -> str:
     return f"""{header(p)}
 
 The user imported an existing project. Study it (READ-ONLY — change nothing): folder structure, package.json / requirements / Dockerfile,
 entry points, API routes, data models, calls between parts, deploy configs.
-Then: 3–6 sentences on what the project is and how it is built, and BOTH blocks: ```stack-json``` (the real architecture, endpoints — real routes,
+@KINDHINT@Then: 3–6 sentences on what the project is and how it is built, and BOTH blocks: ```stack-json``` (the real architecture, endpoints — real routes,
 warnings — real problems and vulnerabilities found in the code) and ```logic-json``` (modules with real file paths and key functions).
-{blocks_help()}"""
+{blocks_help()}""".replace("@KINDHINT@", kind_hint(p))
 
 
 def logic_prompt(p: dict) -> str:
