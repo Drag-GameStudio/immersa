@@ -172,7 +172,7 @@ export function TestRunView() {
             )}
             {(mode === 'simple') && t && (
               <div className="tr-canvas tr-simple" ref={simpleRef}>
-                <SimpleList rows={script(map, t)} cur={cur} onJump={i => { stop(); setCur(i); }} onOpen={openCode} />
+                <SimpleList rows={script(map, t).filter(r => r.kind === 'pre' || (r.kind === 'act' && r.known))} cur={cur} onJump={i => { stop(); setCur(i); }} onOpen={openCode} />
                 {t.truncated && <p className="muted small" style={{ padding: '0 20px 12px' }}>The test is long: only the first {t.steps.length / 2 | 0} steps are listed.</p>}
               </div>
             )}

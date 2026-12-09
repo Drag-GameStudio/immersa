@@ -510,12 +510,12 @@ class StepsChain(unittest.TestCase):
         self.assertEqual([n["label"] for n in main], ["S0", "S1", "S2", "S3"])  # 8 actions are too many for one node
         self.assertEqual(main[0]["parent"], "Case")
 
-    def test_plumbing_is_kept_out_of_the_test_group(self):
+    def test_plumbing_and_logs_are_not_shown_at_all(self):
         files = {"helpers.py": "import json\ndef load(p):\n    return json.loads(p)\n", "pages.py": self.PAGES,
                  "tests/test_p.py": "from helpers import load\nfrom pages import open_menu\nfrom playwright.sync_api import Page\ndef test_p(page: Page):\n    load('x')\n    open_menu(page)\n"}
         c = self.chain(files, "tests/test_p.py::test_p")
-        self.assertEqual([x[1] for x in c["sections"]], ["Test", "Helpers"])
-        self.assertEqual([n["label"] for n in c["nodes"] if n["sec"] == 1], ["Load «x»"])
+        self.assertEqual([x[1] for x in c["sections"]], ["Test"])  # only active steps: no Helpers group
+        self.assertNotIn("Load «x»", [n["label"] for n in c["nodes"]])
 
     def test_the_chain_wraps_into_rows(self):
         files = {"pages.py": self.PAGES, "tests/test_w.py": "from pages import *\n"}
