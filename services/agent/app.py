@@ -146,10 +146,13 @@ async def _alerts_once() -> None:
             p = await project(pr["id"])
         except ServiceError:
             continue
-        od = (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {})
-        w = DT.target_of(p, "oracle").w
-        if od.get("ok") and not od.get("deleted") and DT.load(w).get("alerts", True) and pr["id"] not in running:
-            deployed.append(p)
+        if not on_server(p) or pr["id"] in running:
+            continue
+        try:
+            if DT.load(DT.target_of(p, "oracle").w).get("alerts", True):
+                deployed.append(p)
+        except OSError:  # the folder of this project is gone (an old PC): the others are still watched
+            continue
     if not deployed:
         return
     for p in deployed:  # containers
@@ -754,6 +757,8 @@ async def set_suite_run(pid: str, mode: str, rec: dict) -> None:
     p = await project(pid)
     d = dict((p.get("meta") or {}).get("deploy") or {})
     DT.record_suite(d, mode, rec)
+    if mode == "local" and not on_server(p):  # results of a site that was never deployed (written by 1.1 and before) say nothing
+        (d.get("suiteRuns") or {}).pop("public", None)
     await set_meta(pid, "deploy", d)
 
 
@@ -774,6 +779,10 @@ async def suite_run(run: Run, p: dict, target: str | None) -> None:
     base = DT.suite_base(t, t.port if t.port in ports else (ports[0] if ports else None))
     if not base:
         raise ClaudeError(f"The site is not running on {where} (no published port or public address). Deploy it first.")
+    why = await site_answers(base)
+    if why:
+        raise ClaudeError(f"The site does not open ({base}), so the tests were not run: they would all fail for this one reason. "
+                          + (f"Press Deploy, then run the tests again.\n{why}" if target == "oracle" else f"Start it on this PC first (Deploy → This PC).\n{why}"))
     n = len(DT.tests_for(suite, "public" if target == "oracle" else "local"))
     live = LiveTest(pid, target)
     live("phase", {"text": f"saved tests: 0/{n}…", "total": n})
@@ -804,11 +813,35 @@ async def suite_run(run: Run, p: dict, target: str | None) -> None:
 
 
 def deployed_target(p: dict) -> str | None:
+    """Where the site really runs. A port kept on the server or a check that found nothing there is not a deploy: only a finished one counts."""
     w = Path(p["workDir"]) / ".immersa_cache" / "deploy"
     tg = DT.load(w).get("targets") or {}
-    if "oracle" in tg or p["id"] in (O.state().get("ports") or {}):
+    if on_server(p):
         return "oracle"
-    return "local" if "local" in tg else None
+    if "local" in tg or (((p.get("meta") or {}).get("deploy") or {}).get("docker") or {}).get("ok"):
+        return "local"
+    return "oracle" if (tg.get("oracle") or {}).get("url") else None  # deployed by an old version: only its address is known
+
+
+def on_server(p: dict) -> bool:
+    od = ((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}
+    return bool(od.get("ok")) and not od.get("deleted")
+
+
+async def site_answers(base: str, tries: int = 3) -> str:
+    """"" when the site answers anything at all, otherwise why not. Asked before the tests: a site that is not there is ONE problem, not a failure of every test."""
+    import httpx
+    why = ""
+    for i in range(tries):
+        try:
+            async with httpx.AsyncClient(timeout=15, trust_env=False) as c:
+                await c.get(base + "/")
+            return ""
+        except httpx.HTTPError as e:
+            why = str(e)[:160] or e.__class__.__name__
+            if i + 1 < tries:
+                await asyncio.sleep(2)
+    return why
 
 
 async def ensure_test_key(run: Run, p: dict, target: str, seen: int = 0) -> str:
