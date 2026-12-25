@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -210,9 +211,14 @@ def analyze(program: Path, project: Path, *, say=None, stop=None, hold=None, dee
     root = project
     shutil.rmtree(root / OUT, ignore_errors=True)
     (root / OUT).mkdir(parents=True, exist_ok=True)
-    work = root / ".immersa_cache" / "re"
-    shutil.rmtree(work, ignore_errors=True)
-    work.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="immersa-re-"))  # not inside the project: Ghidra refuses folders whose name starts with a dot
+    try:
+        return _analyze(inv, base, root, work, say, stop, hold, deep, max_own, t0)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _analyze(inv: dict, base: Path, root: Path, work: Path, say, stop, hold, deep: bool, max_own: int, t0: float) -> dict:
     main = next(b for b in inv["binaries"] if b["role"] == "main")
     notes: list[str] = []
     inst = next((t for t in main.get("traces", []) if t.startswith("installer")), "")
@@ -356,8 +362,6 @@ def analyze(program: Path, project: Path, *, say=None, stop=None, hold=None, dee
     facts = _facts(inv, main, parts, hints, notes)
     facts["seconds"] = round(time.time() - t0)
     (root / FACTS).write_text(json.dumps(facts, ensure_ascii=False, indent=1), encoding="utf-8")
-    for junk in ("bundle", "rz", "gh"):
-        shutil.rmtree(work / junk, ignore_errors=True)
     return facts
 
 

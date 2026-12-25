@@ -360,7 +360,55 @@ def _spread(F: dict, fixed: set, side: dict | None = None) -> None:
             break
 
 
-def _core(F: dict, side: dict | None = None, most: int = 6) -> None:
+def communities(near: dict[int, Counter], levels: int = 4) -> dict[int, int]:
+    """Groups of functions that call each other more than the others (the Louvain method: move a node to the neighbour group where the modularity grows most, then join the groups and repeat)."""
+    where = {a: a for a in near}
+    graph = {a: Counter({b: n for b, n in v.items() if b in near and b != a}) for a, v in near.items()}
+    inner: Counter = Counter()  # links inside a joined node
+    for _ in range(levels):
+        total = sum(sum(v.values()) for v in graph.values()) + sum(inner.values())
+        if not total:
+            break
+        deg = {a: sum(v.values()) + inner[a] for a, v in graph.items()}
+        com = {a: a for a in graph}
+        weight = dict(deg)
+        moved_any = False
+        for _round in range(12):
+            moved = 0
+            for a in sorted(graph):
+                old = com[a]
+                weight[old] -= deg[a]
+                v: Counter = Counter()
+                for b, n in graph[a].items():
+                    v[com[b]] += n
+                best, gain = old, v[old] - deg[a] * weight[old] / total
+                for c, n in sorted(v.items()):
+                    g = n - deg[a] * weight[c] / total
+                    if g > gain + 1e-9:
+                        best, gain = c, g
+                com[a] = best
+                weight[best] += deg[a]
+                moved += best != old
+            moved_any |= moved > 0
+            if moved <= len(graph) // 500:
+                break
+        if not moved_any:
+            break
+        where = {a: com[c] for a, c in where.items()}
+        g2: dict[int, Counter] = {c: Counter() for c in set(com.values())}
+        in2: Counter = Counter()
+        for a, v in graph.items():
+            in2[com[a]] += inner[a]
+            for b, n in v.items():
+                if com[a] == com[b]:
+                    in2[com[a]] += n
+                else:
+                    g2[com[a]][com[b]] += n
+        graph, inner = g2, in2
+    return where
+
+
+def _core(F: dict, side: dict | None = None, most: int = 8) -> None:
     """The rest is the program's own logic. A big rest is divided into groups of functions that mostly call each other."""
     rest = {a for a, f in F.items() if not f["part"]}
     if not rest:
@@ -375,22 +423,9 @@ def _core(F: dict, side: dict | None = None, most: int = 6) -> None:
         for b in (side or {}).get(a, ()):
             if b in rest and b not in hub:
                 near[a][b] += 2
-    label = {a: a for a in rest}
-    for _ in range(12):
-        moved = 0
-        for a in sorted(rest - hub):
-            if near[a]:
-                v: Counter = Counter()
-                for b, n in near[a].items():
-                    v[label[b]] += n
-                best = max(v.items(), key=lambda x: (x[1], -x[0]))[0]
-                if best != label[a]:
-                    label[a] = best
-                    moved += 1
-        if moved <= len(rest) // 200:
-            break
+    label = communities({a: near[a] for a in rest - hub})
     sizes = Counter(label[a] for a in rest - hub)
-    big = [k for k, n in sizes.most_common(most) if n >= max(15, len(rest) * 0.02)] if len(rest) > 150 else []
+    big = [k for k, n in sizes.most_common(most) if n >= max(15, len(rest) * 0.03)] if len(rest) > 150 else []
     for a in rest:
         F[a]["part"] = f"Logic {big.index(label[a]) + 1}" if label[a] in big else "Shared code" if a in hub else "Core logic"
 
