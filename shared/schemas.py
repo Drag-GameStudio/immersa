@@ -164,7 +164,7 @@ def normalize_board(b: dict | None) -> dict:
             "group": str(e.get("group") or "Other"), "method": str(e.get("method") or "GET").upper()[:7], "path": str(e.get("path") or "/"),
             "desc": str(e.get("desc") or ""), "auth": bool(e.get("auth")), "flow": flow,
         })
-    endpoints = endpoints[:40]
+    endpoints = endpoints[:120]
 
     warnings = []
     for w in b.get("warnings") or []:

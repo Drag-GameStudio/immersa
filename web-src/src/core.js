@@ -275,6 +275,8 @@ export function loadHistory() {
   }, 200);
 }
 export const commitVersion = message => api(`/api/p/${state.project.id}/commit`, { message });
+export const archSyncState = () => api(`/api/p/${state.project.id}/arch-sync`);
+export const archSyncSet = body => api(`/api/p/${state.project.id}/arch-sync`, body);
 export const restoreVersion = hash => api(`/api/p/${state.project.id}/restore`, { hash });
 export const showVersion = hash => api(`/api/p/${state.project.id}/show?hash=${hash}`);
 export const saveSettings = (projectsRoot, moveExisting) => api('/api/settings', { projectsRoot, moveExisting });
