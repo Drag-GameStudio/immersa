@@ -452,7 +452,7 @@ async def get_spec(pid: str):
 
 
 # ---------------- миры: логика, DevOps, промпт, план ----------------
-META_KEYS = {"sessions", "logic", "devops", "prompt", "plan", "readonly", "deploy", "summary", "ctx", "addons", "hygiene"}
+META_KEYS = {"sessions", "logic", "devops", "prompt", "plan", "readonly", "deploy", "summary", "ctx", "addons", "hygiene", "codeTests"}
 
 
 @app.put("/projects/{pid}/meta/{key}")

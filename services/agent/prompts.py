@@ -193,7 +193,8 @@ def plan_prompt(p: dict, text: str, card_id: str | None) -> str:
 
 
 def exec_prompt(p: dict, plan: dict) -> str:
-    return (f"{header(p)}\n\nThe user APPROVED the plan — carry it out completely.\nOriginal request: {plan.get('request', '')}\n"
+    return (f"{header(p)}\n\nThe user APPROVED the plan — carry it out completely. If it changes what the code does, the same work includes automated tests of it: the real code, real data, "
+            f"negative cases, nothing mocked, nothing skipped.\nOriginal request: {plan.get('request', '')}\n"
             f"Plan:\n{plan.get('plan', '')}\n\n{blocks_help()}\n\n{world_ctx(p)}")
 
 
@@ -269,6 +270,34 @@ TEST_SUPPORT = (
 )
 
 
+def test_rules(p: dict) -> str:
+    """Said whenever Claude writes code: the tests come with it, for any kind of project."""
+    from .codetests import HOW, RULES
+    kind = p.get("kind") or (p.get("board") or {}).get("kind") or ""
+    if kind == "tests":
+        return "TESTS: this project is a set of automated tests; keep them running, never switch one off."
+    return f"TESTS (part of the work, not an extra): every behaviour you add or change comes with automated tests in the project's tests folder.\nHow to test this kind of project: {HOW.get(kind, HOW['other'])}\n{RULES}"
+
+
+def runtime_rules(p: dict) -> str:
+    """How the program must be built so that it can run: containers for a web app, the natural way for everything else."""
+    from shared.kinds import is_web
+    kind = p.get("kind") or (p.get("board") or {}).get("kind") or ""
+    if is_web(kind):
+        return f"""Write the code so it can run in containers without changes (DevOps does that separately, in .immersa_cache/deploy):
+port and service addresses from environment variables (PORT, DATABASE_URL…), the API has GET /health, the frontend calls the API by a
+relative path (/api) or via a variable, data lives in the DB/storage rather than local files, migrations run with a command.
+Do not create or touch .immersa_cache — Immersa maintains it.
+{TEST_SUPPORT}"""
+    how = {"bot": "one command starts it; the token and the platform's API address come from environment variables; it survives network errors, stops cleanly and keeps the state between restarts",
+           "script": "one command with clear arguments; exit code 0 only on success; it can be started twice without harm; paths and settings come from arguments or environment variables",
+           "cli": "every subcommand has --help; errors go to stderr with a non-zero exit code; it works in a pipe", "lib": "a normal package that can be installed and imported; a small documented public API; no side effects on import",
+           "worker": "one command starts it; the queue address comes from environment variables; a job can be repeated without harm; it finishes the current job when it is stopped",
+           "ml": "one command per stage (prepare, train, evaluate, predict); a fixed seed; paths and parameters from a config; the model is saved together with what is needed to use it",
+           "app": "the logic is separate from the window so it can be tested without a screen; settings and saves live in the user's data folder; it closes cleanly"}.get(kind, "one command starts it; settings come from arguments or environment variables; errors are clear")
+    return f"HOW IT MUST RUN: {how}. It is not a web app: no Dockerfile, no server, no /health unless the plan asks for them. Do not create or touch .immersa_cache — Immersa maintains it (only codetests.json there is yours)."
+
+
 def implement_prompt(p: dict, plan: dict, spec: str) -> str:
     return f"""{header(p)}
 
@@ -278,11 +307,8 @@ Plan:
 
 Work in stages; before each big step write one short line about what you are doing. Close the risks from the Security section.
 Install dependencies and run the tests. At the end — README.md in English (how to run it) and a short report: what was done, how to run it, what is left.
-Write the code so it can run in containers without changes (DevOps does that separately, in .immersa_cache/deploy):
-port and service addresses from environment variables (PORT, DATABASE_URL…), the API has GET /health, the frontend calls the API by a
-relative path (/api) or via a variable, data lives in the DB/storage rather than local files, migrations run with a command.
-Do not create or touch .immersa_cache — Immersa maintains it.
-{TEST_SUPPORT}
+{runtime_rules(p)}
+{test_rules(p)}
 
 Build prompt:
 {spec[:30000]}"""
@@ -344,7 +370,8 @@ def build_prompt(p: dict) -> str:
         L += ["", "## Security and risks — must be addressed"]
         L += [f"- [{w['severity']}] {w['title']}: {w.get('detail', '')} → {w.get('fix', '')}" for w in b["warnings"]]
     L += ["", "## Deliverables", "- Code in the project folder, a clear folder structure, config via .env (+ .env.example).",
-          "- Tests for the key logic, README.md in English: how to run it locally and how to deploy to the selected tier.",
+          "- Automated tests that use the real program like its users do (no mocks of its own code, nothing skipped), at least 80% of the functionality, with negative cases.",
+          "- README.md in English: how to run it, how to test it" + (" and how to deploy to the selected tier." if sel else "."),
           "- Finish with a short report: what was done, what is left."]
     return "\n".join(L)
 

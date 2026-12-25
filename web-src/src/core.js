@@ -39,6 +39,7 @@ export const WORLDS = [
   { id: 'logic', icon: '2', title: 'Logic', step: 2, color: '#bf5af2', hint: 'How each part works, step by step' },
   { id: 'code', icon: '3', title: 'Code', step: 3, color: '#ff9f0a', hint: 'Every file and how they connect' },
   { id: 'testrun', icon: 'play', title: 'Test run', step: 4, color: '#3fb950', hint: 'Every test and what it calls', testsOnly: true, pcOnly: true },
+  { id: 'tests', icon: 'check', title: 'Tests', step: 4, color: '#30d158', hint: 'The tests of the project: run them, see what they cover, let Claude write them', notWeb: true, pcOnly: true },
   { id: 'devops', icon: '4', title: 'DevOps', step: 4, color: '#30d158', hint: 'Servers, deploy, containers and tests' },
   { id: 'servers', icon: 'S', title: 'Servers', color: '#64d2ff', hint: 'All connected servers and their state', global: true, pcOnly: true },
   { id: 'optimize', icon: 'bolt', title: 'Optimize', color: '#ffd60a', hint: 'One shared database and cache for all apps on a server', global: true, pcOnly: true },
@@ -51,7 +52,7 @@ const WEB_ONLY = ['devops', 'servers', 'optimize'];
 export const projectKind = () => state.project?.kind || '';
 export const isTests = () => projectKind() === 'tests';
 export const isWeb = () => { const k = projectKind(); return !k || k === 'web'; };
-export const visibleWorlds = () => WORLDS.filter(w => (isWeb() || !WEB_ONLY.includes(w.id)) && (!w.testsOnly || isTests()));
+export const visibleWorlds = () => WORLDS.filter(w => (isWeb() || !WEB_ONLY.includes(w.id)) && (!w.testsOnly || isTests()) && (!w.notWeb || !isWeb()));
 export function setKind(k) { // the person corrects the guess: it is saved in the board and wins over any later guess
   if (!state.project || !(k in KINDS)) return;
   state.project.board.kind = k; state.project.board.kindBy = 'user'; state.project.kind = k; state.project.kindSource = 'board';

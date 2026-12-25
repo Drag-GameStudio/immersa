@@ -6,6 +6,7 @@ import { ChatPanel, DetailsPanel, EndpointsPanel, WarningsPanel, useWarningToast
 import { Bare, StopBtn, UiProvider, useUi } from './ui.jsx';
 import { OptimizeView } from './Optimize.jsx';
 import { TestRunView } from './TestRun.jsx';
+import { CodeTestsView } from './CodeTests.jsx';
 import { AppSettings, ServersView, CodeView, DevopsView, HubView, LogicView, WorldNav, WorldStage } from './worlds.jsx';
 import { Gear, Home, Ico, Mic, Terminal, Visor, Wifi } from './icons.jsx';
 import { nextTheme, setTheme, themeMode } from '../theme.js';
@@ -174,7 +175,7 @@ function Shell() {
 
   const gl = state.world === 'servers' || state.world === 'optimize';
   const w = state.project || !booted || gl ? state.world : 'hub';
-  const View = { logic: LogicView, devops: DevopsView, code: CodeView, testrun: TestRunView, servers: ServersView, optimize: OptimizeView }[w];
+  const View = { logic: LogicView, devops: DevopsView, code: CodeView, testrun: TestRunView, tests: CodeTestsView, servers: ServersView, optimize: OptimizeView }[w];
   return (
     <div className="pc" data-world={w}>
       <TopBar />

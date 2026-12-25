@@ -19,6 +19,7 @@ from shared.app import AppError, make_app
 from shared.client import ServiceError, activity, call, publish
 from shared.config import CHEAP_FIRST, CLAUDE_MODEL_LIGHT as LIGHT, CLAUDE_MODEL_FAST as FAST, CLAUDE_MODEL_SMART as SMART, SPECS
 from shared.util import new_id, stamp
+from shared import kinds as KD
 
 from .prompts import (TEST_SUPPORT, LOGIC_RULES, LOGIC_SCHEMA, DEVOPS_SCHEMA, blocks_help, header, native_rules, world_ctx, analyze_prompt, build_prompt, devops_prompt, exec_prompt, extract_blocks, implement_plan_prompt,
                       implement_prompt, is_ro, logic_prompt, plan_prompt, spec_prompt)
@@ -37,6 +38,7 @@ from . import loadtest as LT
 from . import secrets_store as SS
 from . import devtool as DT
 from . import quality as QG
+from . import codetests as CT
 from .qaprompt import QA_PROMPT
 from . import catalog as CAT
 from . import servers as SV
@@ -1063,6 +1065,93 @@ async def chan_chat_run(run: Run, p: dict, b: "RunIn") -> None:
         await set_deploy(pid, "suite", DT.suite_info(t.w, (p.get("board") or {}).get("endpoints")))
 
 
+CODE_ROUNDS = 3  # write -> run -> repair: how many times Claude may work on the tests of a project in one go
+
+
+async def codetests_measure(run: Run, p: dict) -> dict:
+    """Runs the project's own tests on this PC (no Claude, no tokens) and saves the result for the Tests tab."""
+    pid, kind = p["id"], p.get("kind") or ""
+    h = CT.Holder()
+    run.subs.append(h)
+    live = LiveTest(pid, "code")
+    loop = asyncio.get_running_loop()
+    seen = [0]
+    last = [0.0]
+
+    def say(line: str) -> None:
+        now = time.time()
+        if line.startswith(("preparing", "running")) or now - last[0] > 2:  # a line every two seconds is enough to see that it lives
+            last[0] = now
+            asyncio.run_coroutine_threadsafe(activity(pid, run.kind, "info", line[:300]), loop)
+            loop.call_soon_threadsafe(live, "phase", {"text": line[:120]})
+
+    def one(r: dict) -> None:
+        i = seen[0]
+        seen[0] += 1
+        if i < 1500:
+            loop.call_soon_threadsafe(live, "check", {"i": i, "check": {"name": r["name"], "ok": r["ok"], "detail": r["detail"][:300], "level": "ok" if r["ok"] else "fail"}})
+    rec = None
+    try:
+        rec = await asyncio.to_thread(CT.run, p["workDir"], kind, say, one, h, lambda: run.stopped)
+    except CT.TestError as e:
+        raise ClaudeError(str(e))
+    finally:
+        run.subs.remove(h)
+        await live.end({"ok": bool(rec["total"]) and rec["passed"] == rec["total"], "counts": {"ok": rec["passed"], "fail": rec["total"] - rec["passed"]}} if rec else None)
+    if run.stopped:
+        raise ClaudeError("Stopped")
+    await set_meta(pid, "codeTests", rec)
+    return rec
+
+
+def codetests_line(rec: dict) -> str:
+    c = rec["coverage"]
+    if not rec["total"]:
+        return "There are no tests yet."
+    out = f"{'All ' + str(rec['total']) + ' tests passed ✓' if rec['passed'] == rec['total'] else str(rec['total'] - rec['passed']) + ' of ' + str(rec['total']) + ' tests failed ✗'} ({', '.join(rec['tools'])}, {rec['secs']} s)."
+    if c["needed"]:
+        out += f"\nCode covered by the tests: {c['pct']}% (minimum {c['target']}%) {'✓' if c['ok'] else '✗'}" if c["pct"] is not None else "\nCoverage could not be measured ✗"
+        out += (" · not measured: " + "; ".join(f"{x} ({CT.COV_HINT.get(x, 'no coverage report')})" for x in c["unknown"])) if c["unknown"] else ""
+    if rec["missing"]:
+        out += "\n✗ No tests at all for: " + ", ".join(rec["missing"])
+    bad = sum(1 for x in rec["findings"] if x["level"] == "bad")
+    if bad:
+        out += f"\n✗ {bad} place(s) where a test is switched off or proves nothing"
+    return out + "".join(f"\n✗ {r['name']}: {(r['detail'].splitlines() or [''])[0][:160]}" for r in rec["rows"][:5] if not r["ok"])
+
+
+async def codetests_run(run: Run, p: dict) -> None:
+    await message(p["id"], "user", "Run the tests")
+    rec = await codetests_measure(run, p)
+    await message(p["id"], "assistant", codetests_line(rec), {"codeTests": True}, run)
+
+
+async def codetests_write(run: Run, p: dict) -> None:
+    """Claude writes (or repairs) the tests of a project that is not a web site; the code runs them, measures the coverage and sends him back until they are good."""
+    pid, kind = p["id"], p.get("kind") or ""
+    if is_ro(p):
+        raise ClaudeError("The project is read-only — allow editing in the Code world")
+    if not p.get("codeFiles"):
+        raise ClaudeError("There is no code in the project yet, so there is nothing to test.")
+    await message(pid, "user", "Write the tests and make them good")
+    rec = await codetests_measure(run, p)  # what exists already, free of charge
+    first, display, prev = not rec["total"], "", None
+    for n in range(CODE_ROUNDS):
+        todo = CT.problems_text(rec)
+        score = (rec["passed"], rec["total"], rec["coverage"]["covered"], sum(1 for x in rec["findings"] if x["level"] == "bad"))
+        if not todo or score == prev:  # good, or the last round changed nothing: another one would only burn tokens
+            break
+        prev = score
+        await activity(pid, run.kind, "info", f"round {n + 1} of {CODE_ROUNDS}: " + ("writing the tests…" if first and n == 0 else "improving the tests…"))
+        if n == 0:
+            await commit(pid, "Before the tests (autosave)")
+        res = await run_claude(run, p, CT.prompt(header(p), kind, rec, first and n == 0) + "\n" + TOOL_TIPS, "edit", model=FAST, session=False, env={**_chat_env(p), "MAX_THINKING_TOKENS": "6000"}, max_turns=70)
+        display = extract_blocks(res)[0] or display
+        rec = await codetests_measure(run, p)
+    await message(pid, "assistant", (display + "\n\n" if display else "") + codetests_line(rec), {"codeTests": True, "codeChanged": True}, run)
+    await commit(pid, f"Tests: {rec['passed']} of {rec['total']} pass" + (f", {rec['coverage']['pct']}% of the code covered" if rec["coverage"]["pct"] is not None else ""))
+
+
 async def fixtests_run(run: Run, p: dict, text: str) -> None:
     """The pre-deploy tests failed on this PC: Claude fixes the project (or a wrong test), then the tests are run again on this PC."""
     pid = p["id"]
@@ -1263,6 +1352,11 @@ async def execute(run: Run, b: "RunIn") -> None:
                     await commit(pid, "Implementation interrupted: " + short(str(e)))
                     raise
                 await message(pid, "assistant", res or "Done", {"codeChanged": True}, run)
+                if not KD.is_web(p.get("kind")):  # a site is tested before every deploy; everything else right here
+                    try:
+                        await message(pid, "assistant", codetests_line(await codetests_measure(run, p)) + "\nDetails: the Tests tab.", {"codeTests": True}, run)
+                    except ClaudeError as e:  # the code is written and saved whatever the tests say
+                        await message(pid, "system", f"The tests were not run: {e}")
                 await commit(pid, f"Implementation: {short(res.splitlines()[0] if res else '') or 'code by Claude'}\n\n{res[:1500]}")
             else:
                 mdl, lvl = await _pick(run, p, pl, b.strong)
@@ -1316,6 +1410,10 @@ async def execute(run: Run, b: "RunIn") -> None:
             await fixtests_run(run, p, b.text)
         elif kind == "moretests":
             await moretests_run(run, p)
+        elif kind == "codetests":
+            await codetests_run(run, p)
+        elif kind == "codetests_write":
+            await codetests_write(run, p)
         elif kind == "cloud":
             m = p.get("meta") or {}
             docker = (m.get("deploy") or {}).get("docker") or {}
@@ -1434,7 +1532,7 @@ class RunIn(BaseModel):
 
 TITLES = {"chat": "Claude is planning", "approve": "Running the plan", "spec": "Writing the spec", "implement": "Preparing an implementation plan",
           "analyze": "Scanning the imported project", "analyze_ai": "Deep analysis of the imported project", "deploy": "Deploying containers", "docker": "Deploying containers", "local": "Starting the app on this PC",
-          "cloud": "Choosing clouds", "oracle": "Deploying to your server", "test": "Testing the deployment", "tests": "Claude is writing tests", "moretests": "Claude is adding tests for the latest changes", "suite": "Running the saved tests", "fixtests": "Claude is fixing failed tests", "logic": "Mapping the code logic", "devops": "Pricing hosting"}
+          "cloud": "Choosing clouds", "oracle": "Deploying to your server", "test": "Testing the deployment", "tests": "Claude is writing tests", "moretests": "Claude is adding tests for the latest changes", "codetests": "Running the tests of the project", "codetests_write": "Claude is writing the tests of the project", "suite": "Running the saved tests", "fixtests": "Claude is fixing failed tests", "logic": "Mapping the code logic", "devops": "Pricing hosting"}
 
 
 def deploy_block(p: dict, kind: str = "docker") -> str | None:
