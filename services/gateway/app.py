@@ -572,6 +572,16 @@ async def restore(pid: str, request: Request):
     return await call("vcs", "POST", f"/repos/{pid}/restore", json=await request.json(), timeout=300)
 
 
+@app.get("/api/p/{pid}/arch-sync")
+async def arch_sync_get(pid: str):
+    return await call("vcs", "GET", f"/repos/{pid}/arch-sync", timeout=60)
+
+
+@app.post("/api/p/{pid}/arch-sync")
+async def arch_sync_set(pid: str, request: Request):
+    return await call("vcs", "POST", f"/repos/{pid}/arch-sync", json=await request.json(), timeout=300)
+
+
 @app.get("/api/p/{pid}/show")
 async def show(pid: str, hash: str):
     from fastapi.responses import PlainTextResponse

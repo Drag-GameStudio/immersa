@@ -25,6 +25,7 @@ Immersa keeps the speed of vibe coding and adds understanding and control:
 - **See the system, not just files.** Components appear as linked cards: which service calls which, a map of backend requests, and the logic of every module.
 - **Nothing happens behind your back.** Every change goes through a plan you approve. The chat only changes code. The server is touched only when you ask for it or press **Deploy**.
 - **Every step is a version.** Each project is a Git repository with automatic commits, history, diffs and one-click restore.
+- **The architecture follows the code.** Every saved version is compared with the previous one, and what changed in the code (technologies, endpoints, files, functions, known risks) changes in the architecture, in the same commit. Commits made in an IDE, pulls and branch switches are followed too. It is plain code: no AI, no tokens, and your own texts, cards and positions stay. The switch and *Sync now* are in Code → Versions.
 - **Understand anyone's code fast.** Import an existing folder (read-only if you like): Immersa maps its services, links and logic.
 - **No leftovers, ever.** After each task a script looks for rudiments and an AI pass reviews them; you clean up with one click.
 

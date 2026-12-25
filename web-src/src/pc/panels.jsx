@@ -397,6 +397,31 @@ export function DetailsPanel() {
 }
 
 // ======================= ИСТОРИЯ ВЕРСИЙ =======================
+/** The architecture follows the code: every saved version (and every commit made elsewhere) updates the cards, endpoints and modules. */
+function ArchSync() {
+  const { toast } = useUi();
+  const [s, setS] = useState(null), [wait, setWait] = useState(false), [open, setOpen] = useState(false);
+  const pid = state.project?.id;
+  const load = () => { if (pid) C.archSyncState().then(setS).catch(() => {}); };
+  useEffect(load, [pid]);
+  useCoreEvent('history', useRef(() => load()).current);
+  if (!s || !state.project?.board.cards.length || state.project.meta?.readonly) return null;
+  const run = body => { setWait(true); C.archSyncSet(body).then(r => { setS(r); if (body.now) toast('Architecture', r.applied.length ? r.applied.slice(0, 6).join('\n') : 'Already matches the code', '#3fb950'); }).catch(e => toast('Architecture', e.message, '#ff7b72')).finally(() => setWait(false)); };
+  return (
+    <div className="sv-card" style={{ padding: 10, marginBottom: 10 }}>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <label className="row" style={{ gap: 6 }} title="Technologies, endpoints, files, functions and known risks are updated from the difference between two versions. Your texts and positions stay. No AI, no tokens.">
+          <input type="checkbox" checked={s.auto} disabled={wait} onChange={e => run({ auto: e.target.checked })} /> <b>Architecture follows the code</b></label>
+        <span style={{ flex: 1 }} />
+        <button className="mini" disabled={wait || !!state.busy} onClick={() => run({ now: true })}>{wait ? 'Syncing…' : 'Sync now'}</button>
+      </div>
+      <div className="muted small">{!s.auto ? 'Switched off: the cards change only when you or Claude change them.' : s.commit ? <>In sync with version <code>{s.commit}</code>{s.changedAt ? ` · last change ${C.ago(s.changedAt)}` : ''}</> : 'Starts with the next saved version.'}</div>
+      {s.changes.length > 0 && <button className="ghost small" style={{ padding: 0 }} aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? '▾' : '▸'} {s.changes.length} change{s.changes.length === 1 ? '' : 's'} the last time</button>}
+      {open && <ul className="small" style={{ margin: '4px 0 0 16px', padding: 0 }}>{s.changes.map((c, i) => <li key={i}>{c}</li>)}</ul>}
+    </div>
+  );
+}
+
 export function HistoryPanel() {
   useCoreEvents('history', 'project');
   const { toast, setModal, closeModal } = useUi();
@@ -431,6 +456,7 @@ export function HistoryPanel() {
   );
   return (
     <Panel id="history" title="Version history" icon="" count={h.commits.length} footer={footer}>
+      {h.available && <ArchSync />}
       {!h.available && <p className="muted">Git not found. Install Git (git-scm.com) and restart the server.</p>}
       {h.available && !h.commits.length && <p className="muted">No versions yet. They are saved automatically after each Claude step.</p>}
       {h.commits.map((c, i) => (

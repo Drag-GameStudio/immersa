@@ -164,7 +164,7 @@ FN_PY = re.compile(r'^(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(([^)]*)\)\s*(?:->\s*
 FN_JS = re.compile(r"^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(([^)]*)\)|^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(([^)]*)\)\s*=>", re.M)
 
 
-def _functions(text: str, lang: str) -> list[dict]:
+def _functions(text: str, lang: str, limit: int = 6) -> list[dict]:
     out = []
     if lang == "py":
         for m in FN_PY.finditer(text):
@@ -176,7 +176,7 @@ def _functions(text: str, lang: str) -> list[dict]:
         for m in FN_JS.finditer(text):
             n = m.group(1) or m.group(3)
             out.append({"name": n, "signature": f"{n}({' '.join((m.group(2) or m.group(4) or '').split())[:80]})", "purpose": "", "steps": [], "calls": [], "errors": []})
-    return out[:6]
+    return out[:limit]
 
 
 def logic_from_code(codemap: dict, root: str, cards: list[dict]) -> dict:
