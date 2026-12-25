@@ -83,6 +83,7 @@ class Case:
         r = C.build(self.prog, self.proj)
         if not r["ok"]:
             self.bad.append(f"{what}: not built: {r['errors'][:4]}")
+            self.reset()
             return r
         out = self.run(Path(r["folder"]))
         want = [changes.get(x, x) for x in self.first.splitlines()] + changes.get("+", [])
@@ -332,10 +333,10 @@ def native(c: Case):
     T.install(["zig", "rizin"])
     T.TOOLS["zigfull"] = {k: v for k, v in T.TOOLS["zig"].items() if k != "keep"}  # with the system libraries: it builds the sample
     T.install(["zigfull"])
-    for target, name in ((("x86_64-windows-gnu", "calc64.exe"), ("x86-windows-gnu", "calc32.exe")) if WIN else (("x86_64-linux-musl", "calc64"), ("x86_64-linux-gnu", "calcpie"))):
+    for target, name in ((("x86_64-windows-gnu", "calc64.exe"), ("x86-windows-gnu", "calc32.exe")) if WIN else (("x86_64-linux-musl", "calc64"), ("gcc", "calcpie"))):
         for f in c.prog.iterdir():
             f.unlink()
-        sh(T.path("zigfull"), "cc", "-target", target, "-O1", "-fno-inline", "-fno-sanitize=all", "-s", *(["-pie", "-fPIE"] if "pie" in name else []), SAMPLES / "calc.c", "-o", c.prog / name)
+        sh(*(["gcc", "-pie", "-fPIE"] if target == "gcc" else [T.path("zigfull"), "cc", "-target", target, "-fno-sanitize=all"]), "-O1", "-fno-inline", "-s", SAMPLES / "calc.c", "-o", c.prog / name)
         for f in list(c.prog.iterdir()):
             if f.name != name:
                 f.unlink()

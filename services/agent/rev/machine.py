@@ -216,6 +216,13 @@ def _uses(img: Image, addr: int) -> list[tuple[int, str]]:
     if not addr:
         return []
     out = [(img.off(a), "abs64" if t == 10 else "abs32") for a, t, _ in img.relocs if t in (3, 10) and int.from_bytes(img.d[img.off(a):img.off(a) + (8 if t == 10 else 4)], "little") == addr]
+    for _a, _vs, off, size, run in img.sections if not img.aslr and not img.relocs and addr < 1 << 31 else []:
+        if run:  # always loaded at one address: `mov reg, address` or `push address`
+            code = bytes(img.d[off:off + size])
+            i, b = -1, struct.pack("<I", addr)
+            while (i := code.find(b, i + 1)) > 0:
+                if 0xB8 <= code[i - 1] <= 0xBF or code[i - 1] == 0x68 or i > 1 and code[i - 2] in (0xC7, 0x48) and code[i - 1] & 0xF8 == 0xC0:
+                    out.append((off + i, "abs32"))
     if img.bits == 64:
         for a, _vs, off, size, run in img.sections:
             if run:
