@@ -32,6 +32,14 @@ class Sweep(unittest.IsolatedAsyncioTestCase):
             return 1, ""
         r = await TD.sweep(ex, ["api", "web"], SUITE)
         self.assertFalse(r["checked"])
+        self.assertTrue(r["na"])
+
+    async def test_a_postgres_that_does_not_answer_is_not_called_missing(self):
+        async def ex(s, c):
+            return (0, "has-postgres\n") if "has-postgres" in c else (2, "FATAL: password authentication failed")
+        r = await TD.sweep(ex, ["db"], SUITE)
+        self.assertFalse(r.get("na"))
+        self.assertIn("password authentication failed", r["note"])
 
     async def test_nothing_to_find(self):
         async def ex(s, c):

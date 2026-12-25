@@ -101,6 +101,29 @@ class SweepInsideRun(unittest.TestCase):
         rows = self.run_it(SUITE, boom)
         self.assertTrue(all(r["ok"] for r in rows), rows)
 
+    def _with(self, answer):
+        async def ex(svc, cmd):
+            return answer(cmd)
+
+        async def services():
+            return ["web"]
+        ex.services = services
+        return ex
+
+    def test_a_project_without_postgres_does_not_fail(self):
+        rows = self.run_it(SUITE, self._with(lambda c: (1, "")))
+        self.assertIn("no Postgres", rows[-1]["detail"])
+        rec = DT.suite_record(rows, "local", self.base, "local")
+        self.assertTrue(rec["ok"])
+        self.assertTrue(rec["rows"][-1]["na"])
+
+    def test_a_silent_postgres_fails_and_can_be_ignored(self):
+        ex = self._with(lambda c: (0, "has-postgres") if "has-postgres" in c else (2, "FATAL"))
+        rows = self.run_it(SUITE, ex)
+        self.assertFalse(DT.suite_record(rows, "local", self.base, "local")["ok"])
+        rows = asyncio.run(DT.run_suite(self.base, SUITE, mode="local", exec_fn=ex, ignored={"cleanup: leftover test data"}))
+        self.assertTrue(DT.suite_record(rows, "local", self.base, "local")["ok"])
+
     def test_clean_database_adds_no_row(self):
         rows = self.run_it(SUITE, fake_db(deleted=0))
         self.assertFalse(any("leftover" in r["name"] for r in rows))

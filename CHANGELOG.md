@@ -12,6 +12,7 @@
 - The project memory is in Settings. Optimize opens from Servers.
 
 **Fixed**
+- Every failure is in the list of tests, Immersa's own checks after the tests included, and a click on the red line opens it. A project without Postgres no longer fails the leftover check: it says “not checked”.
 - An empty project folder no longer replaces the project on the server, `immersa-devops config` no longer uploads the project, and every upload keeps the version before in `~/apps-previous`.
 - Immersa starts after its folder was moved to another PC: a `.venv` of the old PC is made again, a projects folder that is gone is named, and Docker Desktop is found where the per-user installer puts it.
 

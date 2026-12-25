@@ -48,8 +48,8 @@ function FixBar({ names, toast }) {
   );
 }
 
-function PlaceCard({ mode, title, sub, run, live, toast }) {
-  const rows = run?.rows || [], ran = rows.filter(r => !r.skipped), okN = ran.filter(r => r.ok || r.ignored).length;
+function PlaceCard({ mode, title, sub, run, live, toast, onShow }) {
+  const rows = run?.rows || [], ran = rows.filter(r => !r.skipped && !r.na), okN = ran.filter(r => r.ok || r.ignored).length;
   const bad = ran.filter(r => !r.ok && !r.ignored), nIgn = ran.filter(r => r.ignored).length;
   return (
     <div className="sv-card" style={{ flex: '1 1 300px', padding: 10 }}>
@@ -63,13 +63,14 @@ function PlaceCard({ mode, title, sub, run, live, toast }) {
         <>
           <div className="row" style={{ marginTop: 4 }}>
             <span className={'lt-state ' + (run.ok ? 'done' : 'error')}>{run.ok ? 'all passed' : `${bad.length} failed`}</span>
-            <span className="muted small">{okN}/{ran.length} ran{nIgn ? ` · ${nIgn} ignored` : ''}{rows.length > ran.length ? ` · ${rows.length - ran.length} skipped` : ''} · {ago(run.at)}</span>
+            <span className="muted small">{okN} of {ran.length} passed{nIgn ? ` · ${nIgn} ignored` : ''}{rows.some(r => r.skipped) ? ` · ${rows.filter(r => r.skipped).length} skipped` : ''} · {ago(run.at)}</span>
           </div>
           {run.history?.length > 1 && <div style={{ display: 'flex', gap: 2, marginTop: 6 }} title="Last runs, oldest first">
             {run.history.map((h, i) => <i key={i} style={{ width: 10, height: 10, borderRadius: 2, background: h.ok ? '#3fb950' : '#ff7b72', opacity: 0.35 + 0.65 * ((i + 1) / run.history.length) }} title={`${h.passed}/${h.ran} · ${ago(h.at)}`} />)}
           </div>}
           {!ran.length && <div className="small" style={{ color: '#ff7b72', marginTop: 3 }}>Nothing was checked here.</div>}
-          {bad.slice(0, 3).map((r, i) => <div key={i} className="small" style={{ color: '#ff7b72', marginTop: 3 }}>✗ {r.name.replace(/^[a-z]+:\s*/i, '')}: {String(r.detail).split('\n')[0].slice(0, 110)}</div>)}
+          {bad.slice(0, 3).map((r, i) => <button key={i} className="small ts-badline" title="Show it in the list below" onClick={onShow}>✗ {r.name.replace(/^[a-z]+:\s*/i, '')}: {String(r.detail).split('\n')[0].slice(0, 110)}</button>)}
+          {bad.length > 3 && <button className="small ts-badline" onClick={onShow}>…and {bad.length - 3} more</button>}
           {mode === 'local' && <FixBar names={bad.map(r => r.tname || r.name)} toast={toast} />}
         </>
       )}
@@ -120,6 +121,7 @@ const GROUPS = {
   validation: ['Bad input is rejected', 'Empty or broken data gets a clear error, not a crash'],
   errors: ['Clean errors', 'Unknown pages and ids answer politely, nothing internal leaks'],
   security: ['Security', 'Nothing secret in answers, safe headers'],
+  cleanup: ['Clean-up after the tests', 'Whether the tests left their data in the database'],
   performance: ['Speed', 'Main pages answer fast enough'],
 };
 const gName = g => (GROUPS[g] || [g ? g[0].toUpperCase() + g.slice(1) : 'Other'])[0];
@@ -144,21 +146,21 @@ function explain(detail) {
 
 const blocked = x => [x.rl, x.rp].some(r => r && r.blocked);
 const status = (rl, rp) => {
-  const rs = [rl, rp].filter(Boolean).filter(r => !r.skipped);
-  if (!rs.length) return 'none';
+  const all = [rl, rp].filter(Boolean).filter(r => !r.skipped), rs = all.filter(r => !r.na);
+  if (!rs.length) return all.length ? 'na' : 'none';
   if (rs.some(r => !r.ok && !r.ignored)) return 'bad';
   if (rs.some(r => !r.ok && r.ignored)) return 'ign';
   return 'ok';
 };
-const SCOL = { ok: '#3fb950', bad: '#ff7b72', ign: '#d29922', none: '#8b949e' };
-const SICO = { ok: '✓', bad: '✗', ign: '~', none: '·' };
+const SCOL = { ok: '#3fb950', bad: '#ff7b72', ign: '#d29922', none: '#8b949e', na: '#8b949e' };
+const SICO = { ok: '✓', bad: '✗', ign: '~', none: '·', na: '–' };
 
 /** One sentence that says how things are. */
 function Verdict({ runs, cov, count }) {
   if (!count) return null;
   const pl = Object.entries(runs).filter(([, r]) => r?.rows);
   const bad = pl.reduce((n, [, r]) => n + r.rows.filter(x => !x.skipped && !x.ok && !x.ignored).length, 0);
-  const total = pl.length ? Math.max(...pl.map(([, r]) => r.rows.filter(x => !x.skipped).length)) : 0;
+  const total = pl.length ? Math.max(...pl.map(([, r]) => r.rows.filter(x => !x.skipped && !x.na).length)) : 0;
   const head = !pl.length ? ['Not tested yet', 'Press “Run tests” to check the site.', SCOL.none]
     : bad ? [`${bad} thing${bad === 1 ? '' : 's'} need${bad === 1 ? 's' : ''} attention`, 'Open the red lines below. “Fix all with Claude” can repair them.', SCOL.bad]
       : ['Everything works', `${total} checks passed${pl.length === 2 ? ' on this PC and on the server' : pl[0][0] === 'public' ? ' on the server' : ' on this PC'}.`, SCOL.ok];
@@ -203,12 +205,14 @@ function Quality({ q, cov, onRaise, busy }) {
 }
 
 /** Results by topic: problems first, filters, search, a plain explanation for every failure. */
-function Board({ suite, runs, toast }) {
-  const [flt, setFlt] = useState('all'), [q, setQ] = useState(''), [shut, setShut] = useState({}), [open, setOpen] = useState(null);
+function Board({ suite, runs, toast, flt, setFlt }) {
+  const [q, setQ] = useState(''), [shut, setShut] = useState({}), [open, setOpen] = useState(null);
   const names = suite.names || [], groups = suite.groups || [];
-  const items = names.map((n, i) => {
+  // Immersa's own checks around the tests (leftover data) are not in the saved file, only in the results. They count as failures, so they must be in the list too.
+  const known = new Set(names), extra = [...new Set([runs.local, runs.public].flatMap(r => r?.rows || []).map(r => r.name))].filter(n => !known.has(n));
+  const items = [...names, ...extra].map((n, i) => {
     const rl = rowOf(runs.local, n), rp = rowOf(runs.public, n);
-    return { n, g: groups[i] || 'other', rl, rp, st: status(rl, rp), i };
+    return { n, g: groups[i] || (/^cleanup:/.test(n) ? 'cleanup' : (rl || rp)?.group || 'other'), rl, rp, st: status(rl, rp), i };
   });
   const cnt = { all: items.length, bad: items.filter(x => x.st === 'bad').length, ign: items.filter(x => x.st === 'ign').length, blk: items.filter(blocked).length };
   const shown = items.filter(x => (flt === 'all' || (flt === 'blk' ? blocked(x) : x.st === flt)) && (!q.trim() || human(x.n).toLowerCase().includes(q.trim().toLowerCase())));
@@ -219,7 +223,7 @@ function Board({ suite, runs, toast }) {
   );
   const go = f => f().catch(e => toast('Tests', e.message, '#ff7b72'));
   return (
-    <div style={{ marginTop: 6 }}>
+    <div id="ts-board" style={{ marginTop: 6 }}>
       <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
         {chip('all', `All ${cnt.all}`)}{chip('bad', `Problems ${cnt.bad}`)}{cnt.blk > 0 && chip('blk', `Blocked ${cnt.blk}`)}{cnt.ign > 0 && chip('ign', `Ignored ${cnt.ign}`)}
         <span style={{ flex: 1 }} />
@@ -227,7 +231,7 @@ function Board({ suite, runs, toast }) {
       </div>
       {!shown.length && <p className="muted small" style={{ marginTop: 10 }}>{flt === 'bad' ? 'No problems' : 'Nothing found.'}</p>}
       {order.map(g => {
-        const its = shown.filter(x => x.g === g), bad = its.filter(x => x.st === 'bad').length, ok = its.filter(x => x.st === 'ok').length;
+        const its = shown.filter(x => x.g === g), bad = its.filter(x => x.st === 'bad').length, ok = its.filter(x => x.st === 'ok').length, na = its.filter(x => x.st === 'na').length;
         const closed = shut[g] ?? (bad === 0 && flt === 'all' && !q);
         return (
           <div key={g} className="sv-card" style={{ padding: 0, margin: '10px 0', overflow: 'hidden' }}>
@@ -236,7 +240,7 @@ function Board({ suite, runs, toast }) {
               <b>{gName(g)}</b>
               <span className="muted small" title={(GROUPS[g] || [])[1] || ''}>{(GROUPS[g] || [])[1] || ''}</span>
               <span style={{ flex: 1 }} />
-              <b style={{ color: bad ? SCOL.bad : SCOL.ok }}>{bad ? `${bad} problem${bad === 1 ? '' : 's'}` : `${ok}/${its.length} ✓`}</b>
+              <b style={{ color: bad ? SCOL.bad : na === its.length ? SCOL.na : SCOL.ok }}>{bad ? `${bad} problem${bad === 1 ? '' : 's'}` : na === its.length ? 'not checked' : `${ok}/${its.length - na} ✓`}</b>
             </div>
             {!closed && its.map(x => {
               const o = open === x.i, r = x.rl || x.rp;
@@ -287,6 +291,8 @@ export function TestsPanel() {
   const count = suite.count || 0;
   const fail = e => toast('Tests', e.message, '#ff7b72');
 
+  const [flt, setFlt] = useState('all');
+  const showBad = () => { setFlt('bad'); requestAnimationFrame(() => document.getElementById('ts-board')?.scrollIntoView({ behavior: 'smooth', block: 'start' })); };
   const run = () => C.runSuite('auto').catch(fail);
   const [sweeping, setSweeping] = useState('');
   const sweep = target => { setSweeping(target); C.sweepTests(target).then(r => toast('Test data', r.message, r.ok ? '#3fb950' : '#ff7b72')).catch(fail).finally(() => setSweeping('')); };
@@ -329,10 +335,10 @@ export function TestsPanel() {
       {count > 0 && <Quality q={suite.quality} cov={cov} busy={busy} onRaise={more} />}
 
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', margin: '10px 0' }}>
-        {PLACES.map(([m, title, sub]) => <PlaceCard key={m} mode={m} title={title} sub={sub} toast={toast} run={runs[m]} live={live && live.target !== 'code' && ((m === 'local') === (live.target === 'local')) ? live : null} />)}
+        {PLACES.map(([m, title, sub]) => <PlaceCard key={m} mode={m} title={title} sub={sub} toast={toast} onShow={showBad} run={runs[m]} live={live && live.target !== 'code' && ((m === 'local') === (live.target === 'local')) ? live : null} />)}
       </div>
 
-      {count > 0 && <Board suite={suite} runs={runs} toast={toast} />}
+      {count > 0 && <Board suite={suite} runs={runs} toast={toast} flt={flt} setFlt={setFlt} />}
 
       {(dep.ignored || []).length > 0 && (
         <div className="muted small" style={{ margin: '8px 0' }}>Ignored (a failure does not block a deploy): {(dep.ignored || []).map((n, i) => <span key={i} style={{ marginRight: 8 }}>{String(n).replace(/^[a-z]+:\s*/i, '')} <a href="#" onClick={e => { e.preventDefault(); C.ignoreTests([n], false).catch(fail); }}>bring back</a></span>)}</div>

@@ -485,14 +485,14 @@ async def predeploy_gate(run: Run, p: dict, w: Path, say, stopped, on_line, forc
             live("phase", {"text": f"pre-deploy tests: {done[0]}/{n}…"})
         res = await DT.run_suite(base, suite, one, mode="local", settings=ts["local"], exec_fn=DT.exec_in(t), headers=DT.test_headers(w), ignored=DT.ignored_set(w))
     finally:
-        ran = [r for r in res if not r.get("skipped")]
+        ran = [r for r in res if not r.get("skipped") and not r.get("na")]
         await live.end({"ok": bool(res) and all(r["ok"] for r in ran), "counts": {"ok": sum(1 for r in ran if r["ok"]), "fail": sum(1 for r in ran if not r["ok"])}})
         if not was_up:  # leave this PC as it was
             await DT.op(p, "local", ["down"])
     rec = DT.suite_record(res, "local", base, "local")
     await set_suite_run(pid, "local", rec)
     await save_suite(run, p, w)  # groups and coverage for the Tests tab
-    ran_ = [r for r in rec["rows"] if not r["skipped"]]
+    ran_ = [r for r in rec["rows"] if not r["skipped"] and not r.get("na")]
     bad = [r for r in rec["rows"] if not r["ok"] and not r.get("ignored")]
     await set_deploy(pid, "preDeploy", {"ok": rec["ok"], "passed": sum(1 for r in ran_ if r["ok"] or r.get("ignored")), "ran": len(ran_), "skipped": len(rec["rows"]) - len(ran_),
                                        "ignored": sum(1 for r in ran_ if r.get("ignored")), "failed": [r.get("tname") or r["name"] for r in bad][:40], "at": int(time.time() * 1000)})
@@ -789,7 +789,7 @@ async def suite_run(run: Run, p: dict, target: str | None) -> None:
     try:
         mode = "public" if target == "oracle" else "local"
         res = await DT.run_suite(base, suite, one, mode=mode, settings=DT.test_settings(t.w)[mode], exec_fn=DT.exec_in(t), headers=DT.test_headers(t.w), ignored=DT.ignored_set(t.w))
-        ran = [r for r in res if not r.get("skipped")]
+        ran = [r for r in res if not r.get("skipped") and not r.get("na")]
         good = sum(1 for r in ran if r["ok"])
         rep = {"ok": bool(ran) and good == len(ran), "counts": {"ok": good, "fail": len(ran) - good, "warn": 0}}
     finally:
@@ -2092,7 +2092,7 @@ async def tests_ignore(pid: str, b: IgnoreIn):
     if runs.get("local"):
         loc = dict(runs["local"])
         rows = [{**r, "ignored": (r.get("tname") or r["name"]) in cur and not r.get("ok") and not r.get("skipped")} for r in loc.get("rows") or []]
-        ran = [r for r in rows if not r.get("skipped")]
+        ran = [r for r in rows if not r.get("skipped") and not r.get("na")]
         loc.update(rows=rows, ok=all(r["ok"] or r.get("ignored") for r in ran))
         runs["local"] = loc
         await set_deploy(pid, "suiteRuns", runs)
