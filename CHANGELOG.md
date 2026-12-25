@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+**Changing a finished program**
+- Write in the chat of a program taken apart what should be different. Claude changes the restored code in `changes/`, Immersa builds a changed copy in `build/`. The original program is never touched.
+- Works for C# (also programs in one file, and the texts of windows), Java, Python (PyInstaller), Electron, Android and machine code (texts, single instructions, functions written anew in C).
+- Only the changed methods are compiled. All others keep the code of their makers, and every build checks that.
+- Mistakes of the decompiler are found: the restored code of a changed method is compared with the original, and differences are shown.
+- Code → Build, Start, Open folder; every changed file can be taken back. Changes are saved in the versions of the project and stay after “Take apart again”.
+
 **The architecture of a finished program**
 - Home → Take a program apart: choose the folder of a program without its source code (.exe, .dll, .jar, .apk, Electron, Unity) and get its inner architecture, logic, a file map and a report.
 - C#, Java and Electron apps come back as source code, Python programs as outlines, machine code (C, C++, Rust, Go, Delphi) as parts with pseudo-code of their key functions.

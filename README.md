@@ -30,6 +30,7 @@ Immersa keeps the speed of vibe coding and adds understanding and control:
 - **No leftovers, ever.** After each task a script looks for rudiments, an AI pass reviews them, and the real ones go to a trash you can restore from.
 
 - **Look inside a finished program.** Choose the folder of a compiled program (.exe, .dll, .jar, .apk): Immersa restores its architecture, logic and a readable copy of its code. The program is only read, never started.
+- **Change it.** Say in the chat what should be different: Claude changes the code, Immersa builds and checks a changed copy. The original stays as it is.
 
 ## Features
 

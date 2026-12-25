@@ -55,6 +55,19 @@ This takes milliseconds to a fraction of a second ([measurements](BENCHMARK.md))
 4. `build.py` writes the board, the logic, `REPORT.md` and readable code in `recovered/`. This result is complete without AI.
 5. Claude gets a brief and the read-only command `immersa-re`, names the parts and corrects the picture. If his answer is worse than the script's result, the script's result stays.
 
+**Changes** (`rev/change.py`). Decompiled code rarely compiles as a whole, so the program is not recompiled as a whole. A changed file is compared with the restored one member by member, all unchanged bodies are cut out, the rest is compiled against the original file, and only the changed members are moved into it:
+
+| Program | How |
+|---|---|
+| C# | `helpers/NetPatch.cs`: Roslyn compiles, Mono.Cecil moves the members; texts of `.resx` files too |
+| Java | `helpers/JavaPatch.java`: javac and the class file API of the JDK |
+| Python | `helpers/py_patch.py`, run by the Python version of the program: the function is replaced inside its module |
+| Electron | `pack.py` writes the archive again, with its checksums |
+| Android | Apktool with smali and resources; only changed files are taken; signed with a key of this PC |
+| Machine code | `machine.py`: texts, bytes, and functions written anew in C (compiled by Zig, put into a new section) |
+
+After every build the result is read back: any other method, file or byte that differs stops the build. The restored text of a changed method is compiled as well and compared with the original, which shows mistakes of the decompiler. A failed build leaves the last good copy. Claude can write only in `changes/`; the user starts the changed program himself. `tests/real_changes.py` builds programs, changes and runs them on Windows and Linux.
+
 The program is never started or changed. Keys and passwords found in its texts are hidden. The rules given to Claude forbid bypassing licence checks and copy protection. The tools are downloaded from their official releases with fixed versions and SHA-256 checksums (`tools.py`): Rizin (LGPL), Ghidra and jadx (Apache 2.0), ILSpy and the .NET runtime (MIT), Eclipse Temurin (GPL with the Classpath Exception). They are separate programs in `data/re-tools`, not part of this repository.
 
 ## 4. The agent
