@@ -36,6 +36,7 @@ from . import rag as RAG
 from . import loadtest as LT
 from . import secrets_store as SS
 from . import devtool as DT
+from . import quality as QG
 from .qaprompt import QA_PROMPT
 from . import catalog as CAT
 from . import servers as SV
@@ -443,7 +444,7 @@ async def predeploy_gate(run: Run, p: dict, w: Path, say, stopped, on_line, forc
     suite = DT.suite_cfg(w)
     if (not ts["preDeploy"] and not force) or not suite or not (w / "docker-compose.yml").exists():
         return
-    n = len((suite.get("tests") or [])[:DT.MAX_TESTS])
+    n = len(DT.tests_for(suite, "local"))
     await say(f"pre-deploy check: starting the project in Docker on this PC and running {n} saved tests before anything goes to the server…")
     await message(pid, "assistant", f"Step 1 of the deploy: testing on this PC first. I start the project in Docker here and run your {n} saved tests. "
                   "If one fails, nothing is sent to the server.", {"test": "local"}, run)
@@ -491,13 +492,15 @@ async def predeploy_gate(run: Run, p: dict, w: Path, say, stopped, on_line, forc
     bad = [r for r in rec["rows"] if not r["ok"] and not r.get("ignored")]
     await set_deploy(pid, "preDeploy", {"ok": rec["ok"], "passed": sum(1 for r in ran_ if r["ok"] or r.get("ignored")), "ran": len(ran_), "skipped": len(rec["rows"]) - len(ran_),
                                        "ignored": sum(1 for r in ran_ if r.get("ignored")), "failed": [r.get("tname") or r["name"] for r in bad][:40], "at": int(time.time() * 1000)})
+    if not ran_:
+        raise ClaudeError("No saved test can run on this PC (all of them are marked “only: public”), so nothing was checked and nothing was sent to the server. Write tests that also run here, "
+                          "or switch the check off in DevOps → Tests.")
     if bad:
         raise ClaudeError(f"Pre-deploy tests failed on this PC ({len(bad)} of {len(res)}), so nothing was sent to the server:\n" +
                           "\n".join(f"✗ {r['name']}: {r['detail'].splitlines()[0]}" for r in bad[:6]) +
                           "\n\nPress “Fix all with Claude” or “Ignore” in DevOps → Deploy, then deploy again.")
-    nsk = len(rec["rows"]) - len(ran_)
     await say(f"pre-deploy tests passed on this PC ({len(ran_)} ran) — deploying to the server")
-    await message(pid, "assistant", f"✓ Tests before deploy passed on this PC (Docker): {len(ran_)}/{len(ran_)}" + (f", {nsk} skipped by your run settings" if nsk else "") +
+    await message(pid, "assistant", f"✓ Tests before deploy passed on this PC (Docker): {len(ran_)}/{len(ran_)}" +
                   ". Now deploying to the server. Details: DevOps → Tests.", {"test": "local"}, run)
 
 
@@ -767,7 +770,7 @@ async def suite_run(run: Run, p: dict, target: str | None) -> None:
     base = DT.suite_base(t, t.port if t.port in ports else (ports[0] if ports else None))
     if not base:
         raise ClaudeError(f"The site is not running on {where} (no published port or public address). Deploy it first.")
-    n = len((suite.get("tests") or [])[:DT.MAX_TESTS])
+    n = len(DT.tests_for(suite, "public" if target == "oracle" else "local"))
     live = LiveTest(pid, target)
     live("phase", {"text": f"saved tests: 0/{n}…", "total": n})
     done = [0]
@@ -784,16 +787,15 @@ async def suite_run(run: Run, p: dict, target: str | None) -> None:
         res = await DT.run_suite(base, suite, one, mode=mode, settings=DT.test_settings(t.w)[mode], exec_fn=DT.exec_in(t), headers=DT.test_headers(t.w), ignored=DT.ignored_set(t.w))
         ran = [r for r in res if not r.get("skipped")]
         good = sum(1 for r in ran if r["ok"])
-        rep = {"ok": good == len(ran), "counts": {"ok": good, "fail": len(ran) - good, "warn": 0, "skip": len(res) - len(ran)}}
+        rep = {"ok": bool(ran) and good == len(ran), "counts": {"ok": good, "fail": len(ran) - good, "warn": 0}}
     finally:
         await live.end(rep)
     last = DT.suite_record(res, target, base, mode)
     await set_suite_run(pid, mode, last)
     await set_deploy(pid, "suite", DT.suite_info(t.w, (p.get("board") or {}).get("endpoints")))
     bad = [r for r in last["rows"] if not r["ok"] and not r.get("ignored")]
-    nskip = sum(1 for r in last["rows"] if r.get("skipped"))
     await message(pid, "assistant", f"Saved tests on {where} ({'public site' if mode == 'public' else 'this PC'}): {'all passed ✓' if rep['ok'] else 'FAILED ✗'} — "
-                  f"{len(ran) - len(bad)}/{len(ran)} passed" + (f", {nskip} skipped" if nskip else "") + "."
+                  f"{len(ran) - len(bad)}/{len(ran)} passed."
                   + ("".join(f"\n✗ {r['name']}: {r['detail'].splitlines()[0]}" for r in bad[:5])), {"test": target}, run)
 
 
@@ -803,6 +805,47 @@ def deployed_target(p: dict) -> str | None:
     if "oracle" in tg or p["id"] in (O.state().get("ports") or {}):
         return "oracle"
     return "local" if "local" in tg else None
+
+
+QUALITY_ROUNDS = 2  # how many times Claude is sent back to work when the saved tests are not good enough
+
+
+def quality_line(info: dict) -> str:
+    """One line for the chat: the measured coverage and what is still wrong."""
+    q, c = info.get("quality") or {}, info.get("coverage") or {}
+    out = []
+    if c.get("total"):
+        out.append(f"Functional coverage: {c['pct']}% ({c['covered']} of {c['total']} endpoints work in a test, minimum {c['target']}%) {'✓' if c['ok'] else '✗'}")
+    if q.get("bad"):
+        out.append(f"✗ {q['bad']} test problem{'' if q['bad'] == 1 else 's'} (see DevOps → Tests)")
+    if q.get("parity"):
+        out.append("✗ The tested stack is not like production: " + "; ".join(f"{x['text']} ({x['file']}:{x['line']})" for x in q["parity"][:3]))
+    return "\n".join(out)
+
+
+async def raise_quality(run: Run, p: dict, t, target: str, rounds: int = QUALITY_ROUNDS) -> str:
+    """The code measures the saved tests (quality.py); while they cover less than 80% of the functionality or contain tests that prove nothing, Claude gets the exact list
+    and improves them. No Claude run (no tokens) when they are good. -> the text of his last answer."""
+    eps, last, before = (p.get("board") or {}).get("endpoints") or [], "", None
+    for n in range(rounds):
+        g = QG.gate(DT.suite_cfg(t.w), DT.known_endpoints(t.w, eps), t.w)
+        todo = QG.todo_text(g)
+        score = (g["coverage"]["covered"], -g["bad"])
+        if not todo or run.stopped or score == before:  # good enough, stopped, or the last round changed nothing (another one would only burn tokens)
+            break
+        before = score
+        await activity(run.pid, run.kind, "info", f"the tests are not good enough yet: coverage {g['coverage']['pct']}%, {g['bad']} problem(s) — improving, round {n + 1} of {rounds}…")
+        code = await asyncio.to_thread(DT.code_snippets, p["workDir"], g["coverage"]["uncovered"], 12000) if g["coverage"]["uncovered"] else ""
+        prompt = (f"{header(p)}\n\nThe saved HTTP tests of “{p['title']}” ({t.w / DT.SUITE_FILE}) did not pass Immersa's quality gate. Target: {DT.TITLES[target]} ({t.describe()}).\n\n{todo}\n\n"
+                  + (f"Code of the endpoints without a test (already found for you):\n{code}\n" if code else "")
+                  + "Rules: ADD tests for the endpoints and change ONLY the listed tests (Edit, never rewrite the file). Real requests to the running product with realistic data, checks of the CONTENT of the answer, "
+                  "at least one negative test per new feature, clean-up for everything a test creates, no mocks, nothing skipped or switched off. Never make a test accept anything just to pass. "
+                  "A feature that really cannot be tested (a paid third party) stays uncovered: name it in your answer.\n"
+                  f"Check with `immersa-devops suite --only <text>`.\n{DT.TESTS_HELP}\n{TOOL_TIPS}\nFinal answer: max 5 lines.")
+        res = await run_claude(run, p, prompt, "tools", model=FAST, session=False, cwd=str(t.w), tools=DT.CLAUDE_TOOLS,
+                               env={**DT.tool_env(run.pid, target), "MAX_THINKING_TOKENS": "4000"}, add_dirs=[str(t.w.parent.parent), p["workDir"]], max_turns=40)
+        last = extract_blocks(res)[0] or last
+    return last
 
 
 async def tests_write_run(run: Run, p: dict) -> None:
@@ -855,6 +898,9 @@ async def tests_write_run(run: Run, p: dict) -> None:
     res = await run_claude(run, p, prompt, "tools", model=FAST, session=False, cwd=str(t.w), tools=DT.CLAUDE_TOOLS,
                            env={**DT.tool_env(pid, target), "MAX_THINKING_TOKENS": "6000"}, add_dirs=[str(t.w.parent.parent)], max_turns=45)
     display, _, _, _ = extract_blocks(res)
+    if DT.suite_cfg(t.w).get("tests"):
+        extra_ = await raise_quality(run, p, t, target)
+        display = "\n\n".join(x for x in (display, extra_) if x)
     info = DT.suite_info(t.w, (p.get("board") or {}).get("endpoints"))
     await set_deploy(pid, "suite", info)
     if not info["count"]:
@@ -879,7 +925,7 @@ async def tests_write_run(run: Run, p: dict) -> None:
     n = rep.get("counts") or {}
     await message(pid, "assistant", (display + "\n\n" if display else "") +
                   f"{info['count']} tests saved (.immersa_cache/deploy/tests.json). From now on “Run tests” runs them without Claude.\n"
-                  f"Result: {'passed ✓' if rep['ok'] else 'FAILED ✗'} — ✓ {n.get('ok', 0)} · ⚠ {n.get('warn', 0)} · ✗ {n.get('fail', 0)}." + flaky,
+                  f"Result: {'passed ✓' if rep['ok'] else 'FAILED ✗'} — ✓ {n.get('ok', 0)} · ⚠ {n.get('warn', 0)} · ✗ {n.get('fail', 0)}." + flaky + "\n" + quality_line(info),
                   {"test": target}, run)
 
 
@@ -905,6 +951,13 @@ async def moretests_run(run: Run, p: dict) -> None:
     uncovered = (before.get("coverage") or {}).get("uncovered") or []
     changed = await asyncio.to_thread(DT.changed_files, p.get("workDir"), before.get("at"))
     await message(pid, "user", "Add tests for the latest changes")
+    bad = QG.todo_text(QG.gate(DT.suite_cfg(t.w), DT.known_endpoints(t.w, eps_all), t.w))
+    if bad and not changed:  # nothing new in the code, but the saved tests cover too little or prove nothing: only that is repaired
+        text = await raise_quality(run, p, t, target)
+        after = DT.suite_info(t.w, eps_all)
+        await set_deploy(pid, "suite", after)
+        await message(pid, "assistant", (text + "\n\n" if text else "") + f"{after['count']} tests saved now.\n" + quality_line(after), {"test": target}, run)
+        return
     if not uncovered and not changed:
         await message(pid, "assistant", f"Nothing new to cover: every known endpoint has a test and no code changed since the {before['count']} tests were written.", {"test": target}, run)
         return
@@ -926,13 +979,15 @@ async def moretests_run(run: Run, p: dict) -> None:
     res = await run_claude(run, p, prompt, "tools", model=FAST, session=False, cwd=str(t.w), tools=DT.CLAUDE_TOOLS,
                            env={**DT.tool_env(pid, target), "MAX_THINKING_TOKENS": "4000"}, add_dirs=[str(t.w.parent.parent), p["workDir"]], max_turns=40)
     display, _, _, _ = extract_blocks(res)
+    more_ = await raise_quality(run, p, t, target, 1)
+    display = "\n\n".join(x for x in (display, more_) if x)
     after = DT.suite_info(t.w, eps_all)
     await set_deploy(pid, "suite", after)
     added = after["count"] - before["count"]
     left = (after.get("coverage") or {}).get("uncovered") or []
     await message(pid, "assistant", (display + "\n\n" if display else "") +
                   (f"{added} test{'' if added == 1 else 's'} added — {after['count']} saved now." if added > 0 else "No new tests were added.") +
-                  (f" Still without a test: {len(left)} endpoint{'' if len(left) == 1 else 's'}." if left else "") + " “Run tests” runs all of them without Claude.", {"test": target}, run)
+                  (f" Still without a test: {len(left)} endpoint{'' if len(left) == 1 else 's'}." if left else "") + " “Run tests” runs all of them without Claude.\n" + quality_line(after), {"test": target}, run)
 
 
 DEVOPS_CHAT = """[Immersa · DevOps chat] You are the DevOps engineer of the project “@TITLE@”. This is the user's DevOps conversation: deploy, servers, Docker, secrets, domains, logs, performance.

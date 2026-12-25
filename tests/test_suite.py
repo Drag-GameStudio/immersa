@@ -83,11 +83,11 @@ class Suite(unittest.TestCase):
         return asyncio.run(DT.run_suite(self.base, suite, mode=mode, settings=settings))
 
     def test_passing_scenario_with_saved_variables_and_random_user(self):
-        res = self.run_suite({"vars": {"email": "u-{{rand}}@example.com"}, "tests": [
+        res = self.run_suite_mode({"vars": {"email": "u-{{rand}}@example.com"}, "tests": [
             {"name": "home", "steps": [{"path": "/", "expect": 200, "contains": "<html"}]},
             {"name": "login then me", "mutates": True, "steps": [
                 {"method": "POST", "path": "/login", "json": {"email": "{{email}}"}, "expect": 200, "save": {"token": "access_token"}},
-                {"path": "/me", "auth": "Bearer {{token}}", "expect": 200, "check": {"email": "{{email}}"}}]}]})
+                {"path": "/me", "auth": "Bearer {{token}}", "expect": 200, "check": {"email": "{{email}}"}}]}]}, "local", None)
         self.assertEqual([r["ok"] for r in res], [True, True], res)
         self.assertTrue(res[1]["mutates"])
 
@@ -142,13 +142,13 @@ class Suite(unittest.TestCase):
     def test_data_creating_tests_can_be_switched_off(self):
         USERS.clear()
         res = self.run_suite_mode(self.one(), "public", {"mutate": False, "cleanup": True})
-        self.assertTrue(res[0]["skipped"])
+        self.assertTrue(not res[0]["skipped"] and not res[0]["ok"] and "not checked" in res[0]["detail"])  # not run, and never shown as fine
         self.assertEqual(USERS, {})
 
     def test_only_local_or_public(self):
         suite = {"tests": [{"name": "a", "only": "local", "steps": [{"path": "/"}]}, {"name": "b", "only": "public", "steps": [{"path": "/"}]}]}
-        self.assertEqual([r["skipped"] for r in self.run_suite_mode(suite, "local", {})], [False, True])
-        self.assertEqual([r["skipped"] for r in self.run_suite_mode(suite, "public", {})], [True, False])
+        self.assertEqual([r["tname"] for r in self.run_suite_mode(suite, "local", {})], ["a"])   # the other one runs at its own place: no "skipped" row
+        self.assertEqual([r["tname"] for r in self.run_suite_mode(suite, "public", {})], ["b"])
 
     def test_exec_cleanup_step(self):
         calls = []
@@ -207,8 +207,8 @@ class Suite(unittest.TestCase):
     def test_coverage_and_groups(self):
         w = Path(tempfile.mkdtemp())
         (w / "tests.json").write_text(json.dumps({"tests": [
-            {"name": "a", "group": "crud", "covers": ["GET /api/items/{id}"], "steps": []},
-            {"name": "b", "group": "auth", "covers": ["POST /api/login"], "steps": []}]}), encoding="utf-8")
+            {"name": "a", "group": "crud", "covers": ["GET /api/items/{id}", "DELETE /api/items/{id}"], "steps": [{"path": "/api/items/{{id}}"}]},
+            {"name": "b", "group": "auth", "covers": ["POST /api/login"], "steps": [{"method": "POST", "path": "/api/login"}]}]}), encoding="utf-8")
         eps = [{"method": "GET", "path": "/api/items/:id"}, {"method": "POST", "path": "/api/login"}, {"method": "DELETE", "path": "/api/items/:id"}]
         info = DT.suite_info(w, eps)
         self.assertEqual((info["coverage"]["covered"], info["coverage"]["total"]), (2, 3))
@@ -255,29 +255,31 @@ class Suite(unittest.TestCase):
         self.assertEqual(len(ran), len(rec["rows"]) - sum(1 for r in rec["rows"] if r["skipped"]))
         self.assertGreaterEqual(len(ran), 3)  # the setup, the blocked test and the independent one all count
 
-    def test_failed_or_disabled_setup_skips_dependent_tests(self):
+    def test_failed_or_disabled_setup_never_looks_green(self):
         bad = {"setup": [{"method": "POST", "path": "/nope", "expect": 200}], "teardown": [{"method": "DELETE", "path": "/me", "expect": [200, 204, 404]}], "tests": [
             {"name": "needs it", "needsSetup": True, "steps": [{"path": "/me", "auth": "Bearer {{token}}"}]},
             {"name": "independent", "steps": [{"path": "/"}]}]}
         res = self.run_suite(bad)
         self.assertFalse(res[0]["ok"])
         self.assertTrue(res[1]["blocked"] and res[2]["ok"])  # the setup FAILED: the dependent test is blocked = failed
-        off = self.run_suite_mode({**bad, "setup": self.SIGNUP}, "local", {"mutate": False, "cleanup": False})
-        self.assertTrue(off[0]["skipped"] and off[1]["skipped"] and off[2]["ok"])  # switched off on purpose: those stay skipped
+        off = self.run_suite_mode({**bad, "setup": self.SIGNUP}, "public", {"mutate": False, "cleanup": False})
+        self.assertEqual([r["ok"] for r in off], [False, False, True])  # switched off on the site: not checked = not passed
+        here = self.run_suite_mode({**bad, "vars": {"email": "a-{{rand}}@x.com"}, "setup": self.SIGNUP}, "local", {"mutate": False, "cleanup": False})
+        self.assertTrue(here[0]["ok"] and here[1]["ok"], here)          # on this PC the old switch is ignored: everything runs
 
     def test_the_real_site_never_gets_test_data_that_nothing_removes(self):
         """The incident: scenarios created accounts/groups on the real database and nothing deleted them."""
         t = lambda **k: {"name": "makes a user", "mutates": True, "steps": self.SIGNUP + [{"path": "/me", "auth": "Bearer {{token}}", "expect": 200}], **k}
         suite = {"vars": {"email": "u-{{rand}}@example.com"}, "tests": [t()]}
         pub = self.run_suite_mode(suite, "public", None)
-        self.assertTrue(pub[0]["skipped"] and "no `cleanup`" in pub[0]["detail"])
+        self.assertTrue(not pub[0]["ok"] and not pub[0]["skipped"] and "no `cleanup`" in pub[0]["detail"])
         self.assertTrue(self.run_suite_mode(suite, "local", None)[0]["ok"])  # on this PC (a throwaway copy) it still runs
         self.assertTrue(self.run_suite_mode({**suite, "tests": [t(cleanup=self.CLEAN)]}, "public", None)[0]["ok"])
         own = t(steps=self.SIGNUP + [{"method": "DELETE", "path": "/me", "auth": "Bearer {{token}}", "expect": [200, 204, 404]}])
         self.assertTrue(self.run_suite_mode({**suite, "tests": [own]}, "public", None)[0]["ok"])  # deletes itself
         # a shared account without a teardown would stay on the real site
         res = self.run_suite_mode({**suite, "setup": self.SIGNUP, "tests": [{"name": "x", "needsSetup": True, "steps": [{"path": "/"}]}]}, "public", None)
-        self.assertTrue(res[0]["skipped"] and "teardown" in res[0]["detail"] and res[1]["skipped"])
+        self.assertTrue(not res[0]["ok"] and "teardown" in res[0]["detail"] and not res[1]["ok"])
         # a failed cleanup stops further test data on the real site
         bad_clean = [{"method": "DELETE", "path": "/no-such-route", "expect": 200}]
         res = self.run_suite_mode({**suite, "tests": [t(name="first", cleanup=bad_clean), t(name="second", cleanup=self.CLEAN)]}, "public", None)
@@ -292,7 +294,7 @@ class Suite(unittest.TestCase):
         self.assertIn("test-token.txt", (w / ".gitignore").read_text(encoding="utf-8"))
         res = asyncio.run(DT.run_suite(self.base, {"setup": [{"path": "/hdr", "check": {"token": tok}}],
                                                    "tests": [{"name": "t", "needsSetup": True, "steps": [{"path": "/hdr", "check": {"token": tok}}]}]},
-                                       headers=DT.test_headers(w)))
+                                       mode="local", headers=DT.test_headers(w)))
         self.assertTrue(all(r["ok"] for r in res), res)
 
     def test_each_expands_one_entry_into_many_tests(self):

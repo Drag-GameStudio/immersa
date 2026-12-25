@@ -21,6 +21,7 @@ from shared.config import RES, ROOT
 
 from . import hosting as H
 from . import oracle as O
+from . import quality as Q
 from . import release as R
 
 TOOLS_DIR = RES / "tools"
@@ -274,17 +275,12 @@ async def endpoint_checks(t: Target, port: int, endpoints: list[dict]) -> list[d
         auth, has_param = bool(e.get("auth")), bool(PARAM_RE.search(path))
         name = f"{method} {path}"
         if method != "GET" and not auth:
-            out.append({"name": f"endpoint {name}", "ok": True, "detail": "skipped: public write request — tests never change data",
-                        "level": "skip"})
-            continue
-        if has_param and not auth:
-            out.append({"name": f"endpoint {name}", "ok": True, "detail": "skipped: needs an id/parameter", "level": "skip"})
-            continue
-        plan.append((method, PARAM_RE.sub("1", path), auth, name))
+            continue  # an open write request would change real data: the saved scenarios check it (they clean up), this quick check does not claim anything about it
+        plan.append((method, PARAM_RE.sub("1", path), auth, name, has_param))
     if not plan:
         return out
-    results = await t.http_many(port, [(m, pth) for m, pth, _, _ in plan])
-    for (method, _, auth, name), (st, ms) in zip(plan, results):
+    results = await t.http_many(port, [(m, pth) for m, pth, *_ in plan])
+    for (method, _, auth, name, has_param), (st, ms) in zip(plan, results):
         tm = f" in {ms:.0f} ms" if st else ""
         if st is None:
             ok, lvl, det = False, "fail", "no response"
@@ -302,6 +298,8 @@ async def endpoint_checks(t: Target, port: int, endpoints: list[dict]) -> list[d
         else:
             if st < 400:
                 ok, lvl, det = True, "ok", f"{st}{tm}"
+            elif has_param and st in (400, 404, 422):
+                ok, lvl, det = True, "ok", f"{st}{tm} — answers cleanly to an id that may not exist"
             elif st in (401, 403):
                 ok, lvl, det = False, "warn", f"{st}{tm} — requires sign-in, but is public in the architecture"
             elif st == 422:
@@ -377,7 +375,7 @@ async def test(t: Target, public: bool = True, endpoints: list[dict] | None = No
     if suite and port and run_scn:
         base = suite_base(t, port)
         if base:
-            n = len((suite.get("tests") or [])[:MAX_TESTS])
+            n = len(tests_for(suite, "public" if t.name == "oracle" else "local"))
             say("phase", {"text": f"scenarios from tests.json: 0/{n}…"})
             done = [0]
 
@@ -659,13 +657,17 @@ async def op(p: dict, target: str, args: list[str], holder=None, on_line=None) -
         res = await run_suite(base, suite, mode=mode, settings=test_settings(t.w)[mode], exec_fn=exec_in(t), headers=test_headers(t.w))
         ran = [r for r in res if not r.get("skipped")]
         good = sum(1 for r in ran if r["ok"])
-        head = f"scenarios: {good}/{len(ran)} passed, {len(res) - len(ran)} skipped (mode {mode}, base {base})"
+        g = Q.gate(suite_cfg(t.w), known_endpoints(t.w, (p.get("board") or {}).get("endpoints")), t.w)
+        cv = g["coverage"]
+        head = (f"scenarios: {good}/{len(ran)} passed (mode {mode}, base {base})\nfunctional coverage: {cv['pct']}% ({cv['covered']}/{cv['total']} endpoints with a successful request; "
+                f"minimum {cv['target']}%), findings: {g['bad']} serious, {g['weak']} weak")
         if full:
             body = "\n".join(("– " if r.get("skipped") else "✓ " if r["ok"] else "✗ ") + r["name"][10:] + ": " + r["detail"] for r in res)
         else:  # short by default: only what needs attention (every extra line is paid for again on each following step)
             body = "\n".join(("– " if r.get("skipped") else "✗ ") + r["name"][10:] + ": " + "\n    ".join(r["detail"].splitlines()[:3])
                              for r in res if r.get("skipped") or not r["ok"])
-            body += "\n(passed tests are not listed; --all lists everything, --only <text> re-runs tests whose name contains the text)"
+            todo_ = Q.todo_text(g) if not only else ""
+            body += ("\n" + todo_ if todo_ else "") + "\n(passed tests are not listed; --all lists everything, --only <text> re-runs tests whose name contains the text)"
         return (0 if good == len(ran) else 1), head + "\n" + body
     if cmd == "graph":
         g = await graph(t)
@@ -912,18 +914,29 @@ def _norm_ep(method: str, path: str) -> str:
     return f"{str(method).upper()} /{'/'.join(segs)}"
 
 
+def known_endpoints(w: Path, endpoints: list[dict] | None = None) -> list[dict]:
+    """Everything the app can do over HTTP: the contract of the running site (when it has one) plus the endpoints of the architecture."""
+    try:
+        spec = json.loads((w / AUTO_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        spec = None
+    out, seen = [], set()
+    for e in [*Q.spec_endpoints(spec if isinstance(spec, dict) else None), *(endpoints or [])]:
+        k = Q.key_of(e.get("method"), e.get("path") or "/")
+        if e.get("path") and k not in seen:
+            seen.add(k)
+            out.append(e)
+    return out
+
+
 def suite_info(w: Path, endpoints: list[dict] | None = None) -> dict:
     s = suite_cfg(w)
     f = w / SUITE_FILE
     tests = s.get("tests") or []
     groups: dict[str, int] = {}
-    covered: set[str] = set()
     for x in tests:
         g = str(x.get("group") or "other")
         groups[g] = groups.get(g, 0) + 1
-        for c in x.get("covers") or []:
-            m, _, pth = str(c).strip().partition(" ")
-            covered.add(_norm_ep(m, pth))
     out = {"count": len(tests), "names": [str(x.get("name", "")) for x in tests][:MAX_TESTS], "groups": [str(x.get("group") or "other") for x in tests][:MAX_TESTS],
            "byGroup": groups, "at": int(f.stat().st_mtime * 1000) if f.exists() else None}
     if s.get("setup"):
@@ -932,10 +945,12 @@ def suite_info(w: Path, endpoints: list[dict] | None = None) -> dict:
         if s.get("teardown"):
             out["names"].append("teardown: remove the shared test account")
             out["groups"].append("setup")
-    if endpoints:
-        want = {_norm_ep(e.get("method", "GET"), e.get("path", "/")): f"{str(e.get('method', 'GET')).upper()} {e.get('path', '/')}" for e in endpoints if e.get("path")}
-        hit = [k for k in want if k in covered]
-        out["coverage"] = {"covered": len(hit), "total": len(want), "uncovered": [want[k] for k in want if k not in covered][:12]}
+    eps = known_endpoints(w, endpoints)
+    if tests:
+        g = Q.gate(s, eps, w)
+        out["quality"] = {k: g[k] for k in ("ok", "bad", "weak", "findings", "parity")}
+        if eps:
+            out["coverage"] = g["coverage"]
     return out
 
 
@@ -973,12 +988,14 @@ def test_settings(w: Path) -> dict:
     out = {"preDeploy": bool(cur.get("preDeploy", TEST_DEFAULTS["preDeploy"]))}
     for m in ("local", "public"):
         out[m] = {k: bool((cur.get(m) or {}).get(k, v)) for k, v in TEST_DEFAULTS[m].items()}
+    out["local"]["mutate"] = True  # nothing is skipped on this PC (an old project may still have the switch off)
     return out
 
 
-def _skip_row(name: str, why: str, mutates: bool = False, tc: dict | None = None) -> dict:
-    return {"name": f"scenario: {name}", "ok": True, "detail": why, "level": "skip", "mutates": mutates, "skipped": True, "cleanup": "",
-            "group": str((tc or {}).get("group") or ""), "covers": list((tc or {}).get("covers") or [])[:12], "ms": 0}
+def not_checked_row(name: str, why: str, mutates: bool = False, tc: dict | None = None) -> dict:
+    """A test that may not run here (test data is switched off, nothing would remove it from the real site). There are no skipped tests: what was not checked
+    is not green, it is shown as a problem together with what to do about it."""
+    return {**_blocked_row(name, why, mutates, tc), "detail": "not checked: " + why}
 
 
 def _blocked_row(name: str, why: str, mutates: bool = False, tc: dict | None = None) -> dict:
@@ -1391,12 +1408,17 @@ def auto_tests(spec: dict, setup: list | None) -> list[dict]:
     return out
 
 
-MAX_TESTS = 300
+MAX_TESTS = 1000  # a safety limit, far above any real suite: nothing may be left out silently
 
 
 def _leaves_data(tc: dict) -> bool:
     """A test that creates data but neither cleans up (`cleanup` steps) nor deletes (a DELETE request among its own steps) would stay on the real site."""
     return bool(tc.get("mutates")) and not tc.get("cleanup") and not any(str(x.get("method", "")).upper() == "DELETE" for x in tc.get("steps") or [] if isinstance(x, dict))
+
+
+def tests_for(suite: dict, mode: str) -> list[dict]:
+    """The tests that belong to this place. "only": "public" checks (HTTPS, the real domain) do not exist on this PC: they are not "skipped" here, they run there."""
+    return [t for t in (suite.get("tests") or [])[:MAX_TESTS] if isinstance(t, dict) and str(t.get("only") or "") in ("", mode)]
 
 
 async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public", settings: dict | None = None, exec_fn=None, headers: dict | None = None, ignored: set | None = None) -> list[dict]:
@@ -1412,6 +1434,9 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
     jar = httpx.Cookies()
     setup_ok: bool | None = None  # None: there is no setup
     setup_steps, teardown_steps = suite.get("setup") or [], suite.get("teardown") or []
+    todo = tests_for(suite, mode)
+    if mode == "local":
+        st_["mutate"] = True  # a throw-away copy on this PC: nothing to protect, so nothing is left out
     base_env = {"rand": _s.token_hex(4), "ts": str(int(time.time())), "mode": mode, "base": base}
     base_env.update(_sub(suite.get("vars") or {}, base_env))
     base_env.update(_sub(((suite.get("env") or {}).get(mode) or {}).get("vars") or {}, base_env))
@@ -1420,10 +1445,10 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
     if setup_steps:
         if mode == "public" and st_["mutate"] and not teardown_steps:
             setup_ok = False
-            out.append(_skip_row("setup: shared test account", "skipped: the real site would keep the test account (there is no `teardown` that deletes it). Add a teardown or run it on this PC", True, {}))
+            out.append(not_checked_row("setup: shared test account", "the real site would keep the test account (there is no `teardown` that deletes it). Press “Raise quality with Claude” to add one", True, {}))
         elif not st_["mutate"]:
             setup_ok = False
-            out.append(_skip_row("setup: shared test account", f"skipped: tests that create data are switched off for {'this PC' if mode == 'local' else 'the public site'}", True, {}))
+            out.append(not_checked_row("setup: shared test account", "tests that create data are switched off for the public site (settings below)", True, {}))
         else:
             shared = dict(base_env)
             lines0: list[str] = []
@@ -1438,21 +1463,20 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
                         "detail": (f"{len(lines0)} step(s) in {ms0:.0f} ms" if setup_ok else why + "\nTests that need the shared account are blocked: they count as failed.") + ("\n  " + "\n  ".join(lines0) if lines0 else "")})
         if on_result:
             on_result(out[-1])
-    for i, tc in enumerate((suite.get("tests") or [])[:MAX_TESTS]):
+    for i, tc in enumerate(todo):
         name = str(tc.get("name") or f"test {i + 1}")
         mutates = bool(tc.get("mutates"))
-        only = str(tc.get("only") or "")
-        if only in ("local", "public") and only != mode:
-            out.append(_skip_row(name, f"skipped: this test runs only {only}", mutates, tc))
+        if not [x for x in tc.get("steps") or [] if isinstance(x, dict)]:
+            out.append(_blocked_row(name, "the test has no steps, so it checks nothing", mutates, tc))
         elif tc.get("needsSetup") and setup_ok is not True:
             if setup_failed:
                 out.append(_blocked_row(name, "the shared test account could not be created (see the setup row)", mutates, tc))
             else:
-                out.append(_skip_row(name, "skipped: the shared test account was not created (see the setup row)", mutates, tc))
+                out.append(not_checked_row(name, "the shared test account was not created (see the setup row)", mutates, tc))
         elif mutates and not st_["mutate"]:
-            out.append(_skip_row(name, f"skipped: tests that create data are switched off for {'this PC' if mode == 'local' else 'the public site'} (DevOps → Tests → settings)", True, tc))
+            out.append(not_checked_row(name, "tests that create data are switched off for the public site (DevOps → Tests → settings)", True, tc))
         elif mode == "public" and not tc.get("needsSetup") and _leaves_data(tc):
-            out.append(_skip_row(name, "skipped on the real site: it creates data and has no `cleanup` steps, so the test data would stay in your database (runs on this PC only)", True, tc))
+            out.append(not_checked_row(name, "it creates data and has no `cleanup` steps, so the test data would stay in your real database. Press “Raise quality with Claude” to add them", True, tc))
         elif mode == "public" and mutates and dirty:
             out.append(_blocked_row(name, "an earlier test could not clean up after itself, so no more test data is created on the real site", True, tc))
         else:
@@ -1498,7 +1522,8 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
                         "cleanup": "done" if tok else "failed: " + twhy, "group": "setup", "covers": [], "ms": 0,
                         "detail": ("removed" if tok else twhy + "\n⚠ remove the shared test account by hand") + ("\n  " + "\n  ".join(lines1) if lines1 else "")})
         else:
-            out.append(_skip_row("teardown: remove the shared test account", "skipped: cleanup is switched off for this place, the shared test account stays", True, {}))
+            out.append({"name": "scenario: teardown: remove the shared test account", "ok": True, "level": "warn", "mutates": True, "skipped": False, "cleanup": "off", "group": "setup",
+                        "covers": [], "ms": 0, "detail": "cleanup is switched off for this place: the shared test account stays"})
         if on_result:
             on_result(out[-1])
     if st_["cleanup"] and st_["mutate"] and exec_fn and getattr(exec_fn, "services", None) and any(r.get("mutates") and not r.get("skipped") for r in out):
@@ -1535,7 +1560,7 @@ def exec_in(t: Target):
 
 def suite_record(rows: list[dict], target: str | None, base: str, mode: str) -> dict:
     ran = [r for r in rows if not r.get("skipped")]
-    return {"ok": all(r["ok"] or r.get("ignored") for r in ran), "at": int(time.time() * 1000), "target": target, "base": base, "mode": mode,
+    return {"ok": bool(ran) and all(r["ok"] or r.get("ignored") for r in ran), "at": int(time.time() * 1000), "target": target, "base": base, "mode": mode,
             "rows": [{"name": r["name"][10:] if str(r["name"]).startswith("scenario: ") else r["name"], "ok": bool(r["ok"]), "detail": str(r["detail"])[:900],
                       "mutates": bool(r.get("mutates")), "skipped": bool(r.get("skipped")), "blocked": bool(r.get("blocked")), "cleanup": r.get("cleanup", ""),
                       "ignored": bool(r.get("ignored")), "tname": r.get("tname", "")} for r in rows]}
@@ -1582,8 +1607,8 @@ Cleaning up test data: a test that creates data has "mutates": true and a "clean
 run settings allow it (by default: on the public site yes, on this PC no), so a created test user can be deleted again. Steps whose variables were never
 filled in (the test stopped before sign-up) are skipped. Besides normal request steps a cleanup may contain {"exec": {"service": "db", "command": "psql -U app -c \\"delete from users where email='{{email}}'\\""}}
 - a command inside a docker compose service - for apps that have no "delete my account" endpoint.
-HARD RULE for the real site: a test that creates data and has neither `cleanup` steps nor its own DELETE step is SKIPPED there (it would stay in the user's database), a shared
-`setup` without `teardown` is skipped too, and after one failed cleanup no more test data is created. Always write the cleanup (or a teardown that deletes the account).
+HARD RULE for the real site: a test that creates data and has neither `cleanup` steps nor its own DELETE step is NOT RUN there and counts as FAILED (it would stay in the user's
+database), a shared `setup` without `teardown` counts as failed too, and after one failed cleanup no more test data is created. Always write the cleanup (or a teardown that deletes the account).
 Shared account (sign-up happens ONCE for the whole run, not in every test): top-level "setup": [steps] runs first (sign up + sign in, `save` the token and ids), tests that need that account
 have "needsSetup": true and just use {{token}} / {{email}} (cookies are shared too), top-level "teardown": [steps] runs at the very end and deletes the account (a request step or {"exec": ...}).
 Tests that must create their own users (sign-up, duplicate e-mail, wrong password, "user B must not see user A's data") do not use needsSetup. Example:
@@ -1592,5 +1617,6 @@ Tests that must create their own users (sign-up, duplicate e-mail, wrong passwor
  "teardown": [{"method": "DELETE", "path": "/api/users/me", "auth": "Bearer {{token}}", "expect": [200, 204, 404]}]
 Compact repeated tests with "each": {"name": "authz: {{m}} {{p}} without a token - 401", "each": [{"m": "GET", "p": "/api/me"}, {"m": "DELETE", "p": "/api/items/1"}],
  "covers": ["{{m}} {{p}}"], "steps": [{"method": "{{m}}", "path": "{{p}}", "expect": [401, 403]}]} becomes one test per row (a row's {{key}} fills the whole test; "expect": "{{code}}" keeps the number).
+There is no way to skip a test: "skip", "disabled" and similar keys are reported as defects, a test without steps fails.
 Per-environment: "only": "local" | "public" limits a test to one place; "env": {"local": {"vars": {...}}, "public": {"vars": {...}}} adds variables per place.
 Private endpoints: sign up a new test user in the test itself, then call the private endpoints with its token (save the token with "save")."""

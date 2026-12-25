@@ -166,6 +166,9 @@ npm run build      # → ../web/app
 ## Saved tests and settings backup
 
 - **DevOps → Tests.** Claude writes HTTP scenario tests for the running site **once** (sign-up, sign-in, protected pages, bad input) and saves them in the project (`.immersa_cache/deploy/tests.json`). After that the **Run tests** button runs them in seconds, without Claude and without tokens, and shows every scenario with its result. *Rewrite with Claude* replaces them when the site changes.
+  - **The tests are measured, not trusted.** An endpoint counts as covered only when a test sends it a request that must succeed; at least **80%** of the app's functions must be covered. Tests that prove nothing (no steps, "200 or 404", a mock, switched off, data nobody removes) are listed. While something is wrong, Claude is sent back to fix it (*Raise quality with Claude* does the same by hand).
+  - **Nothing is skipped.** On this PC every test runs. On the real site a test that would leave data behind is not run and is shown as a problem, never as passed.
+  - **Like in production.** The tests use the built containers, the real database and the real sign-in; a debug mode, a development server or switched-on mocks in the tested stack are reported.
 - **Settings → Backup.** *Export* saves the projects folder, the list of projects, your servers and interface preferences to one JSON file in your Downloads folder; *Import* restores them on a new PC or after reinstalling Windows (projects come back from their own `.immersa_cache`). API keys and the SSH keys to your servers are included only if you tick *Include keys*; passwords are never stored.
 
 ## Documentation and tests
