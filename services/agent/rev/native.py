@@ -427,7 +427,7 @@ def _core(F: dict, side: dict | None = None, most: int = 8) -> None:
     sizes = Counter(label[a] for a in rest - hub)
     big = [k for k, n in sizes.most_common(most) if n >= max(15, len(rest) * 0.03)] if len(rest) > 150 else []
     for a in rest:
-        F[a]["part"] = f"Logic {big.index(label[a]) + 1}" if label[a] in big else "Shared code" if a in hub else "Core logic"
+        F[a]["part"] = f"Logic {big.index(label[a]) + 1}" if label.get(a) in big else "Shared code" if a in hub else "Core logic"
 
 
 # ---------------- pseudo-code (Ghidra) ----------------

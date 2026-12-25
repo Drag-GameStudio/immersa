@@ -258,7 +258,7 @@ def _analyze(inv: dict, base: Path, root: Path, work: Path, say, stop, hold, dee
         except (BuildError, N.NativeError, T.ToolError, OSError, ValueError, KeyError, subprocess.SubprocessError, MemoryError) as e:
             if stop():
                 raise BuildError("Stopped") from e
-            notes.append(f"{b['path']}: {str(e)[:300]}")
+            notes.append(f"{b['path']}: " + (str(e)[:300] if isinstance(e, (BuildError, N.NativeError, T.ToolError, OSError)) else f"could not be read ({e.__class__.__name__}: {str(e)[:120]})"))
             return False
 
     def add(b: dict, res: dict, how: str) -> None:
