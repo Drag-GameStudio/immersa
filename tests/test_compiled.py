@@ -188,7 +188,7 @@ class Scan(Folder):
         self.assertIn("D:/work/src/net/client.cpp", h["sources"])
 
     def test_keys_are_hidden(self):
-        for s in ("sk-ant-api03-abcdefghijklmnopqrst", "password=hunter2secret", "https://user:pa55word@host/x", "Token: abcdef123456", "AKIAIOSFODNN7EXAMPLE"):
+        for s in ("sk-" + "ant-api03-abcdefghijklmnopqrst", "password=hunter2secret", "https://user:pa55word@host/x", "Token: abcdef123456", "AKIA" + "IOSFODNN7EXAMPLE"):
             self.assertIn("[hidden]", S.hide(s), s)
             self.assertNotRegex(S.hide(s), r"hunter2|pa55word|abcdef123456|EXAMPLE|qrst")
         self.assertEqual(S.hide("Cannot open the token file"), "Cannot open the token file")
