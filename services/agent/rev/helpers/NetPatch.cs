@@ -254,7 +254,7 @@ class Finder : BaseAssemblyResolver {
         return seen.Values;
     }
     static string[] Managed(string f) {
-        try { using var m = ModuleDefinition.ReadModule(f); return m.AssemblyReferences.Select(r => r.Name).ToArray(); }
+        try { using var m = ModuleDefinition.ReadModule(f); return m.Assembly == null ? null : m.AssemblyReferences.Select(r => r.Name).ToArray(); }
         catch (Exception e) when (e is BadImageFormatException or IOException or ArgumentException) { return null; }
     }
 }
