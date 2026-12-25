@@ -2,6 +2,7 @@ import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from 're
 import * as C from '../core.js';
 import { useCoreEvent, useCoreEvents } from '../hooks.js';
 import { PlanActions } from './worlds.jsx';
+import { GitHubCard } from './GitHub.jsx';
 import { Bare, Panel, StopBtn, mdToHtml, useUi } from './ui.jsx';
 import { Clip, Gear, Home, Ico, Key, Mic, Terminal, Visor } from './icons.jsx';
 import { KeyDialog } from './Secrets.jsx';
@@ -456,6 +457,7 @@ export function HistoryPanel() {
   );
   return (
     <Panel id="history" title="Version history" icon="" count={h.commits.length} footer={footer}>
+      {h.available && <GitHubCard />}
       {h.available && <ArchSync />}
       {!h.available && <p className="muted">Git not found. Install Git (git-scm.com) and restart the server.</p>}
       {h.available && !h.commits.length && <p className="muted">No versions yet. They are saved automatically after each Claude step.</p>}

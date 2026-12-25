@@ -172,6 +172,14 @@ npm run build      # → ../web/app
   - **Like in production.** The tests use the built containers, the real database and the real sign-in; a debug mode, a development server or switched-on mocks in the tested stack are reported.
 - **Settings → Backup.** *Export* saves the projects folder, the list of projects, your servers and interface preferences to one JSON file in your Downloads folder; *Import* restores them on a new PC or after reinstalling Windows (projects come back from their own `.immersa_cache`). API keys and the SSH keys to your servers are included only if you tick *Include keys*; passwords are never stored.
 
+## GitHub
+
+Code → **Versions** has a GitHub card for every project: *Publish* creates a repository (private by default) and pushes every version, *Connect* links an existing one, then *Push*, *Pull* and *Pull request*; it shows what is not pushed or pulled yet, open pull requests and the state of GitHub Actions. *Push every saved version by itself* does it after each step. *Import → Download from GitHub* clones a repository and opens it as a project.
+
+- Sign-in: a token in **Settings → Keys** (fine-grained: *Contents* and *Pull requests* read and write, plus *Administration* to create repositories), or the GitHub CLI if you are signed in there. The token stays on this PC, is given to Git only for the moment of the push and never appears in addresses, logs or messages; other programs that Immersa starts do not get it.
+- Nothing is ever force-pushed. When both sides changed, a normal merge is made; if the same lines changed, nothing is touched and you are told which files.
+- The project's versions include `.immersa_cache` with your chat with Claude, so pushing to a **public** repository asks first.
+
 ## Documentation and tests
 
 - [Architecture](docs/ARCHITECTURE.md): services, agent design, safety boundaries, deployment.

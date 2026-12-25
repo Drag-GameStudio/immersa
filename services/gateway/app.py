@@ -572,6 +572,36 @@ async def restore(pid: str, request: Request):
     return await call("vcs", "POST", f"/repos/{pid}/restore", json=await request.json(), timeout=300)
 
 
+@app.get("/api/github")
+async def github_account():
+    return await call("vcs", "GET", "/github", timeout=40)
+
+
+@app.post("/api/github/clone")
+async def github_clone(request: Request):
+    if not is_local(request) and not FULL_ACCESS:
+        raise AppError(403, "Import is only available on the PC itself")
+    r = await call("vcs", "POST", "/github/clone", json=await request.json(), timeout=1600)
+    if r.get("created") and not r.get("restored"):
+        try:
+            await call("agent", "POST", "/runs", json={"pid": r["id"], "kind": "analyze"})
+        except ServiceError:
+            pass
+    return r
+
+
+@app.get("/api/p/{pid}/github")
+async def github_state(pid: str, fetch: bool = False):
+    return await call("vcs", "GET", f"/repos/{pid}/github", params={"fetch": fetch}, timeout=120)
+
+
+@app.post("/api/p/{pid}/github/{action}")
+async def github_action(pid: str, action: str, request: Request):
+    if action not in ("create", "link", "unlink", "push", "pull", "pr", "auto"):
+        raise AppError(404, "Unknown action")
+    return await call("vcs", "POST", f"/repos/{pid}/github/{action}", json=await request.json(), timeout=900)
+
+
 @app.get("/api/p/{pid}/arch-sync")
 async def arch_sync_get(pid: str):
     return await call("vcs", "GET", f"/repos/{pid}/arch-sync", timeout=60)
@@ -717,6 +747,9 @@ async def keys_check(name: str):
             return {"ok": False, "text": msg[:160]}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "text": f"Could not reach Google: {e.__class__.__name__}"}
+    if name == "IMMERSA_GITHUB_TOKEN":
+        a = await call("vcs", "GET", "/github", timeout=40)
+        return {"ok": True, "text": f"Signed in as {a['login']}"} if a.get("signedIn") else {"ok": False, "text": str(a.get("error") or "GitHub did not accept the token")[:200]}
     return {"ok": True, "text": "Saved"}
 
 

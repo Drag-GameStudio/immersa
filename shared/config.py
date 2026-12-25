@@ -64,7 +64,14 @@ KEYS = [
     {"name": "GEMINI_API_KEY", "title": "Google Gemini", "feature": "voice",
      "use": "Voice input and spoken replies. Everything else works without it.",
      "url": "https://aistudio.google.com/apikey", "free": True},
+    {"name": "IMMERSA_GITHUB_TOKEN", "title": "GitHub", "feature": "github", "private": True,
+     "use": "Publish projects, push, pull and open pull requests (Code → Versions). Make a fine-grained token with Contents and Pull requests: read and write (Administration too, if Immersa should create repositories). Not needed when you are signed in to the GitHub CLI.",
+     "url": "https://github.com/settings/personal-access-tokens/new", "free": True},
 ]
+# These never enter the environment of the services: every program started from here (Claude, the tests of a project, a build) would inherit them. env_value() reads them from the file.
+PRIVATE_KEYS = {k["name"] for k in KEYS if k.get("private")}
+for _k in PRIVATE_KEYS:
+    os.environ.pop(_k, None)
 _env_cache: tuple[float, dict] = (0.0, {})
 
 
@@ -99,7 +106,8 @@ def set_env(name: str, value: str) -> None:
     if not done:
         out.append(f"{name}={value}")
     p.write_text("\n".join(out) + "\n", encoding="utf-8")
-    os.environ[name] = value
+    if name not in PRIVATE_KEYS:
+        os.environ[name] = value
 
 IS_WIN = os.name == "nt"
 HOME = Path.home()
