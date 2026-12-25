@@ -1,0 +1,3 @@
+# Only for running Immersa's own tests: the module that runs the tests of the users' projects is tested with the real tools.
+pytest>=8
+coverage>=7.10

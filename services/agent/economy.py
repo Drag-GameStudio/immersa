@@ -106,7 +106,7 @@ def files_hint(files: list[str]) -> str:
 PRICES = {"haiku": (1.0, 0.10, 1.25, 5.0), "sonnet": (3.0, 0.30, 3.75, 15.0), "opus": (15.0, 1.50, 18.75, 75.0)}
 # Optional per-run cost cap in $ (a stuck or looping run is stopped). OFF by default: on a subscription the $ figure is only an estimate at API prices and does not match
 # the plan's real limit. IMMERSA_RUN_BUDGET_SCALE=1 turns the caps on, 2 doubles every cap.
-BUDGETS = {"tests": 3.0, "moretests": 2.0, "fixtests": 2.0, "approve": 5.0, "implement": 3.0, "chat": 2.0, "tools": 2.0, "oracle": 2.0, "docker": 2.0, "deploy": 2.0,
+BUDGETS = {"tests": 3.0, "moretests": 2.0, "fixtests": 2.0, "codetests_write": 4.0, "approve": 5.0, "implement": 3.0, "chat": 2.0, "tools": 2.0, "oracle": 2.0, "docker": 2.0, "deploy": 2.0,
            "logic": 2.0, "analyze_ai": 3.0}
 DEFAULT_BUDGET = 2.0
 

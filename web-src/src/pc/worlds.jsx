@@ -66,6 +66,7 @@ const ICONS = {
   logic: <><path d="M4 6h10M4 12h16M4 18h7" /><circle cx="18" cy="6" r="2" /><circle cx="15" cy="18" r="2" /></>,
   devops: <><path d="M4 17l5-5 4 4 7-8" /><path d="M15 8h5v5" /></>,
   code: <><path d="M9 7l-5 5 5 5M15 7l5 5-5 5" /></>,
+  tests: <><path d="M5 5h14v14H5z" /><path d="M8.5 12.5l2.5 2.5 4.5-5" /></>,
   testrun: <><circle cx="12" cy="12" r="9" /><path d="M10 8.5v7l6-3.5z" /></>,
   servers: <><rect x="3" y="4" width="18" height="6" rx="1.5" /><rect x="3" y="14" width="18" height="6" rx="1.5" /><path d="M7 7h.01M7 17h.01" /></>,
   optimize: <><path d="M13 3L5 13h6l-1 8 8-10h-6z" /></>,
@@ -92,7 +93,7 @@ export function BuildBar() {
   const steps = [
     ['arch', 'Architecture', p.board.cards.length > 0],
     ['logic', 'Logic', (m.logic?.modules || []).length > 0],
-    ...(C.isWeb() ? [['devops', 'DevOps', (m.devops?.tiers || []).length > 0]] : []),
+    ...(C.isWeb() ? [['devops', 'DevOps', (m.devops?.tiers || []).length > 0]] : [['tests', 'Tests', !!m.codeTests?.ok]]),
     ['prompt', 'Prompt', !!m.prompt?.text],
   ];
   const openPrompt = async () => {
@@ -238,7 +239,7 @@ export function HubView() {
         <div className="hub-title">
           <h1>Projects</h1>
           <p className="hub-lead">Describe an idea — Immersa designs the architecture, maps the logic, writes the code, then deploys and tests it.</p>
-          <div className="hub-steps">{C.WORLDS.filter(w => w.step).map(w => <span key={w.id}><b>{w.step}</b>{w.title}<small>{w.hint}</small></span>)}</div>
+          <div className="hub-steps">{C.WORLDS.filter(w => w.step && !w.notWeb).map(w => <span key={w.id}><b>{w.step}</b>{w.title}<small>{w.hint}</small></span>)}</div>
           <p className="hub-meta">{state.info?.engine || 'Claude Code'} · {state.projects.length} project{state.projects.length === 1 ? '' : 's'}{state.info?.fullAccess ? ' · full PC access' : ''} · <button className="linkbtn" onClick={() => setTour(true)}>Take the tour</button></p>
           <div className="row hub-actions">
             {cur && <button className="primary-btn" onClick={() => open(cur.id)}>Continue “{cur.title}”</button>}

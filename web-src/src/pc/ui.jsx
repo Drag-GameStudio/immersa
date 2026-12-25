@@ -62,8 +62,8 @@ function TestToast() {
   const ran = rows.filter(c => !c.skipped), failed = ran.filter(c => !c.ok && !c.ignored).length, passed = ran.filter(c => c.ok || c.ignored).length;
   const total = Math.max(L.total || 0, rows.length), done = rows.length;
   const secs = Math.round(((L.endedAt || Date.now()) - L.startedAt) / 1000);
-  const where = L.target === 'local' ? 'on this PC' : L.target ? 'on the server' : '';
-  const open = () => { C.setWorld('devops'); C.setDevTab('tests'); dismiss(); };
+  const where = L.target === 'local' || L.target === 'code' ? 'on this PC' : L.target ? 'on the server' : '';
+  const open = () => { if (L.target === 'code') C.setWorld('tests'); else { C.setWorld('devops'); C.setDevTab('tests'); } dismiss(); };
   const st = !L.ended ? 'run' : L.ok ? 'ok' : 'bad';
   const dismiss = () => { setFly(true); setTimeout(() => { setGone(L.startedAt); setFly(false); setDx(0); }, 220); }; // the run itself goes on, only the card leaves
   const down = e => { if (e.target.closest('button')) return; x0.current = e.clientX; setDrag(true); try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* no active pointer */ } };

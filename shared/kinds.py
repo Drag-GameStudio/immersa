@@ -26,7 +26,7 @@ KINDS: dict[str, dict] = {
     "worker": {"title": "Worker / pipeline", "web": False, "hint": "takes jobs from a queue, a stream or files and processes them"},
     "ml": {"title": "ML / data science", "web": False, "hint": "data in, trained model or analysis out; notebooks and training scripts"},
     "tests": {"title": "Autotests", "web": False, "hint": "automated tests for another system (UI / API / load / e2e): show suites, test cases, fixtures and helpers, the system under test as an external card, and reports as output"},
-    "app": {"title": "Desktop, mobile or game", "web": False, "hint": "has its own window or screen and an event loop"},
+    "app": {"title": "Desktop, mobile or game", "web": False, "hint": "has its own window or screen and an event loop; also browser extensions and plug-ins of other programs"},
     "other": {"title": "Other", "web": False, "hint": "anything else"},
 }
 WEB_ONLY_WORLDS = ("devops", "servers", "optimize")  # tabs that exist for web apps only
@@ -36,7 +36,8 @@ SKIP = {".git", "node_modules", "venv", ".venv", "env", "__pycache__", "dist", "
 MANIFESTS = ("package.json", "requirements.txt", "pyproject.toml", "setup.py", "setup.cfg", "Pipfile", "go.mod", "Cargo.toml", "composer.json",
              "pom.xml", "build.gradle", "build.gradle.kts", "Gemfile", "pubspec.yaml", "environment.yml", "Dockerfile")
 CODE_EXT = {".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".java", ".kt", ".cs", ".cpp", ".cc", ".c", ".h", ".php", ".rb", ".swift", ".lua", ".sh", ".ps1",
-            ".ipynb", ".gd", ".dart", ".scala", ".r", ".jl"}
+            ".ipynb", ".gd", ".dart", ".scala", ".r", ".jl", ".mjs", ".cjs", ".vue", ".svelte", ".fs", ".vb", ".hs", ".ex", ".exs", ".erl", ".clj", ".pl", ".pm", ".zig", ".nim", ".cr",
+            ".m", ".mm", ".hpp", ".cxx", ".pas", ".ino", ".sol", ".groovy", ".bat", ".cmd", ".bash", ".zsh", ".fish", ".vbs", ".ahk", ".au3", ".tcl", ".ml", ".sql", ".tf"}
 
 # words in manifests (dependency names) -> kind. Checked as whole words, case-insensitive.
 TEST_DEPS = ("pytest", "unittest2", "nose", "robotframework", "robotframework-seleniumlibrary", "selenium", "playwright", "@playwright/test", "cypress", "puppeteer", "jest",
@@ -93,6 +94,18 @@ def _scan(root: Path, limit: int = 600) -> tuple[list[str], str, dict]:
                 facts["notebooks"] += 1
             if f.lower() == "index.html":
                 facts["html"] = True
+            if ext in (".csproj", ".fsproj", ".vbproj") and depth <= 3:
+                try:
+                    facts["dotnet"] = facts.get("dotnet", "") + (Path(dirpath) / f).read_text(encoding="utf-8", errors="ignore")[:20000]
+                except OSError:
+                    pass
+            if f == "manifest.json" and depth <= 2:
+                try:
+                    facts["extension"] = facts.get("extension") or '"manifest_version"' in (Path(dirpath) / f).read_text(encoding="utf-8", errors="ignore")[:20000]
+                except OSError:
+                    pass
+            if ext in (".sh", ".bash", ".ps1", ".bat", ".cmd", ".ahk", ".vbs"):
+                facts["shell"] = facts.get("shell", 0) + 1
             if depth <= 2 and f in MANIFESTS:
                 try:
                     t = (Path(dirpath) / f).read_text(encoding="utf-8", errors="ignore")[:20000]
@@ -137,6 +150,27 @@ def detect(root: Path | str) -> tuple[str, str]:
             return "app", why
     if any(n.endswith(".uproject") for n in low):
         return "app", "Unreal project"
+    if f.get("extension"):
+        return "app", "a browser extension (manifest.json)"
+    if any(n.endswith((".ino", "platformio.ini")) for n in low):
+        return "app", "firmware for a microcontroller"
+    if any(n.endswith("assets/bundles") or n.endswith(".pck") or n == "main.lua" for n in low) and any(n == "conf.lua" for n in low):
+        return "app", "a LÖVE game"
+    net = f.get("dotnet", "")
+    if net:  # .NET says what it is in the project file
+        if re.search(r"Microsoft\.NET\.Sdk\.(Web|BlazorWebAssembly)|Microsoft\.AspNetCore", net):
+            return "web", "an ASP.NET project"
+        if re.search(r"<UseWPF>\s*true|<UseWindowsForms>\s*true|<OutputType>\s*WinExe|<UseMaui>\s*true|Avalonia|MonoGame", net, re.I):
+            return "app", "a .NET desktop application"
+        if re.search(r"Microsoft\.NET\.Sdk\.Worker", net):
+            return "worker", "a .NET worker service"
+        if re.search(r"Telegram\.Bot|Discord\.Net|DSharpPlus", net):
+            return "bot", "a .NET bot library"
+        if f["code"] and f["tests"] / f["code"] >= 0.6 or re.search(r"Selenium|Microsoft\.Playwright|RestSharp", net) and re.search(r"xunit|nunit|MSTest", net, re.I):
+            return "tests", "a .NET test project"
+        if re.search(r"<OutputType>\s*Exe", net, re.I):
+            return "cli", "a .NET console program"
+        return "lib", "a .NET class library"
     words = _words(manifest)
     for kind in ORDER:
         hits = sorted({w for w in SIGNALS[kind] if w in words})

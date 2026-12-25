@@ -15,10 +15,13 @@ LANG = {".py": "py", ".js": "js", ".jsx": "js", ".mjs": "js", ".cjs": "js", ".ts
         ".go": "go", ".rs": "rs", ".java": "java", ".kt": "kt", ".cs": "cs", ".cpp": "cpp", ".cc": "cpp", ".c": "c", ".h": "c", ".hpp": "cpp",
         ".rb": "rb", ".php": "php", ".html": "html", ".css": "css", ".scss": "css", ".json": "json", ".yml": "yml", ".yaml": "yml",
         ".toml": "cfg", ".ini": "cfg", ".env.example": "cfg", ".md": "md", ".sql": "sql", ".lua": "lua", ".dart": "dart", ".swift": "swift",
-        ".sh": "sh", ".ps1": "sh", ".bat": "sh", ".dockerfile": "docker", ".prisma": "sql", ".graphql": "sql", ".txt": "txt"}
+        ".sh": "sh", ".ps1": "sh", ".bat": "sh", ".bash": "sh", ".cmd": "sh", ".zsh": "sh", ".ahk": "sh", ".vbs": "sh",
+        ".ipynb": "py", ".gd": "gd", ".fs": "cs", ".vb": "cs", ".scala": "java", ".groovy": "java", ".m": "c", ".mm": "cpp", ".cxx": "cpp", ".ino": "cpp", ".ex": "ex", ".exs": "ex", ".r": "r", ".jl": "jl",
+        ".hs": "hs", ".clj": "clj", ".pl": "pl", ".zig": "zig", ".nim": "nim", ".pas": "pas", ".sol": "sol", ".tf": "cfg", ".dockerfile": "docker", ".prisma": "sql", ".graphql": "sql", ".txt": "txt"}
 SPECIAL = {"dockerfile": "docker", "docker-compose.yml": "docker", "makefile": "sh", "procfile": "cfg", "requirements.txt": "cfg",
            "package.json": "json", "pyproject.toml": "cfg"}
-CODE = {"py", "js", "ts", "vue", "svelte", "html", "go", "rs", "java", "kt", "cs", "rb", "php", "dart", "swift", "c", "cpp"}
+CODE = {"py", "js", "ts", "vue", "svelte", "html", "go", "rs", "java", "kt", "cs", "rb", "php", "dart", "swift", "c", "cpp",
+        "sh", "lua", "sql", "gd", "ex", "r", "jl", "hs", "clj", "pl", "zig", "nim", "pas", "sol"}  # a folder of shell scripts is a project too
 MAX_FILES, MAX_READ = 3000, 300_000
 JS_EXT = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte", ".json"]
 
