@@ -21,7 +21,7 @@ import javax.tools.*;
 
 public class JavaPatch {
     static final String MARK = "immersa_changed_";
-    static final List<String> changed = new ArrayList<>(), added = new ArrayList<>(), removed = new ArrayList<>(), warnings = new ArrayList<>(), errors = new ArrayList<>();
+    static final List<String> changed = new ArrayList<>(), added = new ArrayList<>(), removed = new ArrayList<>(), warnings = new ArrayList<>(), doubts = new ArrayList<>(), errors = new ArrayList<>();
     static int same;
 
     record Req(Path original, Path out, Path report, List<Path> cp, List<String[]> files) {}
@@ -39,8 +39,8 @@ public class JavaPatch {
         catch (Stop e) { errors.add(e.getMessage()); }
         catch (RuntimeException | IOException e) { errors.add("internal: " + e + " " + Arrays.stream(e.getStackTrace()).limit(4).map(Object::toString).collect(Collectors.joining(" < "))); }
         var j = new StringBuilder("{");
-        String[] n = {"changed", "added", "removed", "warnings", "errors"}; List<List<String>> v = List.of(changed, added, removed, warnings, errors);
-        for (int i = 0; i < 5; i++) j.append('"').append(n[i]).append("\":[").append(v.get(i).stream().map(JavaPatch::q).collect(Collectors.joining(","))).append("],");
+        String[] n = {"changed", "added", "removed", "warnings", "doubts", "errors"}; List<List<String>> v = List.of(changed, added, removed, warnings, doubts, errors);
+        for (int i = 0; i < 6; i++) j.append('"').append(n[i]).append("\":[").append(v.get(i).stream().map(JavaPatch::q).collect(Collectors.joining(","))).append("],");
         Files.writeString(rep, j.append("\"same\":").append(same).append("}"));
         System.exit(errors.isEmpty() ? 0 : 1);
     }
@@ -96,6 +96,14 @@ public class JavaPatch {
     static String head(ClassTree c) { return c.getKind() + " " + flags(c.getModifiers()) + c.getSimpleName() + c.getTypeParameters() + c.getExtendsClause() + c.getImplementsClause() + c.getPermitsClause(); }
     static String flags(ModifiersTree m) { return new TreeSet<>(m.getFlags()) + " "; }
 
+    static Set<String> force; static final Set<String> hit = new HashSet<>(); // force: take exactly these members as changed
+    static boolean differs(String bin, String k, Tree p, Tree m) {
+        if (force != null) return force.contains(bin + "|" + k);
+        boolean d = p == null || !p.toString().equals(m.toString());
+        if (d && p != null) hit.add(bin + "|" + k);
+        return d;
+    }
+
     static void diff(File1 f, ClassTree c, ClassTree o, String bin, boolean top) {
         var w = want.computeIfAbsent(bin, k -> new Want());
         if (o == null) { w.whole = true; added.add(bin.replace('/', '.')); inner(c, bin, x -> want.computeIfAbsent(x, k -> new Want()).whole = true); return; }
@@ -106,8 +114,7 @@ public class JavaPatch {
         for (var e : now.entrySet()) {
             Tree m = e.getValue(), p = old.get(e.getKey());
             if (m instanceof ClassTree) continue;
-            boolean diff = p == null || !p.toString().equals(m.toString());
-            if (!diff) continue;
+            if (!differs(bin, e.getKey(), p, m)) continue;
             boolean en = m instanceof VariableTree v && c.getKind() == Tree.Kind.ENUM && v.getModifiers().getFlags().contains(Modifier.STATIC) && v.getType().toString().endsWith(c.getSimpleName().toString()) && v.getInitializer() instanceof NewClassTree;
             if (en) { f.err(m, bin.replace('/', '.') + ": the constants of an existing enum cannot be changed. Add a new class."); return; }
             if (m instanceof BlockTree b) { if (b.isStatic()) sinit = true; else init = true; }
@@ -118,14 +125,14 @@ public class JavaPatch {
             else removed.add(bin.replace('/', '.') + "." + e.getKey().substring(1) + " (it stays in the program: other code may use it)");
         }
         boolean ctorChanged = false;
-        for (var e : now.entrySet()) if (e.getValue() instanceof MethodTree x && x.getReturnType() == null && (old.get(e.getKey()) == null || !old.get(e.getKey()).toString().equals(x.toString()))) ctorChanged = true;
+        for (var e : now.entrySet()) if (e.getValue() instanceof MethodTree x && x.getReturnType() == null && differs(bin, e.getKey(), old.get(e.getKey()), x)) ctorChanged = true;
         boolean keepI = init || ctorChanged;
         w.init = init; w.sinit = sinit;
         for (var e : now.entrySet()) {
             Tree m = e.getValue(), p = old.get(e.getKey());
             String show = bin.replace('/', '.') + "." + e.getKey().substring(1);
             if (m instanceof ClassTree x) { diff(f, x, (ClassTree) p, bin + "$" + x.getSimpleName(), false); continue; }
-            boolean diff = p == null || !p.toString().equals(m.toString());
+            boolean diff = differs(bin, e.getKey(), p, m);
             if (diff && !(m instanceof BlockTree)) (p == null ? added : changed).add(show);
             if (diff && m instanceof BlockTree) changed.add(bin.replace('/', '.') + " (code that runs when the class is loaded or created)");
             switch (m) {
@@ -209,9 +216,25 @@ public class JavaPatch {
 
     static void run(Req rq) throws IOException {
         try (var z = new ZipFile(rq.original.toFile())) { for (var e : Collections.list(z.entries())) if (e.getName().endsWith(".class") && !e.getName().startsWith("META-INF/")) try (var in = z.getInputStream(e)) { orig.put(e.getName().substring(0, e.getName().length() - 6), in.readAllBytes()); } }
+        var files = read(rq, false);
+        if (!errors.isEmpty()) return;
+        want.values().removeIf(w -> !w.whole && !w.init && !w.sinit && w.methods.isEmpty() && w.fields.isEmpty());
+        if (want.isEmpty()) { warnings.add("no code was changed"); same = orig.values().stream().mapToInt(b -> ClassFile.of().parse(b).methods().size()).sum(); return; }
+        int major = 52;
+        for (var w : want.keySet()) { var b = orig.get(w); if (b != null) major = Math.max(major, ClassFile.of().parse(b).majorVersion()); }
+        if (want.values().stream().allMatch(w -> w.whole)) major = Math.max(major, orig.values().stream().mapToInt(b -> ClassFile.of().parse(b).majorVersion()).max().orElse(52));
+        int release = Math.min(major - 44, Runtime.version().feature());
+        var fresh = compile(rq, files, release);
+        if (!errors.isEmpty()) return;
+        merge(rq, fresh);
+        doubt(rq, release);
+    }
+
+    static List<File1> read(Req rq, boolean restored) throws IOException {
         var files = new ArrayList<File1>();
         for (var s : rq.files) {
-            var f = new File1(); f.name = s[0]; f.text = Files.readString(Path.of(s[2])).replace("\r\n", "\n");
+            if (restored && s[1].equals("-")) continue;
+            var f = new File1(); f.name = s[0]; f.text = Files.readString(Path.of(s[restored ? 1 : 2])).replace("\r\n", "\n");
             var diag = new ArrayList<Diagnostic<? extends JavaFileObject>>(); var sp = new SourcePositions[1];
             f.unit = parse(f.name, f.text, diag, sp); f.pos = sp[0];
             boolean bad = false;
@@ -229,16 +252,54 @@ public class JavaPatch {
             }
             files.add(f);
         }
-        if (!errors.isEmpty()) return;
-        want.values().removeIf(w -> !w.whole && !w.init && !w.sinit && w.methods.isEmpty() && w.fields.isEmpty());
-        if (want.isEmpty()) { warnings.add("no code was changed"); same = orig.values().stream().mapToInt(b -> ClassFile.of().parse(b).methods().size()).sum(); return; }
-        int major = 52;
-        for (var w : want.keySet()) { var b = orig.get(w); if (b != null) major = Math.max(major, ClassFile.of().parse(b).majorVersion()); }
-        if (want.values().stream().allMatch(w -> w.whole)) major = Math.max(major, orig.values().stream().mapToInt(b -> ClassFile.of().parse(b).majorVersion()).max().orElse(52));
-        int release = Math.min(major - 44, Runtime.version().feature());
-        var fresh = compile(rq, files, release);
-        if (!errors.isEmpty()) return;
-        merge(rq, fresh);
+        return files;
+    }
+
+    /** The restored text of every changed method is compiled as well and compared with the original: a mistake of the decompiler would otherwise come into the program together with the change. */
+    static void doubt(Req rq, int release) throws IOException {
+        if (hit.isEmpty()) return;
+        var keep = List.of(List.copyOf(changed), List.copyOf(added), List.copyOf(removed), List.copyOf(warnings));
+        force = Set.copyOf(hit); want.clear(); renamed.clear(); synth.clear();
+        var now = compile(rq, read(rq, true), release);
+        var bad = List.copyOf(errors); errors.clear();
+        int i = 0; for (var l : List.of(changed, added, removed, warnings)) { l.clear(); l.addAll(keep.get(i++)); }
+        if (!bad.isEmpty()) { doubts.add("the restored code of the changed files does not compile by itself (" + bad.get(0) + "), so it could not be compared with the original: check the changed methods against the byte code"); return; }
+        for (var w : want.entrySet()) {
+            if (!now.containsKey(w.getKey()) || !orig.containsKey(w.getKey())) continue;
+            for (var x : ClassFile.of().parse(now.get(w.getKey())).methods()) {
+                if (!w.getValue().methods.contains(pkey(x))) continue;
+                for (var y : ClassFile.of().parse(orig.get(w.getKey())).methods()) if (y.methodName().equals(x.methodName()) && y.methodType().equalsString(x.methodType().stringValue())) {
+                    var a = facts(orig, w.getKey(), y); var b = facts(now, w.getKey(), x);
+                    var lost = less(a, b); var extra = less(b, a);
+                    if (!lost.isEmpty() || !extra.isEmpty()) doubts.add(w.getKey().replace('/', '.') + "." + pkey(x) + ": the decompiler did not restore it exactly." + (lost.isEmpty() ? "" : " Only in the original: " + lost.stream().limit(8).collect(Collectors.joining("; ")) + ".") + (extra.isEmpty() ? "" : " Only in the restored code: " + extra.stream().limit(8).collect(Collectors.joining("; ")) + "."));
+                }
+            }
+        }
+    }
+    static List<String> less(Map<String, Integer> a, Map<String, Integer> b) { return a.entrySet().stream().filter(e -> e.getValue() > b.getOrDefault(e.getKey(), 0)).map(Map.Entry::getKey).toList(); }
+    static Map<String, Integer> facts(Map<String, byte[]> in, String cls, MethodModel m) {
+        var r = new TreeMap<String, Integer>(); var seen = new HashSet<String>(); var todo = new ArrayDeque<Object[]>(); todo.add(new Object[]{cls, m});
+        while (!todo.isEmpty()) {
+            var t = todo.poll(); var x = (MethodModel) t[1];
+            if (!seen.add(t[0] + "." + x.methodName() + x.methodType()) || x.code().isEmpty()) continue;
+            for (var e : x.code().get()) {
+                var refs = new HashSet<String[]>(); uses(e, refs);
+                for (var q : refs) {
+                    var b = in.get(q[0]); if (b == null) continue;
+                    boolean anon = compilers(q[0], in) && !q[0].endsWith("$1") || compilers(q[0], in) && e instanceof NewObjectInstruction;
+                    for (var y : ClassFile.of().parse(b).methods()) if (anon && e instanceof NewObjectInstruction || q[1] != null && y.methodName().equalsString(q[1]) && y.methodType().equalsString(q[2]) && y.flags().has(java.lang.reflect.AccessFlag.SYNTHETIC)) todo.add(new Object[]{q[0], y});
+                }
+                String s = switch (e) {
+                    case InvokeInstruction i -> i.name().stringValue().startsWith("access$") || compilers(i.owner().asInternalName(), in) || i.name().equalsString("requireNonNull") || i.name().equalsString("getClass") ? null : simple(i.owner().asSymbol()) + "." + i.name() + i.typeSymbol().parameterList().stream().map(ClassDesc::displayName).toList();
+                    case FieldInstruction i -> compilers(i.owner().asInternalName(), in) || i.name().stringValue().contains("$") ? null : simple(i.owner().asSymbol()) + "." + i.name();
+                    case ConstantInstruction i -> i.constantValue() instanceof String v ? '"' + v + '"' : i.constantValue() instanceof Double || i.constantValue() instanceof Float || i.constantValue() instanceof Long ? "" + i.constantValue() : null;
+                    case InvokeDynamicInstruction i -> i.name().stringValue().startsWith("makeConcat") ? "text joined of " + i.typeSymbol().parameterList().stream().map(ClassDesc::displayName).toList() : "lambda " + i.name();
+                    default -> null;
+                };
+                if (s != null) r.merge(s, 1, Integer::sum);
+            }
+        }
+        return r;
     }
 
     static boolean compilers(String cls, Map<String, byte[]> fresh) { // A$1, A$1Local: anonymous and local classes, switch tables
@@ -278,7 +339,7 @@ public class JavaPatch {
             for (var r : refs) {
                 var o = models.get(r[0]); if (o == null) continue;
                 if (renamed.containsKey(r[0])) { if (whole.add(r[0])) for (var x : o.methods()) todo.add(new Object[]{r[0], x}); continue; }
-                if (r[1] == null) continue;
+                if (r[1] == null || whole.contains(r[0])) continue;
                 for (var x : o.methods()) if (x.methodName().equalsString(r[1]) && x.methodType().equalsString(r[2]) && x.flags().has(java.lang.reflect.AccessFlag.SYNTHETIC) && !x.flags().has(java.lang.reflect.AccessFlag.BRIDGE)) { synth.putIfAbsent(r[0] + "." + r[1] + r[2], "im$" + r[1] + "$" + synth.size()); todo.add(new Object[]{r[0], x}); }
             }
         }

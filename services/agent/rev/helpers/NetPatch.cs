@@ -28,6 +28,7 @@ class Report {
     public List<string> added { get; set; } = new();
     public List<string> removed { get; set; } = new();
     public List<string> warnings { get; set; } = new();
+    public List<string> doubts { get; set; } = new(); // the decompiler did not restore a changed method exactly
     public List<string> errors { get; set; } = new();
     public int same { get; set; }
 }
@@ -62,6 +63,59 @@ static class Program {
         orig.Attributes = (orig.Attributes | ModuleAttributes.ILOnly) & ~(ModuleAttributes)4; // a precompiled (ReadyToRun) copy of the old code must not win over the new code
         orig.Write(rq.output);
         Compare(rq, read, mg, rep);
+        Doubt(rq, read, diff, image, res, rep);
+    }
+
+    /// The restored text of every changed method is compiled as well and compared with the original: a mistake of the decompiler would otherwise come into the program together with the change.
+    static void Doubt(Request rq, ReaderParameters read, Diff diff, byte[] image, Finder res, Report rep) {
+        if (diff.Hit.Count == 0) return;
+        var orig = ModuleDefinition.ReadModule(rq.original, read);
+        var d = new Diff(new Report()) { Force = diff.Hit };
+        foreach (var f in rq.files) if (f.old != null) d.File(new Src { name = f.name, old = f.old, @new = f.old });
+        var quiet = new Report();
+        var bin = Compile(d, image, orig, res, quiet);
+        if (bin == null) { rep.doubts.Add("the restored code of the changed files does not compile by itself (" + quiet.errors.FirstOrDefault() + "), so it could not be compared with the original: check the changed methods against the IL code"); return; }
+        var pm = ModuleDefinition.ReadModule(new MemoryStream(bin), read);
+        foreach (var t in pm.Types.SelectMany(Merger.Tree)) {
+            var o = orig.GetType(t.FullName);
+            if (o == null) continue;
+            foreach (var m in t.Methods.Where(m => m.CustomAttributes.Any(a => a.AttributeType.Name == Diff.M + "Attribute"))) {
+                var was = o.Methods.FirstOrDefault(x => x.FullName == m.FullName);
+                if (was == null) continue;
+                var (a, b) = (Uses(was), Uses(m));
+                var lost = Less(a, b); var extra = Less(b, a);
+                if (lost.Count + extra.Count > 0) rep.doubts.Add($"{m.FullName}: the decompiler did not restore it exactly." + (lost.Count > 0 ? " Only in the original: " + string.Join("; ", lost.Take(8)) + "." : "") + (extra.Count > 0 ? " Only in the restored code: " + string.Join("; ", extra.Take(8)) + "." : ""));
+            }
+        }
+    }
+    static List<string> Less(Dictionary<string, int> a, Dictionary<string, int> b) => a.Where(x => x.Value > b.GetValueOrDefault(x.Key)).Select(x => x.Key).ToList();
+    static bool Made(string n) => n.StartsWith('<') && !n.EndsWith("k__BackingField") && !n.EndsWith(">P");
+    static Dictionary<string, int> Uses(MethodDefinition m) {
+        var r = new Dictionary<string, int>(); var seen = new HashSet<MethodDefinition>(); var todo = new Queue<MethodDefinition>(); todo.Enqueue(m);
+        void Add(string s) => r[s] = r.GetValueOrDefault(s) + 1;
+        while (todo.Count > 0) {
+            var x = todo.Dequeue();
+            if (!seen.Add(x) || !x.HasBody) continue;
+            foreach (var i in x.Body.Instructions) switch (i.Operand) {
+                case string s: Add("\"" + s + "\""); break;
+                case double v: Add(v.ToString("R")); break;
+                case float v: Add(v.ToString("R")); break;
+                case long v: Add(v.ToString()); break;
+                case MemberReference q when q is MethodReference or FieldReference:
+                    var el = q.DeclaringType.GetElementType();
+                    if (Made(q.Name) || Made(el.Name)) {
+                        var own = q is FieldReference ? null : (q as MethodReference).Resolve();
+                        var host = own?.DeclaringType ?? el as TypeDefinition;
+                        if (own != null && own.Module == m.Module) todo.Enqueue(own);
+                        if (host != null && host.Module == m.Module && host.Methods.FirstOrDefault(y => y.Name == "MoveNext") is { } mv) todo.Enqueue(mv);
+                    }
+                    else if (q.DeclaringType.Namespace != "System.Runtime.CompilerServices") Add(q is MethodReference mr ? el.Name + "." + mr.Name + "(" + mr.Parameters.Count + ")" : el.Name + "." + q.Name);
+                    break;
+                case TypeReference t when Made(t.Name) && t.GetElementType() is TypeDefinition td && td.Methods.FirstOrDefault(y => y.Name == "MoveNext") is { } mv2: todo.Enqueue(mv2); break;
+            }
+            foreach (var a in x.CustomAttributes.Where(a => a.AttributeType.Name.EndsWith("StateMachineAttribute"))) if ((a.ConstructorArguments[0].Value as TypeReference)?.Resolve()?.Methods.FirstOrDefault(y => y.Name == "MoveNext") is { } mv3) todo.Enqueue(mv3);
+        }
+        return r;
     }
 
     static byte[] Compile(Diff diff, byte[] image, ModuleDefinition orig, Finder res, Report rep) {
@@ -154,6 +208,7 @@ class Diff {
     public List<(string name, string text)> Sources = new();
     public HashSet<string> Types = new(); // full names of the top-level types that are compiled again
     public bool Any;
+    public HashSet<string> Hit = new(), Force; // which members were changed; Force: take exactly these as changed
     readonly Report rep;
     public Diff(Report r) { rep = r; }
 
@@ -235,7 +290,8 @@ class Diff {
         var old = new Dictionary<string, MemberDeclarationSyntax>();
         foreach (var m in ((TypeDeclarationSyntax)o).Members) if (m is not (BaseTypeDeclarationSyntax or DelegateDeclarationSyntax)) old[Key(m)] = m; else was[Name(m)] = m;
         var news = type.Members.Where(m => m is not (BaseTypeDeclarationSyntax or DelegateDeclarationSyntax)).ToList();
-        var state = news.ToDictionary(m => m, m => !old.TryGetValue(Key(m), out var p) ? 2 : Text(p) != Text(m) ? 1 : 0);
+        var state = news.ToDictionary(m => m, m => Force != null ? (Force.Contains(Name(t) + "|" + Key(m)) ? 1 : 0) : !old.TryGetValue(Key(m), out var p) ? 2 : Text(p) != Text(m) ? 1 : 0);
+        foreach (var m in news) if (state[m] == 1) Hit.Add(Name(t) + "|" + Key(m));
         foreach (var k in old.Keys.Except(news.Select(Key))) rep.removed.Add(Show(old[k]) + " (it stays in the program: other code may use it)");
         // values given to fields live in the constructors
         bool Inits(MemberDeclarationSyntax m) => m is FieldDeclarationSyntax f && !IsConst(m) && f.Declaration.Variables.Any(v => v.Initializer != null) || m is PropertyDeclarationSyntax { Initializer: not null } || m is EventFieldDeclarationSyntax ef && ef.Declaration.Variables.Any(v => v.Initializer != null);
@@ -280,7 +336,8 @@ class Diff {
                     }
                     else foreach (var a in b.AccessorList.Accessors) {
                         var oa = (p as BasePropertyDeclarationSyntax)?.AccessorList?.Accessors.FirstOrDefault(x => x.Keyword.IsKind(a.Keyword.Kind()));
-                        if (st == 2 || st == 1 && (oa == null || Text(oa) != Text(a))) Mark(ed, a.SpanStart, M);
+                        var id = Name(t) + "|" + Key(m) + "|" + a.Keyword;
+                        if (st == 2 || st == 1 && (Force != null ? Force.Contains(id) : oa == null || Text(oa) != Text(a))) { Hit.Add(id); Mark(ed, a.SpanStart, M); }
                         else Cut(ed, text, null, a.Body, a.ExpressionBody, a.SemicolonToken);
                     }
                     break;
