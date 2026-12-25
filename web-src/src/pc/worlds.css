@@ -431,3 +431,40 @@ button:active:not(:disabled) { transform: scale(.96); }
 .truns .tr-node .go path.chev { fill: none; stroke: #9fc3ff; stroke-width: 1.6; }
 .truns .tr-crumbs { display: flex; gap: 6px; align-items: center; font-size: 13px; padding: 0 2px; }
 .truns .tr-crumbs a { color: #8fb4ff; cursor: pointer; }
+
+/* coverage map (CoverageMap.jsx): green = covered before, blue = new, red = lost, outline = no test */
+.cm { --cm-kept: #2ea043; --cm-new: #1f7ae0; --cm-lost: #d1453b; }
+.sv-card.cm { padding: 14px; margin: 12px 0; }
+.cm h4 { margin: 0; font-size: 16px; }
+.cm-head { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.cm-head strong { font-size: 26px; line-height: 1.1; }
+.cm-from { font-size: 18px; opacity: .65; }
+.cm-card .cm-head { margin-top: 2px; } .cm-card .cm-head strong { font-size: 20px; } .cm-card .cm-from { font-size: 15px; }
+.cm-bar { position: relative; display: flex; gap: 2px; height: 10px; margin: 6px 0; border-radius: 5px; background: rgba(127, 127, 127, .25); }
+.cm-bar i { height: 100%; border-radius: 3px; } .cm-bar i:first-child { border-radius: 5px 3px 3px 5px; }
+.cm-bar .kept { background: var(--cm-kept); } .cm-bar .new { background: var(--cm-new); } .cm-bar .lost { background: repeating-linear-gradient(135deg, var(--cm-lost) 0 4px, transparent 4px 7px); }
+.cm-bar b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: currentColor; opacity: .6; }
+.cm-legend { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+.cm-legend button { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 12px; font-size: 13px; background: transparent; border: 1px solid rgba(127, 127, 127, .4); color: inherit; }
+.cm-legend button.on { border-color: currentColor; background: rgba(127, 127, 127, .18); }
+.cm-sign { display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; border-radius: 4px; font-size: 12px; font-weight: 700; line-height: 1; color: #fff; }
+.kept > .cm-sign, .cm-legend .kept .cm-sign, .kept > .cm-t .cm-sign { background: var(--cm-kept); } .new > .cm-sign, .new > .cm-t .cm-sign { background: var(--cm-new); } .lost > .cm-sign, .lost > .cm-t .cm-sign { background: var(--cm-lost); }
+.open > .cm-sign, .open > .cm-t .cm-sign { background: transparent; color: inherit; opacity: .7; }
+.cm-group { margin-top: 10px; } .cm-gname { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.cm-tiles { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; margin: 4px 0; }
+.cm-tiles.code { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+.cm-tile { border-radius: 8px; border: 1px solid transparent; max-width: 100%; }
+.cm-tile > .cm-t { display: flex; align-items: center; gap: 6px; width: 100%; box-sizing: border-box; padding: 5px 9px; margin: 0; min-height: 0; background: none !important; border: 0; box-shadow: none; color: inherit; text-align: left; font-size: 13px; }
+.cm-tile > button.cm-t { cursor: pointer; } .cm-tile > button.cm-t:hover { text-decoration: underline; }
+.cm-fresh { font-size: 11.5px; opacity: .75; white-space: nowrap; }
+.cm-tile code, .cm-mini code { font-size: 12.5px; overflow-wrap: anywhere; background: none; padding: 0; }
+.cm-tile.kept { background: color-mix(in srgb, var(--cm-kept) 13%, transparent); }
+.cm-tile.new { background: color-mix(in srgb, var(--cm-new) 18%, transparent); border-color: var(--cm-new); }
+.cm-tile.lost { background: color-mix(in srgb, var(--cm-lost) 15%, transparent); border-color: var(--cm-lost); }
+.cm-tile.open { border: 1px dashed rgba(127, 127, 127, .55); }
+.cm-tile .cm-bar { height: 6px; margin: 0 9px 8px; }
+.cm-tile ul { margin: 0 0 8px; padding: 0 12px 0 30px; font-size: 12.5px; }
+.cm-pct { margin-left: auto; font-size: 12.5px; white-space: nowrap; } .cm-pct s { opacity: .55; }
+.cm-neg { display: inline-flex; opacity: .75; } .cm-neg.new { color: var(--cm-new); opacity: 1; }
+.cm-names { max-height: 240px; overflow: auto; margin: 4px 0; padding-left: 20px; }
+.cm-mini { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 7px; background: rgba(127, 127, 127, .15); max-width: 100%; }

@@ -342,7 +342,7 @@ class Kinds(unittest.TestCase):
             txt = P.implement_prompt(p, {"plan": "x"}, "spec")
             self.assertIn(CT.HOW[k], txt)
             self.assertIn("80%", txt)
-            self.assertNotIn("X-Immersa-Test", txt)  # the switch of the web tests makes no sense here
+            self.assertNotIn("TEST SUPPORT (required", txt)  # the long rules of the web tests (compose, accounts) make no sense here
             self.assertNotIn("run in containers", txt)
         web = P.implement_prompt({"kind": "web", "board": {"cards": []}, "title": "T", "workDir": "/x", "id": "1", "meta": {}}, {"plan": "x"}, "spec")
         self.assertIn("X-Immersa-Test", web)
@@ -381,6 +381,9 @@ class Rounds(unittest.TestCase):
         async def msg(pid, role, text, *a, **k):
             said.append(text)
 
+        async def proj(pid, chat=0):
+            return {**p, "meta": {**p["meta"], **saved}}
+
         async def meta(pid, key, v):
             saved[key] = v
 
@@ -388,7 +391,7 @@ class Rounds(unittest.TestCase):
             calls.append(prompt)
             edits[min(len(calls), len(edits)) - 1](d)
             return "written"
-        with mock.patch.multiple(A, activity=none, commit=none, message=msg, set_meta=meta, run_claude=claude, publish=none), mock.patch.object(CT, "_venv_python", lambda x: Path(sys.executable)):
+        with mock.patch.multiple(A, project=proj, activity=none, commit=none, message=msg, set_meta=meta, run_claude=claude, publish=none), mock.patch.object(CT, "_venv_python", lambda x: Path(sys.executable)):
             asyncio.run(A.codetests_write(A.Run("p", "codetests_write", "t"), p))
         return said, calls, saved["codeTests"]
 

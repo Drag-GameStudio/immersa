@@ -5,6 +5,7 @@ import * as C from '../core.js';
 import { Ico } from './icons.jsx';
 import { useCoreEvents } from '../hooks.js';
 import { useUi } from './ui.jsx';
+import { CoverageMap } from './CoverageMap.jsx';
 
 const { state } = C;
 const ago = t => {
@@ -131,7 +132,7 @@ function explain(detail) {
   const m = first.match(/^([A-Z]+ \S+) → (\d{3}).*?, expected ([^:]+):/);
   if (m) {
     const [, req, got, exp] = m;
-    const hint = got === '429' ? 'The site is limiting requests (rate limit) — the test switch is missing in the project.'
+    const hint = got === '429' ? 'The site limits requests and does not know the test key. “Fix all with Claude” adds it.'
       : got === '500' ? 'The site crashed instead of answering properly.'
       : got === '405' ? 'That request type is not supported there — the endpoint may not exist in the deployed version.'
       : got === '404' ? 'The page or record was not found.' : got === '401' || got === '403' ? 'The site refused access.' : '';
@@ -324,10 +325,11 @@ export function TestsPanel() {
         : 'Deploy the project first (Deploy tab) — tests are written and checked against the running site.'}</p>}
 
       <Verdict runs={runs} cov={cov} count={count} />
+      {count > 0 && <CoverageMap up={suite.update} />}
       {count > 0 && <Quality q={suite.quality} cov={cov} busy={busy} onRaise={more} />}
 
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', margin: '10px 0' }}>
-        {PLACES.map(([m, title, sub]) => <PlaceCard key={m} mode={m} title={title} sub={sub} toast={toast} run={runs[m]} live={live && ((m === 'local') === (live.target === 'local')) ? live : null} />)}
+        {PLACES.map(([m, title, sub]) => <PlaceCard key={m} mode={m} title={title} sub={sub} toast={toast} run={runs[m]} live={live && live.target !== 'code' && ((m === 'local') === (live.target === 'local')) ? live : null} />)}
       </div>
 
       {count > 0 && <Board suite={suite} runs={runs} toast={toast} />}
