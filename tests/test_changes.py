@@ -177,6 +177,30 @@ class Building(Program):
             C.start(self.proj)
 
 
+    def test_a_program_that_needs_administrator_rights(self):
+        d = self.proj / "build/Weather"
+        d.mkdir(parents=True)
+        (d / "run").write_text("x")
+        (self.proj / "recovered/build.json").write_text(json.dumps({"ok": True, "folder": str(d), "main": "run", "print": "x"}))
+        e = OSError("needs elevation")
+        e.winerror = 740
+        asked = []
+        with mock.patch.object(C.subprocess, "Popen", side_effect=e), mock.patch.object(C, "_as_admin", lambda *a: asked.append(a) or {"ok": True, "text": "running"}):
+            self.assertTrue(C.start(self.proj, 3)["ok"])
+        self.assertEqual(asked, [(d / "run", "", d, 3)])
+        e.winerror = 5
+        with mock.patch.object(C.subprocess, "Popen", side_effect=e), mock.patch.object(C, "_as_admin", side_effect=AssertionError):
+            self.assertFalse(C.start(self.proj, 3)["ok"])
+
+    if sys.platform == "win32":  # the CI machine works as administrator: Windows does not ask there
+        def test_windows_starts_it_with_administrator_rights(self):
+            cmd = os.environ["COMSPEC"]
+            self.assertIn("code 3", C._as_admin(cmd, "/c exit 3", self.root, 30)["text"])
+            self.assertTrue(C._as_admin(cmd, "/c exit 0", self.root, 30)["ok"])
+            self.assertIn("is running", C._as_admin(cmd, "/c ping -n 6 127.0.0.1", self.root, 1)["text"])
+            self.assertFalse(C._as_admin(self.root / "none.exe", "", self.root, 1)["ok"])
+
+
 class Packing(Folder):
     def test_pyinstaller_keeps_everything_else(self):
         data = pyinstaller(APP, {"main": "x = 1"})

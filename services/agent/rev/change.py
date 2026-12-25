@@ -656,6 +656,36 @@ def show(project: Path) -> bool:
     return True
 
 
+def _as_admin(exe: Path | str, args: str = "", folder: Path | str = "", seconds: float = 6) -> dict:
+    """Windows asks the user (“Do you want to allow this app to make changes?”) and starts the program with administrator rights. Its output cannot be read."""
+    import ctypes
+    from ctypes import wintypes as w
+
+    class Info(ctypes.Structure):
+        _fields_ = [("cbSize", w.DWORD), ("fMask", w.ULONG), ("hwnd", w.HWND), ("lpVerb", w.LPCWSTR), ("lpFile", w.LPCWSTR), ("lpParameters", w.LPCWSTR), ("lpDirectory", w.LPCWSTR), ("nShow", ctypes.c_int),
+                    ("hInstApp", w.HINSTANCE), ("lpIDList", w.LPVOID), ("lpClass", w.LPCWSTR), ("hkeyClass", w.HKEY), ("dwHotKey", w.DWORD), ("hIcon", w.HANDLE), ("hProcess", w.HANDLE)]
+    shell, kernel = ctypes.WinDLL("shell32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+    shell.ShellExecuteExW.argtypes, shell.ShellExecuteExW.restype = [ctypes.POINTER(Info)], w.BOOL
+    kernel.WaitForSingleObject.argtypes, kernel.WaitForSingleObject.restype = [w.HANDLE, w.DWORD], w.DWORD
+    kernel.GetExitCodeProcess.argtypes, kernel.CloseHandle.argtypes = [w.HANDLE, ctypes.POINTER(w.DWORD)], [w.HANDLE]
+    i = Info(cbSize=ctypes.sizeof(Info), fMask=0x40 | 0x100 | 0x400, lpVerb="runas", lpFile=str(exe), lpParameters=args or None, lpDirectory=str(folder) or None, nShow=1)  # keep the process, wait for the start, no error windows
+    if not shell.ShellExecuteExW(ctypes.byref(i)):
+        e = ctypes.get_last_error()
+        if e == 1223:
+            return {"ok": False, "text": "The program needs administrator rights, and the Windows question was answered with “No”. Press Start again and choose “Yes”."}
+        return {"ok": False, "text": f"The program did not start with administrator rights: {ctypes.FormatError(e)}"}
+    if not i.hProcess:
+        return {"ok": True, "text": "The changed program was started with administrator rights."}
+    try:
+        if kernel.WaitForSingleObject(i.hProcess, int(seconds * 1000)) == 0x102:
+            return {"ok": True, "text": "The changed program is running (with administrator rights)."}
+        code = w.DWORD()
+        kernel.GetExitCodeProcess(i.hProcess, ctypes.byref(code))
+        return {"ok": code.value == 0, "text": "The changed program ended without an error (it ran with administrator rights)." if code.value == 0 else f"The changed program ended with code {code.value} (it ran with administrator rights)."}
+    finally:
+        kernel.CloseHandle(i.hProcess)
+
+
 def start(project: Path, seconds: float = 6) -> dict:
     """Starts the changed copy (only when the user presses the button) and looks whether it stays alive. -> {"ok", "text"}"""
     st = state(project)
@@ -682,6 +712,8 @@ def start(project: Path, seconds: float = 6) -> dict:
     try:
         p = subprocess.Popen(cmd, cwd=main.parent, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, **({"creationflags": 0x00000010} if T.WIN and S.info(main).get("gui") is False else {}), **({} if T.WIN else {"start_new_session": True}))
     except OSError as e:
+        if getattr(e, "winerror", 0) == 740:  # the program asks for administrator rights itself (drivers, installers)
+            return _as_admin(main, "", main.parent, seconds)
         return {"ok": False, "text": f"The program did not start: {e}"}
     end = time.time() + seconds
     while time.time() < end and p.poll() is None:
