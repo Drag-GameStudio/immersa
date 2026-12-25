@@ -222,9 +222,9 @@ def _net(j: _Job, w: dict, group: dict[str, Path], top: str) -> None:
         orig, near = d / Path(inside).name, [str(d)]
     else:
         orig, near = cur, [str((j.base / binary).parent), str(j.base)]
-    bad = [r for r in group if not r.endswith(".cs")]
+    bad = [r for r in group if not r.endswith((".cs", ".resx"))]
     if bad:
-        raise ChangeError(f"changes/{bad[0]}: only .cs files of a .NET program can be changed")
+        raise ChangeError(f"changes/{bad[0]}: only .cs files and the texts in .resx files of a .NET program can be changed")
     refs = net_refs(orig)
     unity = "UnityEngine" in "".join(f.stem for f in Path(near[0]).glob("UnityEngine*.dll"))
     if unity:

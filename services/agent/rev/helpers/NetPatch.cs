@@ -50,9 +50,13 @@ static class Program {
         var orig = ModuleDefinition.ReadModule(rq.original, read);
         if (orig.Types.SelectMany(Merger.Tree).SelectMany(t => t.Methods).Any(m => m.IsNative && m.RVA != 0)) throw new PatchError("This file mixes .NET with machine code (C++/CLI): it cannot be rebuilt.");
         var diff = new Diff(rep);
+        int texts = 0;
+        foreach (var f in rq.files.Where(f => f.name.EndsWith(".resx"))) texts += Texts.Put(orig, f, rep);
+        rq.files = rq.files.Where(f => !f.name.EndsWith(".resx")).ToArray();
         foreach (var f in rq.files) diff.File(f);
         if (rep.errors.Count > 0) return;
-        if (!diff.Any) { rep.warnings.Add("no code was changed"); }
+        if (!diff.Any && rep.removed.Count == 0 && texts == 0) rep.warnings.Add("no code was changed");
+        if (!diff.Any) { Write(orig, rq.output); Compare(rq, read, null, rep); return; }
         var image = RefImage.Make(ModuleDefinition.ReadModule(rq.original, read), diff.Types);
         var patch = Compile(diff, image, orig, res, rep);
         if (patch == null) return;
@@ -60,8 +64,7 @@ static class Program {
         var mg = new Merger(orig, pm, rep);
         mg.Run();
         if (rep.errors.Count > 0) return;
-        orig.Attributes = (orig.Attributes | ModuleAttributes.ILOnly) & ~(ModuleAttributes)4; // a precompiled (ReadyToRun) copy of the old code must not win over the new code
-        orig.Write(rq.output);
+        Write(orig, rq.output);
         Compare(rq, read, mg, rep);
         Doubt(rq, read, diff, image, res, rep);
     }
@@ -118,6 +121,12 @@ static class Program {
         return r;
     }
 
+    static void Write(ModuleDefinition m, string to) {
+        m.Attributes = (m.Attributes | ModuleAttributes.ILOnly) & ~(ModuleAttributes)4; // a precompiled (ReadyToRun) copy of the old code must not win over the new code
+        m.Mvid = Guid.NewGuid(); // the same for a copy Windows may keep (NGEN)
+        m.Write(to);
+    }
+
     static byte[] Compile(Diff diff, byte[] image, ModuleDefinition orig, Finder res, Report rep) {
         var refs = new List<MetadataReference> { MetadataReference.CreateFromImage(image) };
         foreach (var p in res.Closure(orig)) refs.Add(MetadataReference.CreateFromFile(p));
@@ -156,12 +165,61 @@ static class Program {
         var now = new Dictionary<string, MethodDefinition>();
         foreach (var m in b.Types.SelectMany(Merger.Tree).SelectMany(t => t.Methods)) now[m.FullName] = m;
         foreach (var m in a.Types.SelectMany(Merger.Tree).SelectMany(t => t.Methods)) {
-            if (mg.Touched.Contains(m.FullName)) continue;
+            if (mg != null && mg.Touched.Contains(m.FullName)) continue;
             if (!now.TryGetValue(m.FullName, out var n)) { rep.errors.Add("lost while writing: " + m.FullName); return; }
             if (Norm(Il(m)) != Norm(Il(n))) { rep.errors.Add("changed by accident while writing: " + m.FullName); return; }
             rep.same++;
         }
         if (a.Resources.Count != b.Resources.Count) rep.errors.Add("a resource was lost while writing");
+    }
+}
+
+/// Texts of windows and messages: they lie in .resources files inside the assembly, restored as .resx.
+static class Texts {
+    static Dictionary<string, string> Read(string xml, out HashSet<string> other) {
+        var r = new Dictionary<string, string>(); other = new HashSet<string>();
+        foreach (var d in System.Xml.Linq.XDocument.Parse(xml.TrimStart('\uFEFF')).Root.Elements("data"))
+            if (d.Attribute("type") == null && d.Attribute("mimetype") == null) r[(string)d.Attribute("name")] = ((string)d.Element("value") ?? "").Replace("\r\n", "\n");
+            else other.Add(d.ToString());
+        return r;
+    }
+    public static int Put(ModuleDefinition m, Src f, Report rep) {
+        if (f.old == null) { rep.errors.Add($"{f.name}: a new file of texts cannot be added. Put the new texts into an existing one or into the code."); return 0; }
+        Dictionary<string, string> a, b; HashSet<string> ao, bo;
+        a = Read(f.old, out ao);
+        try { b = Read(f.@new, out bo); }
+        catch (System.Xml.XmlException e) { rep.errors.Add($"{f.name}({e.LineNumber}): {e.Message}"); return 0; }
+        if (!ao.SetEquals(bo)) { rep.errors.Add($"{f.name}: only texts can be changed here, not pictures and other data"); return 0; }
+        var put = b.Where(x => !a.TryGetValue(x.Key, out var v) || v != x.Value).ToDictionary(x => x.Key, x => x.Value);
+        foreach (var x in put.Keys) (a.ContainsKey(x) ? rep.changed : rep.added).Add($"text {x}");
+        foreach (var x in a.Keys.Except(b.Keys)) rep.removed.Add($"text {x} (it stays in the program: other code may use it)");
+        if (put.Count == 0) return 0;
+        var path = f.name.Split('/').Skip(2).ToArray(); // changes/<part>/…
+        var name = string.Join(".", path)[..^5] + ".resources";
+        var res = m.Resources.OfType<EmbeddedResource>().FirstOrDefault(r => r.Name == name) ?? m.Resources.OfType<EmbeddedResource>().Where(r => r.Name.EndsWith("." + path[^1][..^5] + ".resources")).ToList() switch { { Count: 1 } l => l[0], _ => null };
+        if (res == null) { rep.errors.Add($"{f.name}: the texts were not found in the program under this name"); return 0; }
+        var ms = new MemoryStream();
+        using (var rd = new System.Resources.ResourceReader(res.GetResourceStream()))
+        using (var w = new System.Resources.ResourceWriter(ms)) {
+            foreach (System.Collections.DictionaryEntry e in new Entries(rd)) {
+                var k = (string)e.Key;
+                if (put.Remove(k, out var v)) { w.AddResource(k, v.Replace("\n", Environment.NewLine == "\n" ? "\r\n" : Environment.NewLine)); continue; }
+                rd.GetResourceData(k, out var type, out var data);
+                if (type.StartsWith("ResourceTypeCode.")) { if (type is "ResourceTypeCode.Stream") { rd.GetEnumerator(); w.AddResource(k, new MemoryStream(data[4..])); } else w.AddResource(k, Value(rd, k)); }
+                else w.AddResourceData(k, type, data);
+            }
+            foreach (var x in put) w.AddResource(x.Key, x.Value);
+            w.Generate();
+            var i = m.Resources.IndexOf(res);
+            m.Resources[i] = new EmbeddedResource(res.Name, res.Attributes, ms.ToArray());
+        }
+        return 1;
+    }
+    static object Value(System.Resources.ResourceReader r, string key) { var e = r.GetEnumerator(); while (e.MoveNext()) if ((string)e.Key == key) return e.Value; return null; }
+    /// The names only: a picture must not be opened, just copied.
+    class Entries : System.Collections.IEnumerable {
+        readonly System.Resources.ResourceReader r; public Entries(System.Resources.ResourceReader x) { r = x; }
+        public System.Collections.IEnumerator GetEnumerator() { var e = r.GetEnumerator(); while (e.MoveNext()) yield return new System.Collections.DictionaryEntry(e.Key, null); }
     }
 }
 

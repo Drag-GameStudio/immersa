@@ -192,20 +192,20 @@ def nuget(c: Case):
     urllib.request.urlretrieve("https://dist.nuget.org/win-x86-commandline/v6.11.0/nuget.exe", c.prog / "nuget.exe")
     c.run = lambda d: sh(d / "nuget.exe", "help", ok=False) if WIN else ""
     c.analyze()
-    hit = [f for f in (c.proj / "recovered").rglob("HelpCommand.cs")][0]
-    rel = hit.relative_to(c.proj / "recovered").as_posix()
-    line = next(x for x in hit.read_text(encoding="utf-8").splitlines() if "usage: {0}" in x or "NuGet Version" in x or 'Console.WriteLine("' in x)
-    print("   line:", line.strip()[:150])
-    a = line.split('"')[1]
-    c.put(rel, (f'"{a}"', f'"IMMERSA {a}"'))
+    texts = next((c.proj / "recovered").rglob("*NuGetCommand.resx")).relative_to(c.proj / "recovered").as_posix()
+    cs = next((c.proj / "recovered").rglob("HelpCommand.cs")).relative_to(c.proj / "recovered").as_posix()
+    c.put(texts, ("<value>Available commands:</value>", "<value>Commands, listed by Immersa:</value>"))
+    c.put(cs, ('return commandAttribute.CommandName + GetAltText', 'return "> " + commandAttribute.CommandName + GetAltText'))
     r = C.build(c.prog, c.proj)
     print("  ", C.report(r)[:900].replace("\n", "\n   "))
     if not r["ok"] or r["same"] < 9000:
         c.bad.append(f"not built: {r['errors'][:5]} {r['same']}")
     elif WIN:
         out = c.run(Path(r["folder"]))
-        if "IMMERSA" not in out or out.replace("IMMERSA ", "") != c.first:
-            c.bad.append("printed " + out[:400])
+        if "Commands, listed by Immersa:" not in out or "> restore" not in out or len(out.splitlines()) != len(c.first.splitlines()):
+            c.bad.append("printed " + out[:600])
+    if r["doubts"]:
+        c.bad.append(str(r["doubts"])[:600])
 
 
 # ---------------- Java ----------------
