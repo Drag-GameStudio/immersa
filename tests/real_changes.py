@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 os.environ.setdefault("IMMERSA_HOME", tempfile.mkdtemp(prefix="immersa-real-"))
 from services.agent.rev import build as B  # noqa: E402
 from services.agent.rev import change as C  # noqa: E402
+from services.agent.rev import machine as M  # noqa: E402
 from services.agent.rev import native as N  # noqa: E402
 from services.agent.rev import tools as T  # noqa: E402
 
@@ -118,7 +119,7 @@ class Case:
 
 # ---------------- .NET ----------------
 def _csc(out: Path, refs: list[Path], *src, exe=True):
-    sh(T.path("dotnet"), T.path("roslyn"), "-noconfig", "-nologo", "-unsafe", "-optimize", "-langversion:latest", "-nowarn:CS8632,CS0649,CS1701", "-target:" + ("exe" if exe else "library"), f"-out:{out}", *(f"-r:{f}" for r in refs for f in r.glob("*.dll")), *src)
+    sh(T.path("dotnet"), T.path("roslyn"), "-noconfig", "-nologo", "-unsafe", "-optimize", "-langversion:latest", "-nowarn:CS8632,CS0649,CS1701", "-target:" + ("exe" if exe else "library"), f"-out:{out}", *(f"-r:{f}" for r in refs for f in r.glob("*.dll") if "EnterpriseServices." not in f.name), *src)
 
 
 def _net_changes(c: Case, top: str, framework: bool):
@@ -350,12 +351,13 @@ def electron(c: Case):
     at, size = a[rel.split("/", 1)[1]]
     if not raw[base + at:base + at + size].startswith(b"// changed by the test") or "immersa.js" not in a:
         c.bad.append("the archive does not hold the change")
-    if WIN:  # Electron itself reads the archive (and checks it): it is asked to run a file from it without a window
-        exe = Path(r["folder"]) / "draw.io.exe"
-        p = subprocess.run([str(exe), "-e", "console.log(require(process.argv[1]))", str(exe.parent / "resources" / "app.asar" / "immersa.js")], env={**os.environ, "ELECTRON_RUN_AS_NODE": "1"}, capture_output=True, text=True, timeout=120)
-        print("   Electron reads it:", p.stdout.strip(), p.stderr.strip()[:300])
-        if p.returncode == 0 and p.stdout.strip() != "1":
-            c.bad.append("Electron does not read the changed archive")
+    if WIN:  # it checks the archive at the start and closes at once when the checksum is wrong
+        x = C.start(c.proj, 15)
+        subprocess.run(["taskkill", "/F", "/T", "/IM", "draw.io.exe"], capture_output=True)
+        print("   started:", x["text"][:200])
+        if not x["ok"]:
+            c.bad.append("the changed program does not start: " + x["text"][:500])
+        time.sleep(3)
     if shutil.which("node"):
         c.reset()
         c.put(rel, new="function ( {\n" + js.read_text(encoding="utf-8"))
@@ -379,21 +381,21 @@ def native(c: Case):
         c.analyze()
         top = Path(name).stem
         C.functions_of(c.prog / name, c.work / "rz")
-        rz = N.classify(N.rizin(c.prog / name, c.work / "rz2"), c.prog / name, {"bits": 32 if "32" in name else 64, "traces": []})
-        fns = [x for u in rz["units"] for x in u["functions"]]
-        price = next(x for x in fns if any("price of" in s for s in x["strings"]) and "main" not in x["name"])
+        raw = (c.prog / name).read_bytes()
+        text = M.Image(raw).addr(raw.find(b"price of"))
+        price = next({"addr": x["offset"]} for x in N.rizin(c.prog / name, c.work / "rz2")["functions"] if any(q.get("to") == text for q in x.get("datarefs") or []))
         c.put(f"{top}/native.json", new='{"texts": [{"old": "price of %d is %d\\n", "new": "cost: %d = %d\\n"}, {"old": "done", "new": "everything is finished now, thank you"}]}')
         c.expect(f"{name}: texts, also a longer one", {"price of 7 is 28": "cost: 7 = 28", "done": "everything is finished now, thank you"})
-        say = "" if "static" in name else 'printf("%s %s %d (%d)\\n", word, b, twice(n) * 10, calls);'
         static = "static" in name  # a static program has no names of system functions left
-        c.put(f"{top}/patch.c", new=f"""int printf(const char *f, ...);
+        c.put(f"{top}/patch.c", new=f"""int puts(const char *s);
 static int calls;
 static const char *const word = "new price";
 static int twice(int x) {{ return x * 2 + (x > 100 ? twice(x - 100) : 0); }}
+static char *number(char *p, int n) {{ if (n > 9) p = number(p, n / 10); *p++ = '0' + n % 10; return p; }}
 // replace 0x{price['addr']:x}
-int show_price(int n) {{ calls++; char b[64]; for (int i = 0; i < 64; i++) b[i] = 0; b[0] = 'A' + n; {say} return twice(n); }}
+int show_price(int n) {{ calls++; char b[64]; for (int i = 0; i < 64; i++) b[i] = 0; char *p = b; for (const char *w = word; *w; w++) *p++ = *w; *p++ = ' '; *p++ = 'A' + n; *p++ = ' '; p = number(p, twice(n) * 10); *p++ = '/'; number(p, calls); {"" if static else "puts(b);"} return twice(n); }}
 """)
-        c.expect(f"{name}: a function written anew in C", {"price of 7 is 28": None if static else "new price H 140 (1)", "sum 28": "sum 14"})
+        c.expect(f"{name}: a function written anew in C", {"price of 7 is 28": None if static else "new price H 140/1", "sum 28": "sum 14"})
         c.put(f"{top}/native.json", new='{"texts": [{"old": "no such text here", "new": "x"}]}')
         c.refuse("a text that is not there", "was not found")
         c.put(f"{top}/patch.c", new=f"// replace 0x{price['addr']:x}\nint f(int n) {{ return missing_function(n) + 1; }}\n")
