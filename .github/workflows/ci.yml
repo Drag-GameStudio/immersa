@@ -30,6 +30,18 @@ jobs:
       - name: Benchmark harness runs (scans this repository)
         run: python tools/bench_scan.py .
 
+  real-programs:
+    name: real programs
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -r requirements.txt
+      - name: Install the tools and take real .exe files apart (C++, .NET, Rust, Go, Python, Java)
+        run: python tests/real_programs.py
+
   powershell-syntax:
     runs-on: windows-latest
     steps:

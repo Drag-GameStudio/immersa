@@ -170,6 +170,8 @@ async def sync_arch(p: dict, force: bool = False) -> tuple[dict, list[str], dict
     st = load_sync(p["id"])
     if st.get("auto") is False and not force:
         return p, [], None
+    if meta.get("compiled"):  # its architecture comes from the program, not from the files of the project folder
+        return p, [], None
     if not (p.get("board") or {}).get("cards"):
         return p, [], None
     cm = await call("projects", "GET", f"/projects/{p['id']}/codemap", params={"force": True}, timeout=120)

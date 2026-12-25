@@ -12,6 +12,8 @@ for pkg in ("services", "shared", "uvicorn", "anyio", "starlette", "fastapi", "h
 hidden += ["launcher", "immersa_gui", "webview", "proxy_tools", "bottle", "sqlite3", "ssl", "asyncio", "encodings.idna"]
 # 1.1 reads test reports (xml) and test files (ast). Naming them here also changes the engine id: a 1.0 exe may lack them, so it is offered the full installer and not a files-only update.
 hidden += ["ast", "xml.etree.ElementTree"]
+# 1.2 takes compiled programs apart (services/agent/rev)
+hidden += ["pefile", "ordlookup", "elftools", "elftools.elf.elffile"]
 datas = [
     (str(ROOT / "VERSION"), "."),  # the one place the version number lives
     (str(ROOT / "web"), "web"),

@@ -18,6 +18,7 @@ from shared.client import publish
 from shared.config import DATA, HOME, IS_WIN, ROOT
 from shared.schemas import empty_board, merge_positions, normalize_board
 from shared.util import new_id, now_ms, slug
+from shared import compiled as CO
 from shared import kinds as KD
 from shared import projcache as PC
 import asyncio
@@ -485,6 +486,7 @@ async def put_meta(pid: str, key: str, request: Request, by: str | None = None):
 
 class ImportIn(BaseModel):
     path: str
+    compiled: bool = False  # a finished program (.exe, .dll, .jar...), not source code
     title: str | None = None
     kind: str | None = None  # what the person says it is (web, bot, tests...); empty = Immersa decides from the folder and the AI confirms
 
@@ -493,16 +495,55 @@ class ImportIn(BaseModel):
 async def detect_kind(path: str):
     """A guess of what the folder is, shown in the Import dialog before anything is linked."""
     d = Path(path).expanduser()
-    if not d.is_absolute() or not d.is_dir():
+    if not d.is_absolute() or not d.exists():
         raise AppError(400, f"Folder not found: {path}")
+    comp = await asyncio.to_thread(CO.look, d)
+    if not d.is_dir():
+        if not comp["compiled"]:
+            raise AppError(400, "This file is not a program. Choose a folder, or an .exe, .dll, .jar or .apk file.")
+        return {"kind": "", "reason": "", "title": "", "codeFiles": 0, "compiled": comp}
     from .codemap import count_code
     k, why = await asyncio.to_thread(KD.detect, d)
-    return {"kind": k, "reason": why, "title": KD.KINDS[k]["title"] if k else "", "codeFiles": await asyncio.to_thread(count_code, str(d.resolve()))}
+    return {"kind": k, "reason": why, "title": KD.KINDS[k]["title"] if k else "", "codeFiles": await asyncio.to_thread(count_code, str(d.resolve())), "compiled": comp}
+
+
+async def import_program(d: Path, title: str | None) -> dict:
+    """A compiled program gets a project folder of its own: nothing is ever written next to the program (it may be in Program Files)."""
+    if not d.is_absolute() or not d.exists():
+        raise AppError(400, f"Folder not found: {d}")
+    d = d.resolve()
+    look = await asyncio.to_thread(CO.look, d)
+    if not look["compiled"]:
+        raise AppError(400, "There is no program here: no .exe, .jar, .apk or Linux program was found. Choose the folder the program is installed in.")
+    with db() as con:
+        rows = [row_project(r) for r in con.execute("SELECT * FROM projects").fetchall()]
+    p = next((x for x in rows if ((x.get("meta") or {}).get("compiled") or {}).get("program") == str(d)), None)
+    created = p is None
+    if created:
+        if get_setting("projectsRoot") and not root_ok():
+            raise AppError(409, f"The projects folder is not on this PC: {projects_root()}. Choose another one in ⚙ first.")
+        name = " ".join((title or (d.stem if d.is_file() else d.name)).split())[:60] or "Program"
+        root = projects_root()
+        if d.is_dir() and (root.resolve() == d or d in root.resolve().parents):
+            raise AppError(400, "This folder contains your projects. Choose the folder of one program.")
+        base = root / (slug(name) + "-architecture")
+        w, k = base, 2
+        while w.exists() and any(w.iterdir()):
+            w, k = root / f"{base.name}-{k}", k + 1
+        w.mkdir(parents=True, exist_ok=True)
+        (w / ".gitignore").write_text("# code restored from somebody's program: it stays on this PC and is never published\nrecovered/\n", encoding="utf-8")
+        p = insert_project(name, w, meta={"readonly": True, "compiled": {"program": str(d), "main": look["main"]}})
+    set_setting("current", p["id"])
+    await publish({"type": "projects"})
+    await publish({"type": "current", "pid": p["id"]})
+    return summary(p) | {"created": created, "restored": False, "compiled": True}
 
 
 @app.post("/projects/import")
 async def import_project(b: ImportIn):
     d = Path(b.path).expanduser()
+    if b.compiled:
+        return await import_program(d, b.title)
     if not d.is_absolute() or not d.is_dir():
         raise AppError(400, f"Folder not found: {b.path}")
     d = d.resolve()

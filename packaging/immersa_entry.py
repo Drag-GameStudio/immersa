@@ -103,10 +103,12 @@ def selftest() -> int:
     import uvicorn  # noqa: F401
     import cryptography  # noqa: F401
     import httpx  # noqa: F401
+    import pefile  # noqa: F401
+    import elftools.elf.elffile  # noqa: F401
     if getattr(sys, "frozen", False):
         import immersa_gui  # noqa: F401
         import webview  # noqa: F401  (the window: must be inside the build)
-    need = [WEB / "index.html", RES / "tools" / "immersa_devops.py", RES / "services" / "agent" / "scripts" / "setup.sh"]
+    need = [WEB / "index.html", RES / "tools" / "immersa_devops.py", RES / "tools" / "immersa_re.py", RES / "services" / "agent" / "scripts" / "setup.sh"]
     missing = [str(p) for p in need if not p.exists()]
     print(f"Immersa {VERSION} selftest: frozen={FROZEN} home={ROOT} files={RES}")
     if missing:

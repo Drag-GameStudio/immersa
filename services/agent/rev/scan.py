@@ -239,7 +239,7 @@ def hints(path: Path) -> dict:
     try:
         it = strings(path)
         for _, s in it:
-            for m in re.finditer(r"\b(https?|wss?|ftp|mqtt|amqp)://([A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,}|\d+\.\d+\.\d+\.\d+)", s):
+            for m in re.finditer(r"(https?|wss?|ftp|mqtt|amqp)://([A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,}|\d+\.\d+\.\d+\.\d+)", s):
                 if not NOISE_HOST.search(m.group(2)) and len(hosts) < 300:
                     hosts.setdefault(m.group(2).lower(), m.group(1).lower())
             if len(s) > 400:

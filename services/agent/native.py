@@ -180,6 +180,11 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
     mode = "read" if arch and (p.get("meta") or {}).get("readonly") else "edit"
     saved = saved_sid(p, chan)
     reap()
+    if arch and (p.get("meta") or {}).get("compiled"):  # a compiled program: reading plus the immersa-re command
+        from .rev import claude as RC
+        env = {**RC.env(p), **(env or {})}
+        if mode == "read" and tools is None:
+            tools, add_dirs = RC.TOOLS, RC.dirs(p)
     model = MD.pick(model)
     lv = SESSIONS.get(key)
     if lv and (not lv.alive() or lv.mode != mode or lv.asked != model or (lv.sid and saved != lv.sid)):

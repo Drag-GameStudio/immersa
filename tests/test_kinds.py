@@ -177,7 +177,7 @@ class ImportChoice(unittest.TestCase):
         w = (ROOT / "web-src/src/pc/worlds.jsx").read_text(encoding="utf-8")
         self.assertIn("Detect automatically", w)
         self.assertIn("C.detectKind(p)", w)
-        self.assertIn("C.importProject(path, undefined, kind || undefined)", w)
+        self.assertIn("prog ? undefined : kind || undefined, prog)", w)
         core = (ROOT / "web-src/src/core.js").read_text(encoding="utf-8")
         self.assertIn("tests: 'Autotests'", core)
         self.assertIn("board.kindBy = 'user'", core)

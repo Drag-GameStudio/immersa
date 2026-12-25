@@ -490,7 +490,7 @@ def ghidra(binary: Path, addresses: list[int], work: Path, budget: int = 900, ho
         for part in got.read_text(encoding="utf-8", errors="replace").split("\u0001")[1:]:
             head, _, body = part.partition("\n")
             try:
-                res[int(head, 16)] = hide(body.strip())[:20000]
+                res[int(head, 16)] = re.sub(r"\bFUN_0*([0-9a-f]+)\b", r"fn_\1", hide(body.strip()))[:20000]
             except ValueError:
                 continue
     if not res:
@@ -512,7 +512,7 @@ def write(res: dict, binary: str, out: Path, code: dict[int, str] | None = None)
         while n.lower() + ".c" in {x.lower() for x in names.values()}:
             n += "_"
         names[u["name"]] = n + ".c"
-    clean = lambda s: s.replace("*/", "* /").replace("\\", "/")  # noqa: E731
+    clean = lambda s: s.replace("*/", "* /").replace("/*", "/ *").replace("\\", "/")  # noqa: E731
     for u in own:
         uses = sorted(((b, n) for (a, b), n in res["edges"].items() if a == u["name"]), key=lambda x: -x[1])
         L = [f"/* {clean(u['name'])}: a part of {clean(binary)}, restored from machine code by Immersa.", f"   {u['count']} functions, {u['size']} bytes of code." + (f" It {u['about']}." if u["about"] else ""),

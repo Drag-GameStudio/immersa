@@ -71,7 +71,8 @@ def path(name: str) -> Path:
     return folder(name) / TOOLS[name]["check"]
 
 
-def missing(names=ORDER) -> list[str]:
+def missing(names=None) -> list[str]:
+    names = ORDER if names is None else names
     want: list[str] = []
     for n in names:
         for x in (TOOLS[n].get("needs"), n):
@@ -169,7 +170,7 @@ def _unpack(name: str, arc: Path, out: Path) -> None:
                 os.chmod(dst, 0o755 if m.mode & 0o111 else 0o644)
 
 
-def install(names=ORDER, say=None, stop=None) -> list[str]:
+def install(names=None, say=None, stop=None) -> list[str]:
     """Brings what is missing. say(text) gets the progress. -> what was installed. A tool that is there is not touched."""
     why = supported()
     if why:

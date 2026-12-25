@@ -29,6 +29,8 @@ Immersa keeps the speed of vibe coding and adds understanding and control:
 - **Understand anyone's code fast.** Import an existing folder (read-only if you like): Immersa maps its services, links and logic.
 - **No leftovers, ever.** After each task a script looks for rudiments, an AI pass reviews them, and the real ones go to a trash you can restore from.
 
+- **Look inside a finished program.** Choose the folder of a compiled program (.exe, .dll, .jar, .apk): Immersa restores its architecture, logic and a readable copy of its code. The program is only read, never started.
+
 ## Features
 
 The work is split into four "worlds" that follow the workflow:
@@ -204,7 +206,7 @@ services/
   vcs/               Git versions
   speech/            speech ↔ text
 shared/              config and helpers used by all services
-tools/               immersa-devops (the command Claude uses for deploy operations), bench_scan.py
+tools/               immersa-devops (deploy operations) and immersa-re (looks inside a compiled program), the commands Claude uses; bench_scan.py
 tests/               unit tests of the project scanner
 web-src/             UI source (React, Three.js / WebXR)
 web/                 built UI served by the gateway

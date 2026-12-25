@@ -19,6 +19,8 @@ from shared.app import AppError, make_app
 from shared.client import ServiceError, activity, call, publish
 from shared import models as MD
 from . import runner as RN
+from .rev import build as RB
+from .rev import claude as RC
 from shared.config import CHEAP_FIRST, CLAUDE_MODEL_LIGHT as LIGHT, CLAUDE_MODEL_FAST as FAST, CLAUDE_MODEL_SMART as SMART, SPECS
 from shared.util import new_id, stamp
 from shared import kinds as KD
@@ -1483,6 +1485,8 @@ async def execute(run: Run, b: "RunIn") -> None:
                 extra = {"boardChanged": True} if "stack" in blocks else None
                 await message(pid, "assistant", (display or "Done") + (f"\n\nUpdated: {', '.join(done)}" if done else ""), extra, run)
                 await commit(pid, f"{'Architecture' if 'stack' in blocks else 'Claude'}: {short(pl.get('request'))}\n\n{display[:1500]}")
+        elif kind == "compiled" or (kind in ("analyze", "analyze_ai") and (p.get("meta") or {}).get("compiled")):
+            await compiled_run(run, p)
         elif kind in ("analyze", "logic", "devops") and await _scripted_kind(run, pid, p, kind):
             pass  # done by a script: no tokens spent (see scripted.py)
         elif kind in ("analyze", "analyze_ai", "logic", "devops"):
@@ -1600,6 +1604,60 @@ async def _hint(p: dict, text: str, know: bool = True) -> str:
         return ""
 
 
+async def compiled_run(run: Run, p: dict) -> None:
+    """The architecture of a compiled program: a script takes it apart with open-source tools (rev/), then Claude reads the result and gives the parts their meaning.
+    Without Claude the script's architecture stays."""
+    pid, root = p["id"], Path(p["workDir"])
+    prog = RC.program(p)
+    if not prog or not Path(prog).exists():
+        raise ClaudeError(f"The program is not there any more: {prog or 'no folder is saved'}. Import it again from where it is now.")
+    await message(pid, "user", "Take the program apart and build its architecture")
+    loop, h = asyncio.get_running_loop(), DT.Holder()
+    run.subs.append(h)
+
+    def say(text: str) -> None:
+        asyncio.run_coroutine_threadsafe(activity(pid, run.kind, "info", text), loop)
+    try:
+        facts = await asyncio.to_thread(RB.analyze, Path(prog), root, say=say, stop=lambda: run.stopped, hold=lambda proc: setattr(h, "proc", proc))
+    except (RB.BuildError, OSError) as e:
+        raise ClaudeError("Stopped" if run.stopped else str(e))
+    finally:
+        if h in run.subs:
+            run.subs.remove(h)
+    b, lg = RB.board(facts), RB.logic(facts)
+    await call("projects", "POST", f"/projects/{pid}/board/apply", json=b)
+    await set_meta(pid, "logic", norm_logic(lg))
+    (root / "REPORT.md").write_text(RB.report(facts), encoding="utf-8")
+    n = sum(len(x["units"]) for x in facts["parts"])
+    await set_meta(pid, "compiled", {"program": prog, "main": facts["main"], "tech": facts["engine"] or facts["tech"], "parts": n, "files": facts["files"], "at": int(time.time() * 1000)})
+    notes = "".join(f"\n⚠ {x}" for x in facts["notes"][:4])
+    await message(pid, "assistant", f"{b['summary']} It took {facts['seconds']} s. The restored code is in the Code world, the overview in REPORT.md.{notes}\nClaude is now reading the parts to say what each one does…", {"boardChanged": True}, run)
+    await commit(pid, f"The program was taken apart: {n} parts")
+    if not n:  # nothing for Claude to read: an installer, a protected file, tools that are missing
+        return
+    p = await project(pid)
+    try:
+        res = await run_claude(run, p, RC.prompt(p, facts, header(p), blocks_help()), "read", model=SMART, session=False, max_turns=90)
+    except ClaudeError as e:
+        if run.stopped:
+            raise
+        await message(pid, "system", f"Claude could not describe the parts: {e}. The architecture made by the script is kept; press “Take apart again” later.")
+        return
+    display, blocks, errs, _ = extract_blocks(res)
+    good, note = RC.check(blocks, facts, root)
+    done = await apply_blocks(pid, good)
+    if errs:
+        display += "\n\n⚠ Could not parse JSON: " + "; ".join(errs)
+    await message(pid, "assistant", (display or "Done") + (f"\n\n⚠ {note}" if note else "") + (f"\n\nUpdated: {', '.join(done)}" if done else ""), {"boardChanged": "stack" in good} if done else None, run)
+    await commit(pid, "Claude described the parts of the program")
+
+
+@app.get("/re/tools")
+async def re_tools():
+    from .rev import tools as RT
+    return await asyncio.to_thread(RT.status)
+
+
 async def _pick(run: Run, p: dict, pl: dict, strong: bool, default_large: bool = False) -> tuple[str | None, str]:
     """Model for an approved plan. Quality first: anything big, risky or unclear goes to the strongest model."""
     if strong:
@@ -1645,7 +1703,7 @@ class RunIn(BaseModel):
     ch: str = "arch"  # which chat typed it (chat kind): arch / devops / tests
 
 
-TITLES = {"chat": "Claude is planning", "approve": "Running the plan", "spec": "Writing the spec", "implement": "Preparing an implementation plan",
+TITLES = {"compiled": "Taking the program apart", "chat": "Claude is planning", "approve": "Running the plan", "spec": "Writing the spec", "implement": "Preparing an implementation plan",
           "analyze": "Scanning the imported project", "analyze_ai": "Deep analysis of the imported project", "deploy": "Deploying containers", "docker": "Deploying containers", "local": "Starting the app on this PC",
           "cloud": "Choosing clouds", "oracle": "Deploying to your server", "test": "Testing the deployment", "tests": "Claude is writing tests", "moretests": "Claude is adding tests for the latest changes", "codetests": "Running the tests of the project", "codetests_write": "Claude is writing the tests of the project", "suite": "Running the saved tests", "fixtests": "Claude is fixing failed tests", "logic": "Mapping the code logic", "devops": "Pricing hosting"}
 

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+**The architecture of a finished program**
+- Home → Take a program apart: choose the folder of a program without its source code (.exe, .dll, .jar, .apk, Electron, Unity) and get its inner architecture, logic, a file map and a report.
+- C#, Java and Electron apps come back as source code, Python programs as outlines, machine code (C, C++, Rust, Go, Delphi) as parts with pseudo-code of their key functions.
+- The free tools it needs (Rizin, Ghidra, ILSpy, jadx) are installed with Immersa, with fixed versions and checked checksums. Claude uses them through one read-only command, `immersa-re`.
+- The program is only read: never started, never changed. The result lives in a project folder of its own.
+
+**Models**
+- Every Claude model can be chosen: Opus, Sonnet, Haiku and Fable, all versions that still work. One for all work (in the chat or in Settings → Models), or another one for everyday work, big tasks and simple checks.
+- Run costs are counted with the current price of each model.
+
+**Projects**
+- A new project asks for its name. In the headset you say it.
+
 **Tests**
 - The coverage map: every time the tests change, the Tests tab and the chat show the coverage before and after, and what is newly covered, covered before, lost, or still without a test. By endpoint for web apps, by file for everything else.
 - A server with a rate limiter gets a test key. Immersa finds the limiter in the code and Claude adds the key before he writes the tests, and again when tests are answered with 429. The key opens the limiter only, never the sign-in.

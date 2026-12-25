@@ -53,7 +53,8 @@ const WEB_ONLY = ['devops', 'servers', 'optimize'];
 export const projectKind = () => state.project?.kind || '';
 export const isTests = () => projectKind() === 'tests';
 export const isWeb = () => { const k = projectKind(); return !k || k === 'web'; };
-export const visibleWorlds = () => WORLDS.filter(w => (isWeb() || !WEB_ONLY.includes(w.id)) && (!w.testsOnly || isTests()) && (!w.notWeb || !isWeb()));
+export const isCompiled = () => !!state.project?.meta?.compiled; // a finished program taken apart: nothing to deploy, no tests of ours
+export const visibleWorlds = () => WORLDS.filter(w => (!isCompiled() || !['tests', 'testrun', 'devops'].includes(w.id)) && (isWeb() || !WEB_ONLY.includes(w.id)) && (!w.testsOnly || isTests()) && (!w.notWeb || !isWeb()));
 export function setKind(k) { // the person corrects the guess: it is saved in the board and wins over any later guess
   if (!state.project || !(k in KINDS)) return;
   state.project.board.kind = k; state.project.board.kindBy = 'user'; state.project.kind = k; state.project.kindSource = 'board';
@@ -307,8 +308,9 @@ export const loadFile = path => api(`/api/p/${state.project.id}/file?path=${enco
 export const logic = () => state.project?.meta?.logic?.modules || [];
 export const devops = () => state.project?.meta?.devops || null;
 export const detectKind = path => api('/api/import/detect?path=' + encodeURIComponent(path));
-export async function importProject(path, title, kind) {
-  const r = await api('/api/import', { path, title, ...(kind ? { kind } : {}) });
+export const reTools = () => api('/api/re/tools');
+export async function importProject(path, title, kind, compiled) {
+  const r = await api('/api/import', { path, title, ...(kind ? { kind } : {}), ...(compiled ? { compiled } : {}) });
   await selectProject(r.id, true);
   return r;
 }

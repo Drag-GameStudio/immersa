@@ -88,7 +88,7 @@ export function WorldStage({ world, children, className = '' }) {
 export function BuildBar() {
   useCoreEvents('project', 'busy');
   const { toast, setModal } = useUi();
-  const p = state.project; if (!p) return null;
+  const p = state.project; if (!p || C.isCompiled()) return null; // a finished program: there is nothing to build step by step
   const m = p.meta || {}, busy = !!state.busy;
   const steps = [
     ['arch', 'Architecture', p.board.cards.length > 0],
@@ -208,6 +208,7 @@ export function HubView() {
             {cur && <button className="primary-btn" onClick={() => open(cur.id)}>Continue “{cur.title}”</button>}
             <button className="ghost-btn" onClick={create}>New project</button>
             <button className="ghost-btn" onClick={() => setModal(<ImportModal />, 'wide')}>Import</button>
+            <button className="ghost-btn" title="Build the inner architecture of a finished program: .exe, .dll, .jar, .apk" onClick={() => setModal(<ImportModal program />, 'wide')}>Take a program apart</button>
           </div>
         </div>
       </div>
@@ -350,13 +351,25 @@ function FolderPicker({ onPick, pickLabel }) {
   );
 }
 
-function ImportModal() {
+/** What will be brought before the first analysis. The tools are free and open source; they stay in Immersa's own data folder. */
+function ReTools() {
+  const [t, setT] = useState(null);
+  useEffect(() => { C.reTools().then(setT).catch(() => {}); }, []);
+  if (!t) return null;
+  const need = t.tools.filter(x => !x.ready), mb = need.reduce((n, x) => n + x.mb, 0);
+  return <p className="muted small">{t.problem || (need.length ? `Tools used: ${t.tools.map(x => x.title).join(', ')} (free, open source). Missing ones are downloaded when the program needs them, up to ${mb} MB, once.` : 'All tools are ready.')}</p>;
+}
+
+function ImportModal({ program = false }) {
   const { closeModal, toast } = useUi();
   const [busy, setBusy] = useState(false);
   const [path, setPath] = useState(null);   // the chosen folder
   const [guess, setGuess] = useState(null); // what Immersa thinks it is
   const [kind, setKind] = useState('');     // '' = decide automatically
   const [url, setUrl] = useState('');       // or: a GitHub repository to download
+  const [name, setName] = useState('');     // of a compiled program
+  const [typed, setTyped] = useState('');   // a pasted path: a folder or one file
+  const comp = guess?.compiled?.compiled;
   const clone = async e => {
     e.preventDefault(); setBusy(true);
     try { const r = await C.githubClone(url.trim()); closeModal(); C.setWorld('arch'); toast('GitHub', `“${r.title}” was downloaded to ${r.path}. Reading the code…`, '#3fb950'); }
@@ -364,44 +377,63 @@ function ImportModal() {
   };
   const pick = async p => {
     setPath(p); setGuess(null); setKind('');
-    try { setGuess(await C.detectKind(p)); } catch { setGuess({ kind: '', reason: '', title: '' }); }
+    try {
+      const g = await C.detectKind(p); setGuess(g);
+      if (g.compiled?.compiled) { setKind(program || !g.codeFiles ? 'compiled' : ''); setName(p.replace(/[\\/]+$/, '').split(/[\\/]/).pop().replace(/\.(exe|dll|jar|apk)$/i, '')); }
+      else if (program) { setPath(null); toast('No program here', 'There is no .exe, .jar or .apk in this folder. Choose the folder the program is installed in.', '#ff7b72'); }
+    } catch (e) { setPath(null); toast('Import', e.message, '#ff7b72'); }
   };
   const go = async () => {
     setBusy(true);
     try {
-      const r = await C.importProject(path, undefined, kind || undefined);
+      const prog = kind === 'compiled';
+      const r = await C.importProject(path, prog ? name.trim() || undefined : undefined, prog ? undefined : kind || undefined, prog);
       closeModal(); C.setWorld('arch');
+      if (prog) { toast(r.title, r.created ? 'Taking the program apart. It takes from one to twenty minutes; the steps are shown in the chat.' : 'This program was already taken apart — opened it.', '#5ee7ff'); return; }
       toast('Import', r.created ? `“${r.title}” is linked read-only. Claude is reading the code and mapping its architecture and logic…` : `“${r.title}” was already imported — opened it.`, '#5ee7ff');
     } catch (e) { setBusy(false); toast('Import', e.message, '#ff7b72'); }
   };
   const auto = guess?.kind ? `Automatically: looks like ${guess.title.toLowerCase()} (${guess.reason})` : 'Automatically: Claude decides when it reads the code';
   return (
     <>
-      <h3 style={{ marginTop: 0 }}>Import an existing project</h3>
+      <h3 style={{ marginTop: 0 }}>{program ? 'Take a program apart' : 'Import an existing project'}</h3>
       {!path && <>
-        <p className="muted">Pick the project folder. It is linked <b>read-only</b>: Immersa and Claude never change it —
-          Claude reads the code and builds the architecture, logic and file map. You can allow edits later in the Code world.</p>
+        {program ? <p className="muted">Pick the folder of an installed program, without its source code: Windows (.exe, .dll), Java, Android, Electron, Unity. Immersa restores what it can and builds the inner architecture.
+          The program is <b>only read</b>: it is not started and not changed. Use it for your own programs and for those you may study.</p> : <p className="muted">Pick the project folder. It is linked <b>read-only</b>: Immersa and Claude never change it —
+          Claude reads the code and builds the architecture, logic and file map. You can allow edits later in the Code world.</p>}
+        <form className="row" style={{ gap: 8, marginBottom: 8 }} onSubmit={e => { e.preventDefault(); const v = typed.trim().replace(/^"|"$/g, ''); if (v) pick(v); }}>
+          <input value={typed} onChange={e => setTyped(e.target.value)} placeholder={program ? 'Paste a path: C:\\Program Files\\App or C:\\App\\app.exe' : 'Paste a path, or choose below'} aria-label="Path" style={{ flex: 1, minWidth: 0 }} />
+          <button className="ghost-btn" disabled={!typed.trim()}>Open</button>
+        </form>
         <FolderPicker onPick={pick} pickLabel="Choose this folder" />
-        <form className="row" style={{ gap: 8, marginTop: 12 }} onSubmit={clone}>
+        {!program && <form className="row" style={{ gap: 8, marginTop: 12 }} onSubmit={clone}>
           <input value={url} onChange={e => setUrl(e.target.value)} placeholder="Or a GitHub repository: https://github.com/owner/name" aria-label="GitHub repository" style={{ flex: 1, minWidth: 0 }} />
           <button className="ghost-btn" disabled={busy || !url.trim()}>{busy ? 'Downloading…' : 'Download from GitHub'}</button>
-        </form>
+        </form>}
       </>}
       {path && <>
         <div className="crumb">{path}</div>
-        <p className="muted" style={{ margin: '10px 0 6px' }}>What is it? Immersa works on any code. The choice decides which tabs and panels the project gets.</p>
-        <div className="kind-pick" role="radiogroup" aria-label="What is it">
+        {kind === 'compiled' && <>
+          <label className="muted" htmlFor="prog-name" style={{ display: 'block', marginTop: 10 }}>Name of the project</label>
+          <input id="prog-name" value={name} maxLength={60} onChange={e => setName(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', marginTop: 4 }} />
+          <p className="muted small">Found: {guess.compiled.reason}. The result goes into a new project folder, nothing is written next to the program.</p>
+          <ReTools />
+        </>}
+        {!program && <p className="muted" style={{ margin: '10px 0 6px' }}>What is it? Immersa works on any code. The choice decides which tabs and panels the project gets.</p>}
+        {!program && <div className="kind-pick" role="radiogroup" aria-label="What is it">
           <label className={'kp' + (kind === '' ? ' on' : '')}><input type="radio" name="kind" checked={kind === ''} onChange={() => setKind('')} />
             <span><b>Detect automatically</b><small>{guess ? auto : 'Looking at the folder…'}</small></span></label>
+          {comp && <label className={'kp' + (kind === 'compiled' ? ' on' : '')}><input type="radio" name="kind" checked={kind === 'compiled'} onChange={() => setKind('compiled')} />
+            <span><b>Compiled program</b><small>No source code: take the .exe apart and build its architecture</small></span></label>}
           {Object.entries(C.KINDS).map(([id, title]) => (
             <label key={id} className={'kp' + (kind === id ? ' on' : '')}><input type="radio" name="kind" checked={kind === id} onChange={() => setKind(id)} />
               <span><b>{title}</b><small>{KIND_NOTE[id]}</small></span></label>
           ))}
-        </div>
+        </div>}
       </>}
       <div className="row" style={{ marginTop: 12, justifyContent: 'flex-end' }}>
         <button onClick={path && !busy ? () => setPath(null) : closeModal}>{path ? 'Back' : 'Cancel'}</button>
-        {path && <button className="primary-btn" disabled={busy} onClick={go}>{busy ? 'Linking…' : 'Import'}</button>}
+        {path && <button className="primary-btn" disabled={busy || !guess} onClick={go}>{busy ? 'Linking…' : kind === 'compiled' ? 'Take apart' : 'Import'}</button>}
       </div>
     </>
   );
@@ -857,7 +889,8 @@ export function CodeView() {
           <span>{ro ? 'Read-only' : 'Editing allowed'}</span>
           <Switch on={!ro} set={v => C.setReadonly(!v).catch(fail(toast))} />
         </label>
-        <button className="primary-btn" disabled={busy || ro || !C.board().cards.length} onClick={write}>Write the code</button>
+        {C.isCompiled() ? <button className="primary-btn" disabled={busy} title="Read the program again and rebuild the architecture" onClick={() => C.runTask('compiled').catch(e => toast('Error', e.message, '#ff7b72'))}>Take apart again</button>
+          : <button className="primary-btn" disabled={busy || ro || !C.board().cards.length} onClick={write}>Write the code</button>}
       </div>
       {tab === 'versions' && <div className="versions-wrap"><Bare><HistoryPanel /></Bare></div>}
       {tab === 'files' && langs.length > 0 && <div className="langbar">{langs.map(([l, k]) => <i key={l} style={{ flex: k, background: C.LANG_COLORS[l] || C.LANG_COLORS.other }} title={`${l} ${Math.round(k * 100)}%`}><span>{k > 0.06 ? l : ''}</span></i>)}</div>}

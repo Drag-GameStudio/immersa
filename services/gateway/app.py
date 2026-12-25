@@ -208,7 +208,11 @@ async def import_project(request: Request):
     b = await request.json()
     if not is_local(request) and not FULL_ACCESS:
         raise AppError(403, "Import is only available on the PC itself")
-    p = await call("projects", "POST", "/projects/import", json={"path": b.get("path") or "", "title": b.get("title"), "kind": b.get("kind") or None})
+    p = await call("projects", "POST", "/projects/import", json={"path": b.get("path") or "", "title": b.get("title"), "kind": b.get("kind") or None, "compiled": bool(b.get("compiled"))})
+    if p.get("compiled"):
+        if p.get("created") or not p.get("cards"):
+            await _safe(call("agent", "POST", "/runs", json={"pid": p["id"], "kind": "compiled"}))
+        return p
     if b.get("analyze", True) and not p.get("restored") and (p.get("created") or not p.get("cards")):
         await _safe(call("agent", "POST", "/runs", json={"pid": p["id"], "kind": "analyze"}))
     return p
@@ -220,6 +224,11 @@ async def import_detect(request: Request, path: str):
     if not is_local(request) and not FULL_ACCESS:
         raise AppError(403, "Import is only available on the PC itself")
     return await call("projects", "GET", "/detect-kind", params={"path": path})
+
+
+@app.get("/api/re/tools")
+async def re_tools():
+    return await call("agent", "GET", "/re/tools")
 
 
 @app.get("/api/models")
@@ -525,7 +534,7 @@ async def reject(pid: str):
 
 @app.post("/api/p/{pid}/run/{kind}")
 async def run_kind(pid: str, kind: str):
-    if kind not in ("analyze", "analyze_ai", "logic", "devops", "deploy", "docker", "cloud", "oracle", "tests", "local", "moretests", "codetests", "codetests_write"):
+    if kind not in ("compiled", "analyze", "analyze_ai", "logic", "devops", "deploy", "docker", "cloud", "oracle", "tests", "local", "moretests", "codetests", "codetests_write"):
         raise AppError(400, "Unknown task")
     return await call("agent", "POST", "/runs", json={"pid": pid, "kind": kind})
 

@@ -45,11 +45,23 @@ Importing a project runs two plain-code steps (no AI, no network, no tokens):
 
 This takes milliseconds to a fraction of a second ([measurements](BENCHMARK.md)), so the user sees a map of an unknown project immediately and the AI is spent only where judgement is needed.
 
+### A program without its source code
+
+`services/agent/rev` builds the same view from a compiled program. The script does the measurable work, Claude only explains it:
+
+1. `scan.py` lists the files and tells the program's own code from known libraries.
+2. The program is read with free tools: ILSpy (C#), jadx (Java, Android), Rizin and Ghidra (machine code). PyInstaller and Electron archives are opened by our own readers in `unpack.py`.
+3. `native.py` groups functions into parts by symbols, source paths left in messages, system calls and who calls whom.
+4. `build.py` writes the board, the logic, `REPORT.md` and readable code in `recovered/`. This result is complete without AI.
+5. Claude gets a brief and the read-only command `immersa-re`, names the parts and corrects the picture. If his answer is worse than the script's result, the script's result stays.
+
+The program is never started or changed. Keys and passwords found in its texts are hidden. The rules given to Claude forbid bypassing licence checks and copy protection. The tools are downloaded from their official releases with fixed versions and SHA-256 checksums (`tools.py`): Rizin (LGPL), Ghidra and jadx (Apache 2.0), ILSpy and the .NET runtime (MIT), Eclipse Temurin (GPL with the Classpath Exception). They are separate programs in `data/re-tools`, not part of this repository.
+
 ## 4. The agent
 
 - **Script first, AI at the decision points.** Detection, checks and bookkeeping are code. The model plans, writes code or judges.
 - **Claude Code as the engine.** The agent service runs `claude -p --output-format stream-json` and streams each step to the UI.
-- **Model routing.** Each approved plan is sized by code first (a tiny Haiku call only if unclear). Small and medium plans run on Sonnet, big or risky ones on the strongest model; the thinking budget follows the size.
+- **Model routing.** Each approved plan is sized by code first (a tiny Haiku call only if unclear). Small and medium plans run on Sonnet, big or risky ones on the strongest model; the thinking budget follows the size. The user can choose any Claude model for all work or for each role (`shared/models.py`).
 - **Context economy.** Before a task, files that probably matter are picked from the code map, so Claude opens them directly instead of searching. Long chats are compacted into a handoff summary at 80k tokens.
 - **Structured outputs.** Plans and verdicts are JSON blocks, validated before they are applied.
 - **Automatic versions.** `vcs` commits after every step, so any step can be undone.
