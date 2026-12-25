@@ -19,7 +19,7 @@ DIR = DATA / "re-tools"
 WIN = sys.platform == "win32"
 EXE = ".exe" if WIN else ""
 _GH = "https://github.com"
-_JDK = _GH + "/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_{}_hotspot_21.0.13.1_2.{}"
+_JDK = _GH + "/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_{}_hotspot_25.0.5.1_2.{}"  # Ghidra 12.2 needs Java 25
 
 # strip: folders of the archive to drop; keep: only these paths are unpacked (a regular expression over the path after strip); skip: never unpacked
 TOOLS: dict[str, dict] = {
@@ -32,9 +32,9 @@ TOOLS: dict[str, dict] = {
                "linux": ("https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-linux-x64.tar.gz", "44eba45968ab7c657bb4eed34de8833c0e682703ab86d0748bb837f0e349f123")},
     "ilspy": {"title": "ILSpy", "version": "10.1.1", "about": "C# / .NET programs back to C#", "license": "MIT", "home": "https://github.com/icsharpcode/ILSpy", "check": "ilspycmd.dll", "strip": 3, "mb": 5, "needs": "dotnet",
               "any": ("https://api.nuget.org/v3-flatcontainer/ilspycmd/10.1.1.8388/ilspycmd.10.1.1.8388.nupkg", "17a8baf571c889516bf8c268e3089156ba4cdfc2192a814206a3233581c9ae77"), "only": "tools/"},
-    "jdk": {"title": "Java (Temurin)", "version": "21.0.13", "about": "runs jadx and Ghidra", "license": "GPL-2.0 with the Classpath exception", "home": "https://adoptium.net", "check": f"bin/java{EXE}", "strip": 1, "mb": 196,
-            "win": (_JDK.format("windows", "zip"), "bbebea1469996b276683c9299c227b294f85c847039c82633218186a4ad4fbf2"),
-            "linux": (_JDK.format("linux", "tar.gz"), "bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e"), "skip": r"(^jmods/|^man/|^lib/src\.zip$|^demo/)"},
+    "jdk": {"title": "Java (Temurin)", "version": "25.0.5", "about": "runs jadx and Ghidra", "license": "GPL-2.0 with the Classpath exception", "home": "https://adoptium.net", "check": f"bin/java{EXE}", "strip": 1, "mb": 134,
+            "win": (_JDK.format("windows", "zip"), "849d380ab0a64d9098e7d3a2de28beb73841c3b255c8284f019ccd8748c5eb5b"),
+            "linux": (_JDK.format("linux", "tar.gz"), "760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0"), "skip": r"(^jmods/|^man/|^lib/src\.zip$|^demo/)"},
     "jadx": {"title": "jadx", "version": "1.5.7", "about": "Java and Android programs back to Java", "license": "Apache-2.0", "home": "https://github.com/skylot/jadx", "check": "lib", "strip": 0, "mb": 71, "needs": "jdk",
              "any": (_GH + "/skylot/jadx/releases/download/v1.5.7/jadx-1.5.7.zip", "1755e4242ade71a077438723689f404079592ec7764a3a0572f98fef94ebcbf3"), "keep": r"(lib/|LICENSE)"},
     "ghidra": {"title": "Ghidra", "version": "12.2", "about": "machine code back to C-like pseudo-code", "license": "Apache-2.0", "home": "https://ghidra-sre.org", "check": "Ghidra/Framework/Utility/lib/Utility.jar", "strip": 1, "mb": 543, "needs": "jdk",

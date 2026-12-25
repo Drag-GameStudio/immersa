@@ -30,10 +30,10 @@ API = [  # (part, what it does, regular expression over “dll:function” of th
     ("Processes", "starts and controls programs", r":(CreateProcess\w*|ShellExecute\w*|OpenProcess|TerminateProcess|CreateToolhelp32Snapshot|Process32\w+|WaitForSingleObjectEx|fork|execv\w*|posix_spawn\w*|waitpid|kill)$"),
     ("Files and folders", "reads and writes files", r":(CreateFile\w*|ReadFile\w*|WriteFile\w*|FindFirstFile\w*|FindNextFile\w*|DeleteFile\w*|MoveFile\w*|CopyFile\w*|CreateDirectory\w*|RemoveDirectory\w*|GetFileAttributes\w*|SetFile\w+|MapViewOfFile\w*|GetTempPath\w*|fopen(64)?|fread|fwrite|open(at|64)?|opendir|readdir(64)?|unlink(at)?|rename(at)?|mkdir(at)?|f?stat(64)?|mmap)$"),
     ("Console", "reads and prints in the terminal", r":(WriteConsole\w*|ReadConsole\w*|SetConsole\w*|GetConsole\w*|ioctl|tcsetattr)$"),
-    ("Components (COM)", "uses parts of Windows and other programs", r"^(ole32|oleaut32|propsys)[.\w]*:"),
+    ("Components (COM)", "uses parts of Windows and other programs", r":(CoCreateInstance\w*|CoInitialize\w*|CoRegister\w+|CoGetClassObject|OleInitialize|OleRun|RegisterDragDrop|DoDragDrop|CreateBindCtx|StgOpen\w+)$"),
     ("Threads", "work in parallel", r":(CreateThread|_beginthreadex|CreateThreadpool\w*|pthread_create|QueueUserWorkItem|CreateIoCompletionPort)$"),
 ]
-_API = [(n, d, re.compile(rx, re.I)) for n, d, rx in API]
+_API = [(n, d, re.compile(rx)) for n, d, rx in API]
 ABOUT = {n: d for n, d, _ in API}
 GO_STD = re.compile(r"^(runtime|internal|sync|syscall|reflect|fmt|os|io|bufio|bytes|strings|strconv|sort|slices|maps|math|time|unicode|errors|context|encoding|crypto|net|path|regexp|text|html|hash|compress|archive|container|log|flag|mime|embed|iter|unique|go|type|vendor|debug|database|image|testing|expvar|index|plugin|weak|cmp|main\.init)([./]|$|:)")
 
@@ -129,14 +129,16 @@ def source_part(s: str) -> tuple[str, str] | None:
     if not m:
         return None
     p = m.group(0).replace("\\", "/")
-    if re.search(r"/rustc/|^library/|/library/(core|std|alloc)/|/vctools/|/crt/|minkernel|/gcc/|mingw", p, re.I):
+    if re.search(r"/rustc/|(^|/)library/(core|std|alloc)/|(core|std|alloc)/src/.*\.rs$|/vctools/|/crt/|minkernel|/gcc/|mingw", p, re.I):
         return None
-    c = re.search(r"/(?:registry/src/[^/]+|checkouts)/([\w-]+?)-(?:\d[\w.+-]*|[0-9a-f]{16})/", p)
+    c = re.search(r"/(?:registry/src/[^/]+|checkouts|rust/deps)/([\w-]+?)-(?:\d[\w.+-]*|[0-9a-f]{16})/", p)
     if c:
         return "lib", c.group(1)
-    p = re.sub(r"^(?:[A-Za-z]:)?/?(?:.*/)?(?=(?:src|source|lib|crates|app|core|engine|modules)/)", "", p, count=1, flags=re.I) if re.search(r"(^|/)(src|source|lib|crates|app|core|engine|modules)/", p, re.I) else "/".join(p.split("/")[-3:])
-    parts = p.split("/")
-    return "own", "/".join(parts[:-1])[-60:] if len(parts) > 2 else p
+    top = re.search(r"(?:src|source|lib|crates|packages|app|core|engine|modules)/.*", p, re.I)  # from the first folder of the sources on
+    parts = (top.group(0) if top else "/".join(p.split("/")[-3:])).split("/")
+    if len(parts) > 3 and parts[0].lower() in ("crates", "packages", "modules"):  # crates/searcher/src/lines.rs -> crates/searcher
+        return "own", "/".join(parts[:2])
+    return "own", "/".join(parts[:-1] if len(parts) > 2 else parts)[-60:]
 
 
 def _go_names(data: bytes, mod: str) -> dict[str, str]:
@@ -240,7 +242,13 @@ def classify(rz: dict, binary: Path, info: dict, say=None) -> dict:
         if "::" in f["name"]:  # C++ with symbols
             f["part"] = f["name"].split("(")[0].split("::")[0]
             fixed.add(f["addr"])
-    if not go:
+        if f["raw"].startswith(("flirt.", "sym.flirt.")) or f["name"].startswith("flirt."):  # recognised by its signature: the compiler's own code
+            f["name"], f["part"] = f["name"].replace("flirt.", ""), "Compiler runtime"
+            lib_parts.add("Compiler runtime")
+            fixed.add(f["addr"])
+    if go:
+        _go_types(F, lib_parts)
+    else:
         freq = Counter(n for f in F.values() for n in {p for a in f["api"] for p, _, rx in _API if rx.search(a)})
         for f in F.values():
             if f["part"]:
@@ -249,8 +257,16 @@ def classify(rz: dict, binary: Path, info: dict, say=None) -> dict:
             if votes:
                 f["part"] = min(votes, key=lambda p: (freq[p], p))
                 fixed.add(f["addr"])
-        _spread(F, fixed)
-        _core(F)
+        few = {p for p, n in Counter(f["part"] for f in F.values() if f["part"] in ABOUT).items() if n < 3}
+        for f in F.values():
+            if f["part"] in few:  # one lonely function is not a part of the program
+                f["part"] = ""
+                fixed.discard(f["addr"])
+        order = sorted(F)
+        side = {a: [b for b in (order[i - 1] if i else 0, order[i + 1] if i + 1 < len(order) else 0) if b and abs(b - a) < 0x4000] for i, a in enumerate(order)}
+        _spread(F, fixed, side)
+        _core(F, side)
+        _squash(F, lib_parts)
     units: dict[str, dict] = {}
     for f in F.values():
         u = units.setdefault(f["part"], {"name": f["part"], "lib": f["part"] in lib_parts, "fns": [], "api": Counter(), "size": 0})
@@ -265,7 +281,7 @@ def classify(rz: dict, binary: Path, info: dict, say=None) -> dict:
                 edges[(f["part"], b)] += n
     out = []
     for u in units.values():
-        fns = sorted(u["fns"], key=lambda f: -(f["in"] * 3 + len(f["calls"]) + len(f["api"]) * 4 + min(f["size"], 6000) / 60))
+        fns = sorted(u["fns"], key=lambda f: -(min(f["in"], 60) * (3 if f["size"] > 60 else 1) + len(f["calls"]) + len(f["api"]) * 4 + min(f["size"], 6000) / 60))
         out.append({"name": u["name"], "lib": u["lib"], "count": len(fns), "size": u["size"], "about": ABOUT.get(u["name"], ""), "api": [a for a, _ in u["api"].most_common(25)],
                     "strings": _telling(fns), "functions": [_fn(f, F) for f in fns[:60]]})
     out.sort(key=lambda u: (u["lib"], -u["size"]))
@@ -286,8 +302,39 @@ def _telling(fns: list[dict]) -> list[str]:
     return list(seen)[:30]
 
 
-def _spread(F: dict, fixed: set) -> None:
-    """A function without evidence of its own belongs where most of its neighbours are (three rounds)."""
+def _go_types(F: dict, lib_parts: set, share: float = 0.35) -> None:
+    """A Go program is often one big package: it is divided by its types (the receivers of the methods)."""
+    own = [f for f in F.values() if f["part"] not in lib_parts]
+    for part, n in Counter(f["part"] for f in own).items():
+        if n < 100 or n < share * len(own):
+            continue
+        typ = {f["addr"]: m.group(1) for f in own if f["part"] == part and (m := re.search(r"\.\(?\*?([A-Z_a-z]\w*)(?:\[[^\]]*\])?\)?\.\w", f["name"][f["name"].rfind("/") + 1:]))}
+        for t in {t for t, k in Counter(typ.values()).items() if k >= 8 and not re.fullmatch(r"init|glob|func\d*", t)}:
+            for a, x in typ.items():
+                if x == t:
+                    F[a]["part"] = f"{part}: {t}"
+
+
+def _squash(F: dict, lib_parts: set, most: int = 22) -> None:
+    """At most 22 own parts: folders that are too small join the folder above, the smallest ones are put together."""
+    for _ in range(3):
+        n = Counter(f["part"] for f in F.values() if f["part"] not in lib_parts)
+        if len(n) <= most:
+            return
+        up = {p: "/".join(p.split("/")[:-1]) for p, _ in n.most_common()[most // 2:] if p.count("/") >= 2}
+        if not up:
+            break
+        for f in F.values():
+            f["part"] = up.get(f["part"], f["part"])
+    keep = {p for p, _ in Counter(f["part"] for f in F.values() if f["part"] not in lib_parts).most_common(most - 1)}
+    for f in F.values():
+        if f["part"] not in keep and f["part"] not in lib_parts:
+            f["part"] = "Small parts"
+
+
+def _spread(F: dict, fixed: set, side: dict | None = None) -> None:
+    """A function without evidence of its own belongs where most of its neighbours are (three rounds): the ones it calls, the ones that call it,
+    and the ones next to it in the file, because a compiler keeps the functions of one source file together."""
     back = defaultdict(Counter)
     for f in F.values():
         for to, n in f["calls"].items():
@@ -301,6 +348,9 @@ def _spread(F: dict, fixed: set) -> None:
             for b, n in [*f["calls"].items(), *back[a].items()]:
                 if F[b]["part"] and F[b]["in"] < 200:  # a helper everybody calls says nothing
                     v[F[b]["part"]] += min(n, 3)
+            for b in (side or {}).get(a, ()):
+                if F[b]["part"]:
+                    v[F[b]["part"]] += 1
             total = sum(v.values())
             if total >= 2 and v.most_common(1)[0][1] / total >= 0.6:
                 new[a] = v.most_common(1)[0][0]
@@ -310,7 +360,7 @@ def _spread(F: dict, fixed: set) -> None:
             break
 
 
-def _core(F: dict, most: int = 5) -> None:
+def _core(F: dict, side: dict | None = None, most: int = 6) -> None:
     """The rest is the program's own logic. A big rest is divided into groups of functions that mostly call each other."""
     rest = {a for a, f in F.items() if not f["part"]}
     if not rest:
@@ -322,6 +372,9 @@ def _core(F: dict, most: int = 5) -> None:
             if b in rest and b not in hub:
                 near[a][b] += n
                 near[b][a] += n
+        for b in (side or {}).get(a, ()):
+            if b in rest and b not in hub:
+                near[a][b] += 2
     label = {a: a for a in rest}
     for _ in range(12):
         moved = 0
@@ -337,7 +390,7 @@ def _core(F: dict, most: int = 5) -> None:
         if moved <= len(rest) // 200:
             break
     sizes = Counter(label[a] for a in rest - hub)
-    big = [k for k, n in sizes.most_common(most) if n >= max(25, len(rest) * 0.05)] if len(rest) > 150 else []
+    big = [k for k, n in sizes.most_common(most) if n >= max(15, len(rest) * 0.02)] if len(rest) > 150 else []
     for a in rest:
         F[a]["part"] = f"Logic {big.index(label[a]) + 1}" if label[a] in big else "Shared code" if a in hub else "Core logic"
 
@@ -392,7 +445,7 @@ def ghidra(binary: Path, addresses: list[int], work: Path, budget: int = 900, ho
     proj.mkdir()
     small = binary.stat().st_size < (12 << 20)
     cmd = [str(T.path("jdk")), "-Xmx2g", "-Djava.awt.headless=true", f"-Dapplication.settingsdir={work}", f"-Dapplication.cachedir={work}", f"-Dapplication.tempdir={work}", f"-Djava.io.tmpdir={work}", f"-Duser.home={work}",
-           "--add-opens=java.base/java.lang=ALL-UNNAMED", "--add-opens=java.base/java.util=ALL-UNNAMED", "-cp", str(g / "Ghidra/Framework/Utility/lib/Utility.jar"), "ghidra.Ghidra", "ghidra.app.util.headless.AnalyzeHeadless",
+           "-Djava.system.class.loader=ghidra.GhidraClassLoader", "-Dfile.encoding=UTF8", "-Duser.language=en", "-Duser.country=US", "--add-opens=java.base/java.lang=ALL-UNNAMED", "--add-opens=java.base/java.util=ALL-UNNAMED", "-cp", str(g / "Ghidra/Framework/Utility/lib/Utility.jar"), "ghidra.Ghidra", "ghidra.app.util.headless.AnalyzeHeadless",
            str(proj), "immersa", "-import", str(binary), "-scriptPath", str(work), "-postScript", "ImmersaDecompile.java", str(want), str(got), str(max(60, budget // 2)), "-deleteProject", "-analysisTimeoutPerFile", str(max(60, budget // 2)),
            *([] if small else ["-noanalysis"])]
     code, out = _run(cmd, work, budget + 120, hold)

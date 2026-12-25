@@ -13,7 +13,7 @@ import zlib
 from pathlib import Path
 
 MEI = b"MEI\x0c\x0b\x0a\x0b\x0e"
-STD = set(getattr(sys, "stdlib_module_names", ())) | {"distutils", "imp", "asyncore", "asynchat"}
+STD = set(getattr(sys, "stdlib_module_names", ())) | {"distutils", "imp", "asyncore", "asynchat", "annotationlib", "compression", "tomllib", "zoneinfo", "graphlib", "pathlib", "importlib"}
 CO_VARARGS, CO_VARKW = 4, 8
 
 
@@ -333,7 +333,9 @@ def write_python(arc: dict, out: Path) -> dict:
     """Writes the outlines. -> {"own": [modules], "libs": {name: count}, "files": number}"""
     own, libs = third_party(arc["modules"], arc["scripts"])
     known = set(own)
-    n = 0
+    n, hosts = 0, {}
+    for c in [*arc["scripts"].values(), *(c for _, c in own.values())]:
+        _hosts(c, hosts)
     for name, c in arc["scripts"].items():
         f = out / (re.sub(r"[^\w.-]", "_", name) + ".py")
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -345,7 +347,18 @@ def write_python(arc: dict, out: Path) -> dict:
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(outline(c, name, pkg, known), encoding="utf-8")
         n += 1
-    return {"own": sorted(own), "libs": libs, "files": n}
+    return {"own": sorted(own), "libs": libs, "files": n, "hosts": hosts}
+
+
+def _hosts(c: Code, out: dict, depth: int = 0) -> None:
+    """Addresses in the constants: the byte code is compressed inside the .exe, a search over the file does not see them."""
+    for x in c.consts:
+        if isinstance(x, Code) and depth < 12:
+            _hosts(x, out, depth + 1)
+        for s in ([x] if isinstance(x, str) else x if isinstance(x, tuple) else ()):
+            if isinstance(s, str) and len(out) < 300:
+                for m in re.finditer(r"\b(https?|wss?)://([A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,})", s[:4000]):
+                    out.setdefault(m.group(2).lower(), m.group(1))
 
 
 # ---------------- Electron ----------------

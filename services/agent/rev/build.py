@@ -46,7 +46,7 @@ def group_names(names: Counter, low: int = 4, high: int = 16) -> dict[str, str]:
     if not names:
         return {}
     split = {n: n.split(".") for n in names}
-    lists = list(split.values())
+    lists = [p for n, p in split.items() if not n.startswith("(")] or list(split.values())
     common = 0
     while all(len(x) > common + 1 for x in lists) and len({x[common] for x in lists}) == 1:
         common += 1
@@ -54,9 +54,8 @@ def group_names(names: Counter, low: int = 4, high: int = 16) -> dict[str, str]:
     for d in range(1, 6):
         g = {n: ".".join(p[:common + d]) for n, p in split.items()}
         k = len(set(g.values()))
-        if best is None or k <= high:
-            best = g
-        if k >= high or k == len(names) or k >= low and d >= 2:
+        best = g
+        if k >= low + any(n.startswith("(") for n in names) or k == len(names):  # deep enough; the biggest groups stay, the small ones become “Other”
             break
     sizes: Counter = Counter()
     for n, c in names.items():
@@ -233,6 +232,7 @@ def analyze(program: Path, project: Path, *, say=None, stop=None, hold=None, dee
     elif bad:
         notes.append(T.supported())
     parts: list[dict] = []
+    hosts: dict[str, str] = {}
     dirs: dict[str, str] = {}
 
     def folder(name: str) -> Path:
@@ -317,6 +317,7 @@ def analyze(program: Path, project: Path, *, say=None, stop=None, hold=None, dee
                     if arc["encrypted"]:
                         raise BuildError("the Python code inside is encrypted")
                     r = U.write_python(arc, o)
+                    hosts.update(r["hosts"])
                     add(b, {**file_units(root, o), "libs": r["libs"], "python": ".".join(map(str, arc["python"]))}, "outline of the Python code (names and arguments, without the bodies)")
                 step(b, py)
             elif b.get("format") in ("pe", "elf", "macho") and not b.get("error"):
@@ -349,6 +350,7 @@ def analyze(program: Path, project: Path, *, say=None, stop=None, hold=None, dee
     if main.get("starts"):
         extra = S.hints(base / main["starts"])
         hints = {k: {**v, **extra[k]} if isinstance(v, dict) else sorted(set(v) | set(extra[k])) for k, v in hints.items()}
+    hints["hosts"].update({h: s for h, s in hosts.items() if not S.NOISE_HOST.search(h)})
     if inv["engine"] == "Electron" or any(p["how"].startswith("C#") for p in parts):
         _source_hints(root / OUT, hints)
     facts = _facts(inv, main, parts, hints, notes)
@@ -390,7 +392,7 @@ def _facts(inv: dict, main: dict, parts: list[dict], hints: dict, notes: list[st
     for p in parts:
         for n, v in (p.get("libs") or {}).items():
             known = S.library(n) or S.library(n + ".dll")
-            lib(known[0] if known and known[1] != "runtime" else n, known[1] if known else "library", v if isinstance(v, str) else "")
+            lib(known[0] if known and known[1] != "runtime" else n, "runtime" if n.startswith("FxResources") else known[1] if known else "library", v if isinstance(v, str) else "")
     clean = []
     ids: set[str] = set()
     for p in parts:
