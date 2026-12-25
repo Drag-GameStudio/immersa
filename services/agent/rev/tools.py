@@ -50,7 +50,7 @@ TOOLS: dict[str, dict] = {
                   "any": (_GH + "/patrickfav/uber-apk-signer/releases/download/v1.3.0/uber-apk-signer-1.3.0.jar", "e1299fd6fcf4da527dd53735b56127e8ea922a321128123b9c32d619bba1d835"), "single": True},
     "zig": {"title": "C compiler (Zig)", "version": "0.17.1", "about": "compiles new functions for machine code", "license": "MIT", "home": "https://ziglang.org", "check": f"zig{EXE}", "strip": 1, "mb": 96, "for": "change",
             "win": ("https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip", "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e"),
-            "linux": ("https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz", "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"), "skip": r"(^doc/|^lib/libc/(?!include/(any|generic)))"},
+            "linux": ("https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz", "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"), "keep": r"(zig(\.exe)?$|LICENSE$|lib/include/|lib/std/std\.zig$)"}  # only what compiles one file: no system libraries,
 }
 ORDER = ("rizin", "dotnet", "ilspy", "jdk", "jadx", "ghidra", "roslyn", "apktool", "apksigner", "zig")
 
