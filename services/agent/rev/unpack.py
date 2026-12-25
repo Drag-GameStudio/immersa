@@ -228,7 +228,7 @@ def outline(c: Code, mod: str, package: bool, known: set[str], libs=()) -> str:
             args += [a + "=None" for a in v[n_pos:n_pos + f.kwonly]]
             if f.flags & CO_VARKW and rest:
                 args.append("**" + rest.pop(0))
-            lines.extend(["", f"{pad}def {n}({', '.join(args)}):"])
+            lines.extend(["", f"{pad}{'async ' if f.flags & 0x280 else ''}def {n}({', '.join(args)}):"])
             d = _doc(f)
             calls = [k for k in dict.fromkeys(f.names) if isinstance(k, str) and k.isidentifier() and not k.startswith("__")][:12]
             if d:

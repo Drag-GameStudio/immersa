@@ -131,6 +131,14 @@ def tech_of(b: dict, traces: list[str]) -> str:
     return "C / C++"
 
 
+def net_target(data: bytes) -> tuple[str, str]:
+    """("core" / "framework" / "standard", version) of a .NET file, from the note its compiler leaves."""
+    m = re.search(rb"\.NET(CoreApp|Framework|Standard),Version=v(\d+\.\d+)", data)
+    if not m:
+        return "framework", "4.0"
+    return {b"CoreApp": "core", b"Framework": "framework", b"Standard": "standard"}[m[1]], m[2].decode()
+
+
 def inventory(root: Path | str) -> dict:
     """Every compiled file of the program and what it is."""
     p = Path(root).resolve()

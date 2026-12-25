@@ -208,8 +208,13 @@ def file_units(root: Path, sub: Path, libs: dict | None = None) -> dict:
 
 # ---------------- one binary ----------------
 def dotnet(binary: Path, out: Path, work: Path, hold=None, timeout: int = 900) -> None:
+    from .change import net_refs
     out.mkdir(parents=True, exist_ok=True)
-    code, log = N._run([str(T.path("dotnet")), str(T.path("ilspy")), "-p", "-o", str(out), str(binary)], work, timeout, hold)
+    try:
+        refs = [r for r in net_refs(binary) if T.ready(r) or T.install([r])]  # without them the C# comes out much worse: no async, no LINQ, no foreach
+    except T.ToolError:
+        refs = []
+    code, log = N._run([str(T.path("dotnet")), str(T.path("ilspy")), "--disable-updatecheck", "-p", "-lv", "CSharp11_0", *(x for r in refs for x in ("-r", str(T.folder(r)))), "-r", str(binary.parent), "-o", str(out), str(binary)], work, timeout, hold)
     if not any(out.rglob("*.cs")):
         raise BuildError(f"ILSpy could not read {binary.name}: " + ("it took too long" if code == -1 else S.hide(log.strip()[-250:])))
 
@@ -285,12 +290,15 @@ def _analyze(inv: dict, base: Path, root: Path, work: Path, say, stop, hold, dee
     hosts: dict[str, str] = {}
     dirs: dict[str, str] = {}
 
-    def folder(name: str) -> Path:
+    where: dict[str, dict] = {}  # folder in recovered/ -> the file of the program it came from: changes go back there
+
+    def folder(name: str, how: str, binary: str = "") -> Path:
         n = base_n = re.sub(r"[^\w.-]+", "_", os.path.splitext(os.path.basename(name))[0]) or "program"
         k = 2
         while n.lower() in dirs:
             n, k = f"{base_n}_{k}", k + 1
         dirs[n.lower()] = name
+        where[n] = {"binary": binary or name, "how": how, **({"inside": name} if binary else {})}
         return root / OUT / n
 
     def step(b: dict, what, *a) -> bool:
@@ -312,7 +320,8 @@ def _analyze(inv: dict, base: Path, root: Path, work: Path, say, stop, hold, dee
         notes.append(f"The program has {len(own)} files of its own; the {max_own} most important ones were taken apart.")
     if inv["engine"] == "Electron":
         for a in inv["asar"][:3] or [inv["loose"]]:
-            out = folder("app" if a.endswith("app.asar") or a.endswith("app") else a)
+            out = folder("app" if a.endswith("app.asar") or a.endswith("app") else a, "asar" if a.endswith(".asar") else "loose")
+            where[out.name]["binary"] = a
 
             def electron(a=a, out=out):
                 r = U.write_asar(base / a, out) if a.endswith(".asar") else U.copy_code(base / a, out)
@@ -337,13 +346,13 @@ def _analyze(inv: dict, base: Path, root: Path, work: Path, say, stop, hold, dee
                     if not mine:
                         raise BuildError("no .NET code of its own was found inside")
                     for x in mine:
-                        o = folder(x.name)
+                        o = folder(x.name, "net", b["path"])
                         dotnet(x, o, work, hold)
                         add({"path": f"{b['path']} → {x.name}"}, typed_units(root, o, "cs", NET_LIB), "C# restored by ILSpy")
                 step(b, one)
             elif tech == ".NET":
                 say(f"{b['path']}: restoring the C# code…")
-                o = folder(b["path"])
+                o = folder(b["path"], "net")
 
                 def net(b=b, f=f, o=o):
                     dotnet(f, o, work, hold)
@@ -351,7 +360,7 @@ def _analyze(inv: dict, base: Path, root: Path, work: Path, say, stop, hold, dee
                 step(b, net)
             elif tech in ("Java", "Android"):
                 say(f"{b['path']}: restoring the Java code…")
-                o = folder(b["path"])
+                o = folder(b["path"], "android" if tech == "Android" else "java")
 
                 def jar(b=b, f=f, o=o):
                     java(f, o, work, hold)
@@ -360,7 +369,7 @@ def _analyze(inv: dict, base: Path, root: Path, work: Path, say, stop, hold, dee
             elif U.MEI and "Python (PyInstaller)" in traces:
                 b["tech"] = "Python (PyInstaller)"
                 say(f"{b['path']}: reading the Python modules inside…")
-                o = folder(b["path"])
+                o = folder(b["path"], "python")
 
                 def py(b=b, f=f, o=o):
                     arc = U.pyinstaller(f.read_bytes())
@@ -375,7 +384,7 @@ def _analyze(inv: dict, base: Path, root: Path, work: Path, say, stop, hold, dee
                     continue
                 natives += 1
                 say(f"{b['path']}: finding the functions and who calls whom…")
-                o = folder(b["path"])
+                o = folder(b["path"], "native")
 
                 def nat(b=b, f=f, o=o, first=natives == 1):
                     res = N.analyze(f, b, work / "rz", hold)
@@ -404,6 +413,7 @@ def _analyze(inv: dict, base: Path, root: Path, work: Path, say, stop, hold, dee
     if inv["engine"] == "Electron" or any(p["how"].startswith("C#") for p in parts):
         _source_hints(root / OUT, hints)
     facts = _facts(inv, main, parts, hints, notes)
+    facts["where"] = {k: v for k, v in where.items() if (root / OUT / k).is_dir()}
     facts["seconds"] = round(time.time() - t0)
     (root / FACTS).write_text(json.dumps(facts, ensure_ascii=False, indent=1), encoding="utf-8")
     return facts
