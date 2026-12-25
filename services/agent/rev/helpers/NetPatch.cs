@@ -468,6 +468,11 @@ class Merger {
         return had;
     }
     readonly Dictionary<string, TypeReference> outer = new();
+    TypeReference Basic(string n) => n switch {
+        "Void" => o.TypeSystem.Void, "Object" => o.TypeSystem.Object, "String" => o.TypeSystem.String, "Boolean" => o.TypeSystem.Boolean, "Char" => o.TypeSystem.Char, "SByte" => o.TypeSystem.SByte, "Byte" => o.TypeSystem.Byte,
+        "Int16" => o.TypeSystem.Int16, "UInt16" => o.TypeSystem.UInt16, "Int32" => o.TypeSystem.Int32, "UInt32" => o.TypeSystem.UInt32, "Int64" => o.TypeSystem.Int64, "UInt64" => o.TypeSystem.UInt64,
+        "Single" => o.TypeSystem.Single, "Double" => o.TypeSystem.Double, "IntPtr" => o.TypeSystem.IntPtr, "UIntPtr" => o.TypeSystem.UIntPtr, "TypedReference" => o.TypeSystem.TypedReference, _ => null,
+    };
     public TypeReference Map(TypeReference t) {
         switch (t) {
             case null: return null;
@@ -490,6 +495,7 @@ class Merger {
         var asm = Asm(t);
         if (asm == null) return Type(t.Resolve());
         if (asm.Name == o.Assembly.Name.Name || asm.Name == RefImage.Name) return o.GetType(t.FullName) ?? throw new PatchError($"type {t.FullName} was not found in the program");
+        if (t.Namespace == "System" && t.DeclaringType == null && Basic(t.Name) is { } basic) return basic; // int, string… have codes of their own in signatures
         var key = asm.Name + ":" + t.FullName;
         if (outer.TryGetValue(key, out var r)) return r;
         r = t.DeclaringType != null ? new TypeReference("", t.Name, o, null, t.IsValueType) { DeclaringType = Map(t.DeclaringType) } : new TypeReference(t.Namespace, t.Name, o, Scope(asm), t.IsValueType);
