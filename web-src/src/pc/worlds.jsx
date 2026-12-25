@@ -31,7 +31,7 @@ export function WorldNav() {
     if (el) setPill({ left: el.offsetLeft, width: el.offsetWidth });
   }, [state.world]);
   const usable = w => w.id === 'hub' || w.global || !!state.project;
-  const shown = C.visibleWorlds();
+  const shown = C.visibleWorlds().filter(w => w.nav !== false);
   useEffect(() => { // Ctrl/Cmd + 1..7 switch the world, like the tabs of a native app
     const k = e => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || !/^[1-9]$/.test(e.key)) return;
@@ -51,7 +51,7 @@ export function WorldNav() {
     <div id="worldNav" ref={ref} role="tablist" aria-label="Sections" onKeyDown={arrows}>
       {pill && <div className="wn-pill" style={{ transform: `translateX(${pill.left}px)`, width: pill.width }} />}
       {shown.map(w => (
-        <button key={w.id} data-w={w.id} className={'wn' + (state.world === w.id ? ' on' : '')} style={{ '--wc': w.color }} title={`${w.hint}  ·  Ctrl+${shown.indexOf(w) + 1}`} role="tab" aria-selected={state.world === w.id} tabIndex={state.world === w.id ? 0 : -1}
+        <button key={w.id} data-w={w.id} className={'wn' + (state.world === w.id || (w.id === 'servers' && state.world === 'optimize') ? ' on' : '')} style={{ '--wc': w.color }} title={`${w.hint}  ·  Ctrl+${shown.indexOf(w) + 1}`} role="tab" aria-selected={state.world === w.id} tabIndex={state.world === w.id ? 0 : -1}
           onClick={() => C.setWorld(w.id)} disabled={w.id !== 'hub' && !w.global && !state.project}>
           <span className="wi"><Icon id={w.id} /></span><span className="wt">{w.title}</span>
         </button>
@@ -142,45 +142,8 @@ export function TipButton({ reason, className = 'primary-btn', onClick, children
   );
 }
 
-// ===================== Tidy: nothing left over =====================
-function TidyPanel() {
-  useCoreEvents('project');
-  const { toast } = useUi();
-  const pid = state.current;
-  const [d, setD] = useState(null), [busy, setBusy] = useState(false);
-  useEffect(() => { if (pid) C.hygieneGet().then(setD).catch(fail(toast)); }, [pid]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!pid) return <div className="muted">Open a project first.</div>;
-  if (!d) return <Loader />;
-  const items = d.items || [], v = d.verdicts || {};
-  const sure = items.filter(f => (v[f.id] || {}).verdict === 'remove');
-  const run = (fn, ok) => { setBusy(true); fn().then(r => { setD(r); toast('Tidy', (r.failed && r.failed.length) ? r.failed[0] : ok, (r.failed && r.failed.length) ? '#f85149' : '#3fb950'); }).catch(fail(toast)).finally(() => setBusy(false)); };
-  return (
-    <div className="sv-card">
-      <div className="sv-top"><b>Tidy</b><span className="muted small">{d.at ? 'checked ' + new Date(d.at * 1000).toLocaleString() : 'not checked yet'}</span></div>
-      <p className="muted small">After every task a script looks for leftovers (temp and backup files, empty folders, unused secrets, old settings), then Claude says which are real rudiments. Nothing in your project is removed without your click. Immersa’s own old files are removed automatically.</p>
-      {(d.removed || []).length > 0 && <p className="muted small">Removed automatically: {d.removed.join('; ')}</p>}
-      {!items.length && <div className="plan-done">Nothing left over ✓</div>}
-      {items.map(f => { const a = v[f.id]; return (
-        <div key={f.id} className="row" style={{ alignItems: 'flex-start', gap: 8, padding: '6px 0', borderTop: '1px solid var(--line, #2a2f3a)' }}>
-          <div style={{ flex: 1 }}>
-            <div>{f.title}</div>
-            <div className="muted small">{f.detail}</div>
-            {a && <div className="small" style={{ color: a.verdict === 'remove' ? '#d29922' : '#8b949e' }}>AI: {a.verdict === 'remove' ? 'looks like a leftover' : 'probably kept on purpose'} — {a.why}</div>}
-          </div>
-          <button className="mini" disabled={busy} onClick={() => run(() => C.hygieneKeep([f.id]), 'Kept — will not be shown again')}>Keep</button>
-          <button className="mini" disabled={busy} onClick={() => run(() => C.hygieneFix([f.id]), 'Removed')}>Remove</button>
-        </div>); })}
-      <div className="row" style={{ marginTop: 10 }}>
-        <span style={{ flex: 1 }} />
-        {sure.length > 0 && <button className="mini" disabled={busy} onClick={() => run(() => C.hygieneFix(sure.map(f => f.id)), 'Removed ' + sure.length)}>Remove all the AI marked ({sure.length})</button>}
-        <button className="primary-btn" disabled={busy} onClick={() => run(C.hygieneScan, 'Checked')}>{busy ? <><i className="lt-spin" />{' Checking…'}</> : 'Check now'}</button>
-      </div>
-    </div>
-  );
-}
-
 // ===================== память проекта =====================
-function MemoryPanel() {
+export function MemoryPanel() {
   useCoreEvents('project');
   const { toast } = useUi();
   const pid = state.current;
@@ -433,7 +396,7 @@ const KIND_NOTE = {
 
 export function AppSettings({ onRoot, tab: tab0 = 'general', focus = null, why = '' }) {
   useCoreEvents('settings');
-  const { closeModal } = useUi();
+  const { closeModal, setModal } = useUi();
   const [tab, setTab] = useState(tab0);
   const s = state.settings, i = state.info;
   return (
@@ -448,6 +411,7 @@ export function AppSettings({ onRoot, tab: tab0 = 'general', focus = null, why =
         <Switch on={s.voice} set={v => C.setSetting('voice', v)} />
       </label>
       {i && <div className="set-row"><span><b>Headset</b><br /><small className="muted">{i.ips.map(ip => `https://${ip}:${i.httpsPort || 8443}`).join('  ·  ')}</small></span>{i.pin && <b className="pin">PIN {i.pin}</b>}</div>}
+      {state.project && <div className="set-row"><span><b>Project memory</b><br /><small className="muted">Decisions Claude keeps in mind. It is written by itself; say “remember …” in the chat to add a line.</small></span><button onClick={() => setModal(<MemoryPanel />, 'wide')}>Open</button></div>}
       {onRoot && <div className="set-row"><span><b>Projects folder</b><br /><small className="muted">{i?.projectsRoot}</small></span><button onClick={onRoot}>Change</button></div>}
       {i?.fullAccess && <div className="set-row"><span><b><Ico n="alert" size={14} /> Full PC access</b><br /><small className="muted">Claude can work across the whole computer — but only changes things after you approve a plan.</small></span></div>}
       <div className="row" style={{ marginTop: 10 }}>
@@ -674,20 +638,17 @@ export function LogicView() {
 }
 
 // ===================== DEVOPS: only "set up a server" + free side services =====================
+// Four tabs: what needs your decision. The rest happens by itself: leftovers go to the trash after every task, the memory is written during the work (Settings → General shows it).
 const DEVOPS_TABS = [
   { id: 'deploy', name: 'Deploy' },
   { id: 'secrets', name: 'Secrets' },
-  { id: 'domain', name: 'Domain' },
   { id: 'monitor', name: 'Containers' },
-  { id: 'volumes', name: 'Volumes' },
   { id: 'tests', name: 'Tests' },
-  { id: 'load', name: 'Load test' },
-  { id: 'memory', name: 'Memory' },
-  { id: 'tidy', name: 'Tidy' },
 ];
+const MOVED = { domain: 'deploy', volumes: 'monitor', load: 'tests', memory: 'deploy', tidy: 'deploy' }; // tabs of 1.1 and before
 const TAB_KEY = 'vrsb-devops-tab';
 function loadTab() {
-  try { const t = localStorage.getItem(TAB_KEY); if (DEVOPS_TABS.some(x => x.id === t)) return t; } catch { /* none saved */ }
+  try { const v = localStorage.getItem(TAB_KEY), t = MOVED[v] || v; if (DEVOPS_TABS.some(x => x.id === t)) return t; } catch { /* none saved */ }
   return 'deploy';
 }
 
@@ -705,9 +666,23 @@ export function ServersView() {
   );
 }
 
+/** A section that is needed now and then: one line until it is opened (its data is read only then). */
+function More({ id, title, hint, children }) {
+  const key = 'vrsb-more-' + id;
+  const [open, setOpen] = useState(() => { try { return localStorage.getItem(key) === '1' || localStorage.getItem(TAB_KEY) === id; } catch { return false; } });
+  const flip = () => setOpen(o => { try { localStorage.setItem(key, o ? '0' : '1'); } catch { /* private mode */ } return !o; });
+  return (
+    <section className="sv-card" style={{ padding: 12, marginTop: 14 }}>
+      <button className="ghost" style={{ display: 'flex', width: '100%', gap: 8, alignItems: 'baseline', textAlign: 'left' }} aria-expanded={open} onClick={flip}><span>{open ? '▾' : '▸'}</span><b>{title}</b><span className="muted small">{hint}</span></button>
+      {open && <div style={{ marginTop: 10 }}>{children}</div>}
+    </section>
+  );
+}
+
 export function DevopsView() {
-  const [tab, setTab] = useState(loadTab);
+  const [tab, setTab] = useState(() => (C.state.devTab = loadTab())); // set while rendering: the chat next to it is drawn in the same pass and must already know the tab
   const go = id => { setTab(id); C.setDevTab(id); try { localStorage.setItem(TAB_KEY, id); } catch { /* private mode */ } };
+  useEffect(() => C.on('devopsTab', id => { if (DEVOPS_TABS.some(t => t.id === id)) go(id); }), []); // eslint-disable-line react-hooks/exhaustive-deps  (a button elsewhere opens a tab)
   useEffect(() => { C.setDevTab(tab); return () => C.setDevTab(''); }, []); // eslint-disable-line react-hooks/exhaustive-deps  (the chat follows the tab)
   const onKey = e => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
@@ -720,22 +695,17 @@ export function DevopsView() {
         <h2><span className="wstep">4</span>DevOps</h2>
         <div className="dv-tabs" role="tablist" aria-label="DevOps sections" onKeyDown={onKey}>
           {DEVOPS_TABS.map(t => (
-            <button key={t.id} role="tab" data-tab={t.id} aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} className={tab === t.id ? 'on' : ''} onClick={() => go(t.id)}>{t.name}{t.id === 'tidy' && (((state.project || {}).meta || {}).hygiene || {}).items?.length ? <span className="tab-dot" /> : null}</button>
+            <button key={t.id} role="tab" data-tab={t.id} aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} className={tab === t.id ? 'on' : ''} onClick={() => go(t.id)}>{t.name}</button>
           ))}
         </div>
         <span style={{ flex: 1 }} />
         <button className="ghost-btn" onClick={() => C.setWorld('servers')} title="Connected servers: add, check, set up">Servers →</button>
       </div>
       <div className="dv-body" key={tab} role="tabpanel">
-        {tab === 'deploy' && <><PreDeployCard goTests={() => go('tests')} /><LocalCard goTests={() => go('tests')} /><DeployPanel /></>}
-        {tab === 'domain' && <DomainPanel />}
+        {tab === 'deploy' && <><PreDeployCard goTests={() => go('tests')} /><LocalCard goTests={() => go('tests')} /><DeployPanel /><More id="domain" title="Domain" hint="your own address and HTTPS"><DomainPanel /></More></>}
         {tab === 'secrets' && <SecretsPanel goDeploy={() => go('deploy')} />}
-        {tab === 'monitor' && <><ServerStats /><ArchPanel /></>}
-        {tab === 'volumes' && <VolumesPanel />}
-        {tab === 'tests' && <TestsPanel />}
-        {tab === 'load' && <LoadPanel />}
-        {tab === 'memory' && <MemoryPanel />}
-        {tab === 'tidy' && <TidyPanel />}
+        {tab === 'monitor' && <><ServerStats /><ArchPanel /><More id="volumes" title="Data" hint="the database and files of the app; which data the app runs on"><VolumesPanel /></More></>}
+        {tab === 'tests' && <><TestsPanel /><More id="load" title="Load test" hint="many requests at once: speed, errors, server load"><LoadPanel /></More></>}
       </div>
     </div>
   );

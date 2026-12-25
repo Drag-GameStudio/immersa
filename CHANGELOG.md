@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+**Tests**
+- The coverage map: every time the tests change, the Tests tab and the chat show the coverage before and after, and what is newly covered, covered before, lost, or still without a test. By endpoint for web apps, by file for everything else.
+- A server with a rate limiter gets a test key. Immersa finds the limiter in the code and Claude adds the key before he writes the tests, and again when tests are answered with 429. The key opens the limiter only, never the sign-in.
+
+**Fewer tabs**
+- DevOps has four tabs instead of nine: Deploy (with the domain), Secrets, Containers (with the data) and Tests (with the load test).
+- Tidy works by itself after every task. Leftovers go to a trash that is kept for 30 days, and the chat has a Restore button.
+- The project memory is in Settings. Optimize opens from Servers.
+
+**Fixed**
+- Immersa starts after its folder was moved to another PC: a `.venv` of the old PC is made again, a projects folder that is gone is named, and Docker Desktop is found where the per-user installer puts it.
+
 ## 1.1.0
 
 **Tests that can be trusted**

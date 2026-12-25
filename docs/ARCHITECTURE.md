@@ -79,11 +79,11 @@ A skipped test counts as failed. While the gate is not passed, Claude gets the e
 | Network | Only the gateway listens on the LAN, behind a PIN; other services are on 127.0.0.1 and need an internal token |
 | Servers | A guard blocks server-changing actions unless the user asked for them. On a server Claude acts only through the `immersa-devops` command (`tools/`), which allows a fixed set of operations |
 | Secrets | Kept in a per-project store, never committed (`.gitignore`), excluded from the cache mirror; the unused-secret check flags leftovers |
-| User files | Cleanup never deletes anything in the user's project without a click; only Immersa's own leftovers are removed automatically |
+| User files | Cleanup never deletes anything in the user's project: leftovers are moved to `.immersa_cache/trash`, stay there for 30 days and come back with one click. Secrets are never touched |
 
 ## 8. Deployment and DevOps
 
-The user adds a server (IP and login). Immersa checks it, sets it up (Docker and a reverse proxy), builds the project's containers, deploys, attaches a domain and shows the running containers and logs. Updates redeploy the changed services. A load test and a hygiene pass (leftover files, unused secrets, stale Dockerfiles) are part of the same flow. In VR the same data is a curved "DevOps wall".
+The user adds a server (IP and login). Immersa checks it, sets it up (Docker and a reverse proxy), builds the project's containers, deploys, attaches a domain and shows the running containers and logs. Updates redeploy the changed services. A load test is part of the same flow, and a hygiene pass runs by itself after every task. In VR the same data is a curved "DevOps wall".
 
 ## 9. Install and packaging
 

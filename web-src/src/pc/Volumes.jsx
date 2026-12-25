@@ -1,4 +1,4 @@
-// DevOps → Volumes: the data of the app (database, uploaded files) on this PC and on the server.
+// DevOps → Containers → Data: the data of the app (database, uploaded files) on this PC and on the server.
 // Data sets = all volumes of one name. The project uses exactly one set; any unclaimed set can be chosen with one button.
 // The list is loaded once per project and machine and kept until Refresh is pressed (asking Docker over SSH is slow).
 import { useEffect, useState } from 'react';

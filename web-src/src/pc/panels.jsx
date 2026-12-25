@@ -3,6 +3,7 @@ import * as C from '../core.js';
 import { useCoreEvent, useCoreEvents } from '../hooks.js';
 import { PlanActions } from './worlds.jsx';
 import { GitHubCard } from './GitHub.jsx';
+import { CoverageCard } from './CoverageMap.jsx';
 import { Bare, Panel, StopBtn, mdToHtml, useUi } from './ui.jsx';
 import { Clip, Gear, Home, Ico, Key, Mic, Terminal, Visor } from './icons.jsx';
 import { KeyDialog } from './Secrets.jsx';
@@ -23,6 +24,14 @@ function PlanTag({ id }) {
   const open = state.project?.meta?.plan?.id === id;
   return <div className={'plan-tag' + (open ? '' : ' done')}>{open ? 'PLAN — needs your approval' : 'PLAN'}</div>;
 }
+/** Under “Tidied up”: everything of that cleaning goes back where it was. */
+function TrashBack({ id }) {
+  const { toast } = useUi();
+  const [st, setSt] = useState('');
+  const go = () => { setSt('wait'); C.trashRestore(id).then(r => { setSt('done'); toast('Restored', [...r.restored, ...r.problems].join('\n') || 'Nothing to restore', r.problems.length ? '#d29922' : '#3fb950'); }).catch(e => { setSt(''); toast('Restore', e.message, '#ff7b72'); }); };
+  return st === 'done' ? <div className="muted small">Restored ✓</div> : <button className="mini" disabled={st === 'wait'} onClick={go}>{st === 'wait' ? 'Restoring…' : 'Restore'}</button>;
+}
+
 const Message = memo(function Message({ m }) {
   const [open, setOpen] = useState(false);
   if (m.divider) return <div className="chat-div"><span>New chat</span></div>;
@@ -37,6 +46,8 @@ const Message = memo(function Message({ m }) {
         {txt && <div className={'md' + (long && !open ? ' clamp' : '')} dangerouslySetInnerHTML={{ __html: mdToHtml(txt) }} />}
         {long && <button className="more" onClick={() => setOpen(v => !v)}>{open ? 'Show less' : `Show all · ${lines} lines`}</button>}
         {m.boardChanged && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>architecture updated</div>}
+        {m.coverage && <CoverageCard d={m.coverage} />}
+        {m.trash && <TrashBack id={m.trash} />}
         {m.plan && <PlanActions planId={m.plan} />}
       </div>
       <div className="tm">{C.fmtTime(m.ts)}{m.usage && <span className="usage" title="Model and token usage for this reply">{usageText(m.usage)}</span>}</div>

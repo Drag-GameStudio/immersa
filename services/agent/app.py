@@ -59,7 +59,7 @@ app = make_app("agent")
 
 @app.on_event("startup")
 async def _docker_boot():
-    """Opening Immersa also wakes Docker Desktop up (in the background): the Volumes tab, tests and deploy need it, and it takes a minute to start."""
+    """Opening Immersa also wakes Docker Desktop up (in the background): the data of the app, tests and deploy need it, and it takes a minute to start."""
     if os.environ.get("IMMERSA_NO_DOCKER_BOOT") == "1":
         return
     await asyncio.to_thread(H.boot_docker)
@@ -2933,10 +2933,6 @@ async def _mem_names(p: dict) -> list[str]:
 
 
 # ---------------- hygiene: no leftovers, ever ----------------
-class HyIn(BaseModel):
-    ids: list[str] = []
-
-
 def _compose_services(p: dict) -> set[str] | None:
     try:
         f = DT.target_of(p, "oracle").w / "docker-compose.yml"
@@ -2987,7 +2983,7 @@ async def _hy_scan(p: dict, auto: bool = False) -> dict:
 
 async def _hy_ai(p: dict, hy: dict) -> dict:
     """AI layer: one short call without tools — real rudiment or kept on purpose. Only findings without a verdict yet are sent."""
-    todo = [f for f in hy.get("items") or [] if f["id"] not in (hy.get("verdicts") or {})]
+    todo = [f for f in hy.get("items") or [] if f["kind"] in HY.AUTO_KINDS and f["id"] not in (hy.get("verdicts") or {})]
     if not todo:
         return hy
     run = Run(pid=p["id"], kind="hygiene", title="Checking for leftovers")
@@ -2998,23 +2994,51 @@ async def _hy_ai(p: dict, hy: dict) -> dict:
     verd = {**(hy.get("verdicts") or {}), **HY.parse_verdicts(res)}
     hy = {**hy, "verdicts": verd}
     await set_meta(p["id"], "hygiene", hy)
-    """After every task, by itself: the script finds leftovers, the AI says which are rudiments, those go to the trash of the project. The chat says what was moved and has the button to bring it back."""
     return hy
 
 
 async def _hy_after(pid: str) -> None:
+    """After every task, by itself: the script finds leftovers, the AI says which are rudiments, those go to the trash of the project. The chat says what was moved and has the button to bring it back."""
     try:
         p = await project(pid)
         if (p.get("meta") or {}).get("readonly") or pid in running:  # another task has started: it may be using these files
             return
+        await asyncio.to_thread(HY.empty_trash, p)
         hy = await _hy_scan(p)
-        if hy["items"]:
-            hy = await _hy_ai(p, hy)
-            n = sum(1 for f in hy["items"] if (hy["verdicts"].get(f["id"]) or {}).get("verdict") == "remove")
-            if n:
-                await message(pid, "system", f"Found {n} leftover(s) — see DevOps → Tidy")
+        if not hy["items"]:
+            return
+        hy = await _hy_ai(p, hy)
+        out = [f for f in hy["items"] if f["kind"] in HY.AUTO_KINDS and (hy["verdicts"].get(f["id"]) or {}).get("verdict") == "remove"]
+        if not out or pid in running:
+            return
+        res = await asyncio.to_thread(HY.to_trash, p, out)
+        if not res["items"]:
+            return
+        gone = {f["id"] for f in res["items"]}
+        await set_meta(pid, "hygiene", {**hy, "items": [f for f in hy["items"] if f["id"] not in gone]})
+        names = [f["target"] for f in res["items"]]
+        await message(pid, "system", f"🧹 Tidied up: {len(names)} leftover{'' if len(names) == 1 else 's'} moved to the trash (kept for {HY.TRASH_DAYS} days): " + ", ".join(names[:6]) +
+                      (f" and {len(names) - 6} more" if len(names) > 6 else ""), {"trash": res["id"]})
+        await commit(pid, "Tidied up: " + ", ".join(names[:4]))
     except Exception as e:  # noqa: BLE001  — hygiene must never break a task
         print(f"hygiene skipped: {e}", flush=True)
+
+
+@app.post("/hygiene/{pid}/restore/{tid}")
+async def hygiene_restore(pid: str, tid: str):
+    p = await project(pid)
+    if pid in running:
+        raise AppError(409, "Claude is working — wait or stop it")
+    try:
+        back, bad = await asyncio.to_thread(HY.restore, p, tid)
+    except ValueError as e:
+        raise AppError(409, str(e))
+    hy = dict((p.get("meta") or {}).get("hygiene") or {})
+    hy["ignore"] = sorted(set(hy.get("ignore") or []) | {f["id"] for f in back})  # you wanted it: it is never proposed or moved again
+    await set_meta(pid, "hygiene", hy)
+    if back:
+        await commit(pid, "Restored from the trash: " + ", ".join(f["target"] for f in back[:4]))
+    return {"restored": [f["target"] for f in back], "problems": bad}
 
 
 @app.get("/deploy/{pid}/changes")
@@ -3036,58 +3060,6 @@ async def usage(pid: str | None = None):
     """Token meter: today for this project and for all projects."""
     return {"native": NT.NATIVE_ON, "project": await asyncio.to_thread(EC.summary, pid, 1) if pid else None, "today": await asyncio.to_thread(EC.summary, None, 1),
             "week": await asyncio.to_thread(EC.summary, None, 7)}
-
-
-@app.get("/hygiene/{pid}")
-async def hygiene_get(pid: str):
-    p = await project(pid)
-    return (p.get("meta") or {}).get("hygiene") or {"items": [], "verdicts": {}, "ignore": [], "at": 0}
-
-
-@app.post("/hygiene/{pid}/scan")
-async def hygiene_scan(pid: str, ai: bool = True):
-    p = await project(pid)
-    hy = await _hy_scan(p, auto=True)
-    if ai and hy["items"]:
-        hy = await _hy_ai(p, hy)
-    return hy
-
-
-@app.post("/hygiene/{pid}/fix")
-async def hygiene_fix(pid: str, b: HyIn):
-    p = await project(pid)
-    hy = dict((p.get("meta") or {}).get("hygiene") or {})
-    by = {f["id"]: f for f in hy.get("items") or []}
-    done, failed = [], []
-    for i in b.ids:
-        f = by.get(i)
-        if not f:
-            continue
-        try:
-            if f["fix"] == "drop_meta":
-                await set_meta(pid, f["target"], None)
-            elif f["fix"] == "delete_secret":
-                SS.remove(p["workDir"], DT.target_of(p, "oracle").w, f["target"])
-            else:
-                await asyncio.to_thread(HY.apply, p, f)
-            done.append(i)
-        except Exception as e:  # noqa: BLE001
-            failed.append(f"{f['title']}: {e}")
-    hy["items"] = [f for f in hy.get("items") or [] if f["id"] not in done]
-    await set_meta(pid, "hygiene", hy)
-    if done:
-        MEM.add(p, f"Tidy: removed {len(done)} leftover(s)")
-    return {**hy, "done": len(done), "failed": failed}
-
-
-@app.post("/hygiene/{pid}/keep")
-async def hygiene_keep(pid: str, b: HyIn):
-    p = await project(pid)
-    hy = dict((p.get("meta") or {}).get("hygiene") or {})
-    hy["ignore"] = sorted(set(hy.get("ignore") or []) | set(b.ids))
-    hy["items"] = [f for f in hy.get("items") or [] if f["id"] not in b.ids]
-    await set_meta(pid, "hygiene", hy)
-    return hy
 
 
 @app.get("/memory/{pid}")
