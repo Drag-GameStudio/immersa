@@ -1,7 +1,7 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as C from '../core.js';
 import { useCoreEvent, useCoreEvents } from '../hooks.js';
-import { PlanActions } from './worlds.jsx';
+import { ModelOptions, PlanActions } from './worlds.jsx';
 import { GitHubCard } from './GitHub.jsx';
 import { CoverageCard } from './CoverageMap.jsx';
 import { Bare, Panel, StopBtn, mdToHtml, useUi } from './ui.jsx';
@@ -13,7 +13,8 @@ const atBottom = el => !el || el.scrollTop + el.clientHeight >= el.scrollHeight 
 
 // ======================= ЧАТ =======================
 function usageText(u) {
-  const name = /opus/i.test(u.model) ? 'Opus' : /haiku/i.test(u.model) ? 'Haiku' : /sonnet/i.test(u.model) ? 'Sonnet' : (u.model || '').split('-')[0];
+  const v = /(fable|opus|sonnet|haiku)-(\d)(?:-(\d)(?!\d))?/i.exec(u.model || ''); // claude-opus-5-6 → Opus 5.6
+  const name = v ? v[1][0].toUpperCase() + v[1].slice(1) + ' ' + v[2] + (v[3] ? '.' + v[3] : '') : (u.model || '').split('-')[0];
   const tok = (u.in || 0) + (u.out || 0);
   return ` · ${name}${tok ? ` · ${tok >= 1000 ? Math.round(tok / 1000) + 'k' : tok} tok` : ''}${u.cost ? ` · $${u.cost < 0.01 ? u.cost.toFixed(3) : u.cost.toFixed(2)}` : ''}`;
 }
@@ -222,6 +223,18 @@ function CtxMeter() {
   );
 }
 
+/** The model of all work, one click away from the message. The full choice is in Settings → Models. */
+function ModelPick() {
+  useCoreEvents('models');
+  const { toast } = useUi();
+  useEffect(() => { if (!state.models) C.loadModels(); }, []);
+  if (!state.models) return null;
+  return (
+    <select className="model-pick" aria-label="Claude model" title="Which Claude model works. It applies from the next message" value={state.models.chosen.main}
+      onChange={e => C.setModels({ main: e.target.value }).catch(x => toast('Models', x.message, '#ff7b72'))}><ModelOptions auto="Auto" /></select>
+  );
+}
+
 /** Лист чата справа: выезжает с пружиной, внутри — переписка и живая строка «что делает Claude». */
 function Sheet({ title, footer, bodyRef, children, term, drop, fresh }) {
   useCoreEvents('chatOpen', 'busy', 'activity');
@@ -235,6 +248,7 @@ function Sheet({ title, footer, bodyRef, children, term, drop, fresh }) {
       <div className="sh-head">
         <div className="sh-title">{title}</div>
         <CtxMeter />
+        <ModelPick />
         {busy && <StopBtn small />}
         {fresh && !busy && <button className="ghost nc" title="New chat — clean context, saves tokens" onClick={fresh}>＋ New chat</button>}
         <button className="ghost" title="Continue in terminal" onClick={term}><Terminal /></button>

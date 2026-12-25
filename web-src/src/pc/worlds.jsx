@@ -177,7 +177,7 @@ export function PlanActions({ planId }) {
     <div className="plan-actions">
       <button className="pri glow" disabled={!!state.busy} onClick={() => C.approvePlan().catch(fail(toast))}>Run plan</button>
       <button onClick={() => C.rejectPlan().catch(fail(toast))}>Cancel</button>
-      <button className="ghost-btn" disabled={!!state.busy} title="Immersa picks the model by task size: Sonnet for small and medium tasks, the strongest model for big or risky ones. Press this to always use the strongest model for this plan."
+      <button className="ghost-btn" disabled={!!state.busy} title="Uses the model for big and risky tasks (Settings → Models), whatever the size of this plan."
         onClick={() => C.approvePlan(true).catch(fail(toast))}>Run with strongest model</button>
       <span className="muted">or tell Claude in the chat what to change</span>
     </div>
@@ -194,7 +194,7 @@ export function HubView() {
   // First launch: show the tour once any first-run dialog (folder choice, PIN) is closed.
   useEffect(() => { if (!tour && !modal && !tourDone()) { const t = setTimeout(() => setTour(true), 500); return () => clearTimeout(t); } }, [modal]); // eslint-disable-line react-hooks/exhaustive-deps
   const open = async id => { C.sim.running = false; if (id !== state.current) await C.selectProject(id); C.setWorld('arch'); };
-  const create = async () => { await C.newProject('New project'); C.setWorld('arch'); toast('New project', 'Describe your idea in the chat — Claude will show a plan first.', '#5ee7ff'); };
+  const create = () => setModal(<NewProject />);
   const cur = state.projects.find(p => p.id === state.current);
   return (
     <div className="hub">
@@ -217,6 +217,31 @@ export function HubView() {
       </div>
       {tour && <Tour onClose={() => setTour(false)} onNew={create} onImport={() => setModal(<ImportModal />, 'wide')} />}
     </div>
+  );
+}
+
+/** The name comes first: it is also the name of the folder, and the folder is not renamed later. */
+function NewProject() {
+  const { closeModal, toast } = useUi();
+  const [name, setName] = useState(''), [wait, setWait] = useState(false);
+  const clean = name.replace(/\s+/g, ' ').trim();
+  const same = state.projects.some(p => p.title.toLowerCase() === clean.toLowerCase());
+  const go = async e => {
+    e.preventDefault(); if (!clean || wait) return; setWait(true);
+    try { await C.newProject(clean); closeModal(); C.setWorld('arch'); toast(clean, 'Describe your idea in the chat — Claude will show a plan first.', '#5ee7ff'); }
+    catch (x) { setWait(false); toast('New project', x.message, '#ff7b72'); }
+  };
+  return (
+    <form onSubmit={go}>
+      <h3 style={{ marginTop: 0 }}>New project</h3>
+      <label className="muted" htmlFor="np-name">What is it called?</label>
+      <input id="np-name" autoFocus maxLength={60} value={name} onChange={e => setName(e.target.value)} placeholder="For example: Coffee shop bot" style={{ width: '100%', boxSizing: 'border-box', marginTop: 6 }} />
+      <p className="muted small" style={{ minHeight: 18 }}>{same ? 'You already have a project with this name. The new one gets its own folder.' : 'The project folder gets this name too.'}</p>
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <button type="button" onClick={closeModal}>Cancel</button>
+        <button className="primary-btn" disabled={!clean || wait}>{wait ? 'Creating…' : 'Create'}</button>
+      </div>
+    </form>
   );
 }
 
@@ -394,6 +419,45 @@ const KIND_NOTE = {
   other: 'Anything else',
 };
 
+/** Options of a model list: automatic, the newest of a family, then every version. */
+export function ModelOptions({ auto }) {
+  const m = state.models; if (!m) return <option value="auto">Auto</option>;
+  return (
+    <>
+      <option value="auto">{auto}</option>
+      <optgroup label="Always the newest">{m.aliases.map(a => <option key={a.id} value={a.id}>{a.name.replace(', always the newest', '')} (now {a.now.replace(/^\S+ /, '')})</option>)}</optgroup>
+      {['opus', 'sonnet', 'haiku', 'fable'].map(f => (
+        <optgroup key={f} label={f[0].toUpperCase() + f.slice(1)}>
+          {m.models.filter(x => x.family === f).map(x => <option key={x.id} value={x.id} disabled={x.old}>{x.name}{x.old ? ` — needs Claude Code ${x.needs}` : x.note ? ` — ${x.note}` : ''}</option>)}
+        </optgroup>))}
+    </>
+  );
+}
+
+/** Settings → Models: one model for everything, or another one per role. */
+function ModelsPanel() {
+  useCoreEvents('models');
+  const { toast } = useUi();
+  useEffect(() => { C.loadModels(); }, []);
+  const m = state.models; if (!m) return <Loader small text="Loading models" />;
+  const set = (k, v) => C.setModels({ [k]: v }).catch(e => toast('Models', e.message, '#ff7b72'));
+  const one = m.chosen.main !== 'auto', row = m.models.find(x => x.id === m.chosen.main) || m.models.find(x => x.family === m.chosen.main);
+  return (
+    <>
+      <label className="set-row"><span><b>Model for all work</b><br /><small className="muted">{one ? `Chats, plans, code, deploy and tests use it.${row ? ` $${row.price[0]} in / $${row.price[3]} out per million tokens.` : ''}` : 'Auto: Immersa picks by the size of the task, as set below.'}</small></span>
+        <select value={m.chosen.main} onChange={e => set('main', e.target.value)}><ModelOptions auto="Auto (recommended)" /></select></label>
+      {Object.entries(m.roles).map(([id, name]) => {
+        const note = { everyday: 'Chats, plans, analysis, tests, small and medium changes', hard: 'Big changes, and “Run with strongest model”', simple: 'Sizing a task and tidying up. A cheap model is enough' }[id];
+        const now = m.chosen[id] !== 'auto' ? '' : one && id !== 'simple' ? C.modelName(m.chosen.main) : m.defaults[id];
+        return <label key={id} className="set-row"><span><b>{name}</b><br /><small className="muted">{note}</small></span>
+          <select value={m.chosen[id]} onChange={e => set(id, e.target.value)}><ModelOptions auto={`Auto (${now || m.defaults[id]})`} /></select></label>;
+      })}
+      {m.models.some(x => x.old) && <p className="muted small">Your Claude Code is {m.claude}. Run <code>claude update</code> in a terminal and restart Immersa to use the newest models.</p>}
+      <p className="muted small">If your plan does not include a model, Immersa says so in the activity line and uses Claude Code’s default for that task.</p>
+    </>
+  );
+}
+
 export function AppSettings({ onRoot, tab: tab0 = 'general', focus = null, why = '' }) {
   useCoreEvents('settings');
   const { closeModal, setModal } = useUi();
@@ -403,9 +467,9 @@ export function AppSettings({ onRoot, tab: tab0 = 'general', focus = null, why =
     <>
       <h3 style={{ marginTop: 0 }}>Settings</h3>
       <div className="set-tabs">
-        {[['general', 'General'], ['keys', 'Keys'], ['backup', 'Backup']].map(([id, n]) => <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{n}{id === 'keys' && (state.keys || []).some(k => !k.set) ? <span className="tab-dot" /> : null}</button>)}
+        {[['general', 'General'], ['models', 'Models'], ['keys', 'Keys'], ['backup', 'Backup']].map(([id, n]) => <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{n}{id === 'keys' && (state.keys || []).some(k => !k.set) ? <span className="tab-dot" /> : null}</button>)}
       </div>
-      {tab === 'backup' ? <BackupPanel /> : tab === 'keys' ? <KeysPanel focus={focus} why={why} /> : <>
+      {tab === 'backup' ? <BackupPanel /> : tab === 'models' ? <ModelsPanel /> : tab === 'keys' ? <KeysPanel focus={focus} why={why} /> : <>
       <label className="switch-row">
         <span><b>Read Claude’s short replies aloud</b><br /><small className="muted">Short replies (up to ~2–3 sentences) and new plans are spoken. Set separately on PC and headset.</small></span>
         <Switch on={s.voice} set={v => C.setSetting('voice', v)} />

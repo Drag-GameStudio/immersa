@@ -141,6 +141,7 @@ function connect() {
           if (m.msg.codeChanged) { reloadProject(); if (state.world === 'code') loadCodemap(true); }
         }
         break;
+      case 'models': loadModels(); break;
       case 'busy':
         if (m.pid === cur) { busySeq++; state.busy = m.busy; emit('busy', m.busy); }
         refreshProjects();
@@ -292,6 +293,10 @@ export const ago = ts => { const s = (Date.now() - ts) / 1000; return s < 60 ? '
 
 // ---------------- план, миры, импорт ----------------
 export const plan = () => state.project?.meta?.plan || null;
+// Which Claude model works: data/models.json on the PC; “auto” = Immersa picks by the size of the task
+export async function loadModels() { try { state.models = await api('/api/models'); emit('models', state.models); } catch { /* the agent is starting */ } return state.models; }
+export async function setModels(patch) { state.models = await api('/api/models', patch, 'PUT'); emit('models', state.models); return state.models; }
+export const modelName = id => (id === 'auto' ? 'Auto' : state.models?.models.find(m => m.id === id)?.name || state.models?.aliases.find(a => a.id === id)?.name || id);
 export const approvePlan = (strong = false) => api(`/api/p/${state.project.id}/approve`, { planId: plan()?.id, strong });
 export const usage = () => api('/api/usage' + (state.current ? `?pid=${state.current}` : ''));
 export const rejectPlan = () => api(`/api/p/${state.project.id}/reject`, {});
@@ -565,7 +570,7 @@ export async function speak(text) {
 export const makeSpec = () => api(`/api/p/${state.project.id}/spec`, {});
 export const implement = () => api(`/api/p/${state.project.id}/implement`, {});
 export const stopClaude = () => api(`/api/p/${state.project.id}/stop`, {});
-export async function newProject(title = 'New project') {
+export async function newProject(title) {
   const r = await api('/api/projects', { title });
   await refreshProjects();
   await selectProject(r.id, true);

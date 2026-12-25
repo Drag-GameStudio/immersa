@@ -177,7 +177,10 @@ async def projects():
 @app.post("/api/projects")
 async def create_project(request: Request):
     b = await request.json()
-    p = await call("projects", "POST", "/projects", json={"title": b.get("title") or "New project"})
+    title = " ".join(str(b.get("title") or "").split())
+    if not title:
+        raise AppError(400, "Give the project a name")
+    p = await call("projects", "POST", "/projects", json={"title": title})
     await _safe(call("vcs", "POST", f"/repos/{p['id']}/ensure", timeout=120))
     return {"id": p["id"]}
 
@@ -217,6 +220,16 @@ async def import_detect(request: Request, path: str):
     if not is_local(request) and not FULL_ACCESS:
         raise AppError(403, "Import is only available on the PC itself")
     return await call("projects", "GET", "/detect-kind", params={"path": path})
+
+
+@app.get("/api/models")
+async def models_get():
+    return await call("agent", "GET", "/models")
+
+
+@app.put("/api/models")
+async def models_put(request: Request):
+    return await call("agent", "PUT", "/models", json=await request.json())
 
 
 @app.get("/api/deploy/tools")

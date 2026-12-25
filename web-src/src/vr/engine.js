@@ -746,8 +746,8 @@ const tabsCode = () => ({ t: 'btns', size: 21, items: [
 // ---------------- миры ----------------
 let W3 = null;
 W3 = createWorlds({ C, state, groups: worldGroups, canvasPlane, solid, FONT, rrect, wrap, glowSprite, GLOW, frameTexture, createFlowMaterial, FlowCurve, QS,
-  openProject: async id => { selectedId = null; C.sim.running = false; endTrace(); if (id !== state.current) await C.selectProject(id); goWorld('arch'); },
-  newProject: async () => { selectedId = null; C.sim.running = false; await C.newProject(); goWorld('arch'); setStatus('New project. Press “Talk” and describe your idea — Claude will show a plan first.', '#79b8ff'); },
+  openProject: async id => { naming = false; selectedId = null; C.sim.running = false; endTrace(); if (id !== state.current) await C.selectProject(id); goWorld('arch'); },
+  newProject: () => askName(),
   openImport: () => { importW.hidden = false; renderImport(); },
   run: kind => handle('run:' + kind),
   chooseTier: () => {},
@@ -1434,11 +1434,25 @@ function sectionBlocks(w) {
 }
 function renderMenus() { for (const w of ['hub', 'arch', 'logic', 'code']) menuWs[w].set(sectionBlocks(w)); renderDvMenu(); }
 
+let naming = false; // “New project”: the next words are its name (there is no keyboard in the headset)
+async function askName() {
+  selectedId = null; C.sim.running = false; naming = true;
+  try { if (!C.recording()) await C.startRec(); C.beep(880, 0.08); setStatus('Say the name of the new project, then press “Send”.', '#79b8ff'); }
+  catch (e) { naming = false; setStatus('Error: ' + e.message, '#ff7b72'); }
+  renderControl();
+}
 async function toggleRec(cardId) {
   try {
     if (!C.recording()) { await C.startRec(); setStatus('Listening… press “Send” when you’re done.', '#ff7b72'); C.beep(880, 0.08); return; }
     const { b64, seconds } = C.stopRec(); C.beep(520, 0.08);
     if (seconds < 0.7) return setStatus('Too short — try again');
+    if (naming) {
+      setStatus('Creating the project…', '#e3b341');
+      const name = (await C.api('/api/stt', { audio: b64 })).text.replace(/[.!?…\s]+$/, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+      if (!name) return setStatus('I did not hear a name. Press “Talk” and say it again.', '#e3b341');
+      naming = false; await C.newProject(name); goWorld('arch');
+      return setStatus(`“${name}” is ready. Press “Talk” and describe your idea — Claude will show a plan first.`, '#79b8ff');
+    }
     setStatus('Transcribing and sending to Claude…', '#e3b341');
     const r = await C.sendChat({ audio: b64, cardId: cardId || selectedId || undefined });
     setStatus(`You said: “${r.text}”. Claude is working — watch the console and chat.`, '#79b8ff');
@@ -1450,7 +1464,7 @@ async function handle(id) {
   try {
     if (id === 'noop') return;
     if (id.startsWith('dv:')) return await dvHandle(id);
-    if (id === 'menu:new') { selectedId = null; C.sim.running = false; await C.newProject(); goWorld('arch'); return setStatus('New project. Press “Talk” and describe your idea — Claude will show a plan first.', '#79b8ff'); }
+    if (id === 'menu:new') return askName();
     if (id === 'menu:import') { importW.hidden = false; return renderImport(); }
     if (id.startsWith('world:')) return goWorld(id.slice(6));
     if (id === 'chat') { C.setChatOpen(!state.chatOpen); return; }
@@ -1513,7 +1527,7 @@ async function handle(id) {
       return setStatus(`Restored to ${hsh.slice(0, 7)}. The previous state was saved as a version.`, '#3fb950');
     }
     if (id === 'resetwin') { localStorage.removeItem(LAYOUT_KEY); savedLayout = {}; windows.forEach(w => w.place(null)); return saveLayout(); }
-    if (id === 'newproj') { selectedId = null; C.sim.running = false; await C.newProject(); return setStatus('New project created. Press “Talk” and describe your idea.', '#79b8ff'); }
+    if (id === 'newproj') return askName();
     if (id.startsWith('proj:')) { selectedId = null; C.sim.running = false; endTrace(); return C.selectProject(id.slice(5)); }
     if (id.startsWith('quick:')) { await C.sendChat({ text: C.QUICK[+id.slice(6)], cardId: selectedId || undefined }); return setStatus('Sent to Claude.', '#79b8ff'); }
     if (id.startsWith('warn:')) { const w = b.warnings[+id.slice(5)]; w.cards.forEach(cid => { const m = cardMeshes.get(cid); if (m) { m.userData.flash = 1; ripple(cid, new THREE.Color(C.SEV[w.severity].color)); } }); if (w.cards[0]) selectCard(w.cards[0]); return; }

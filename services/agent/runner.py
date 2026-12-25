@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -17,6 +18,7 @@ from pathlib import Path
 from shared.client import activity, call, publish
 from . import economy as EC
 from . import knowledge as K
+from shared import models as MD
 from shared.config import CHAN_RESET_TOKENS, CLAUDE_CMD, CLAUDE_EXTRA, FULL_ACCESS, HOME, IS_WIN, LOGS, SESSION_RESET_TOKENS
 from shared.util import stamp
 from shared.winpath import claude_exe
@@ -46,6 +48,21 @@ def probe_flags(exe: str) -> set[str]:
             out = ""
         _FLAGS = {f for f in ("--strict-mcp-config", "--setting-sources", "--tools", "--exclude-dynamic-system-prompt-sections") if f in out}
     return _FLAGS
+
+
+_VERSION: dict[str, str] = {}
+
+
+def claude_version(exe: str) -> str:
+    """“2.1.354”, or "" when Claude Code does not answer. Asked once."""
+    if exe not in _VERSION:
+        try:
+            r = subprocess.run([exe, "--version"], capture_output=True, timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            m = re.search(r"\d+\.\d+\.\d+", r.stdout.decode("utf-8", "replace"))
+            _VERSION[exe] = m.group(0) if m else ""
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    return _VERSION[exe]
 
 
 def builtin_tools(edits, tools: list[str] | None) -> list[str]:
@@ -211,6 +228,8 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
     """model — псевдоним модели Claude Code (sonnet/opus/haiku; пусто — модель по умолчанию).
     session=False — отдельная короткая сессия (задачам «на чтение» не нужна вся переписка: в разы меньше токенов)."""
     pid, kind, title = run.pid, run.kind, run.title
+    if not _retried:  # a retry already has its model
+        model = MD.pick(model)
     t0 = time.time() * 1000  # when this run started: files changed after it are what the run did (see knowledge.py)
     cwd = cwd or project["workDir"]
     if not Path(cwd).exists():
@@ -361,7 +380,7 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
         await activity(pid, kind, "info", "previous session not found — starting a new one")
         return await run_claude(run, project, prompt, edits, model=model, session=session, cwd=cwd, tools=tools, env=env, level=level, add_dirs=add_dirs, max_turns=max_turns, chan=chan, _retried=True)
     if bad_model and not _retried:  # модель недоступна на этом тарифе — повторяем с моделью по умолчанию
-        await activity(pid, kind, "info", f"model “{model}” is unavailable — using the default model")
+        await activity(pid, kind, "info", f"model “{model}” is unavailable (not in your plan, or Claude Code is too old: run `claude update`) — using the default model")
         return await run_claude(run, project, prompt, edits, model=None, session=session, cwd=cwd, tools=tools, env=env, level=level, add_dirs=add_dirs, max_turns=max_turns, chan=chan, _retried=True)
     EC.record(pid, kind, run.usage)  # token meter
     # сколько контекста занято (индикатор в чате) и, если переписка разрослась, — сжатие в выжимку и новая сессия
@@ -452,7 +471,7 @@ async def ask_readonly(prompt: str, cwd: str, model: str | None = None, timeout:
         raise ClaudeError(f"Project folder not found: {cwd}")
     exe = claude_exe(CLAUDE_CMD)
     args = [exe, "-p", LEAD, "--output-format", "json", "--permission-mode", "default",
-            "--allowedTools", "Read,Grep,Glob", "--disallowedTools", WRITE_TOOLS, *(["--model", model] if model else []), *CLAUDE_EXTRA]
+            "--allowedTools", "Read,Grep,Glob", "--disallowedTools", WRITE_TOOLS, *(["--model", model] if (model := MD.pick(model)) else []), *CLAUDE_EXTRA]
     try:
         r = await asyncio.to_thread(lambda: subprocess.run(
             args, input=prompt.encode("utf-8"), capture_output=True, cwd=cwd, timeout=timeout,

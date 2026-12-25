@@ -471,3 +471,5 @@ button:active:not(:disabled) { transform: scale(.96); }
 
 button.ts-badline.ts-badline { display: block; width: 100%; margin: 3px 0 0; padding: 0 !important; min-height: 0; background: none !important; border: 0; box-shadow: none; color: #ff7b72 !important; text-align: left; font-weight: 400; cursor: pointer; }
 .ts-badline:hover { text-decoration: underline; }
+
+.model-pick { max-width: 128px; font-size: 12.5px; padding: 3px 6px; }

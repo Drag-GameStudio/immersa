@@ -17,6 +17,8 @@ from pydantic import BaseModel
 
 from shared.app import AppError, make_app
 from shared.client import ServiceError, activity, call, publish
+from shared import models as MD
+from . import runner as RN
 from shared.config import CHEAP_FIRST, CLAUDE_MODEL_LIGHT as LIGHT, CLAUDE_MODEL_FAST as FAST, CLAUDE_MODEL_SMART as SMART, SPECS
 from shared.util import new_id, stamp
 from shared import kinds as KD
@@ -1613,11 +1615,11 @@ async def _pick(run: Run, p: dict, pl: dict, strong: bool, default_large: bool =
                 level, why = "large", "could not size it — playing safe"
         if default_large and level == "medium":
             level = "large"  # building a whole app from the architecture: keep the strongest model unless it is clearly small
-    mdl = SMART if level == "large" else FAST
+    mdl = MD.strongest() if strong else SMART if level == "large" else FAST
     cheap = CHEAP_FIRST and level == "small" and bool(LIGHT) and LIGHT != FAST and not EC.BIG_WORDS.search(f"{pl.get('request') or ''} {pl.get('plan') or ''}")
     if cheap:  # IMMERSA_CHEAP_FIRST=1: a small, non-sensitive plan goes to the light model first (see run_plan: it escalates when that does not work)
         mdl = LIGHT
-    await activity(p["id"], run.kind, "info", f"model: {'light (tries first)' if cheap else 'strongest' if level == 'large' else 'Sonnet'} — {level} task ({why})")
+    await activity(p["id"], run.kind, "info", f"model: {MD.title(MD.pick(mdl) if not strong else mdl)}{' (tries first)' if cheap else ''} — {level} task ({why})")
     return (mdl or None), level
 
 
@@ -1904,6 +1906,29 @@ async def servers_prune(b: PruneIn):
         return {"ok": True, "message": "freed " + H._reclaimed(out)}
     except O.OracleError as e:
         raise AppError(400, str(e))
+
+
+@app.get("/models")
+async def models_get():
+    return await models_view()
+
+
+async def models_view() -> dict:
+    """The list plus which models the installed Claude Code is too old for."""
+    ver = await asyncio.to_thread(lambda: RN.claude_version(RN.claude_exe(RN.CLAUDE_CMD)))
+    v = MD.view()
+    num = lambda s: tuple(int(x) for x in s.split("."))
+    return {**v, "claude": ver, "models": [{**m, "old": bool(ver and m["needs"] and num(ver) < num(m["needs"]))} for m in v["models"]]}
+
+
+@app.put("/models")
+async def models_put(b: dict):
+    try:
+        MD.save(b)
+    except ValueError as e:
+        raise AppError(400, str(e))
+    await publish({"type": "models"})
+    return await models_view()
 
 
 @app.get("/deploy/tools")
