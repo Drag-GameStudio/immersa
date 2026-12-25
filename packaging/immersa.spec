@@ -15,6 +15,7 @@ hidden += ["ast", "xml.etree.ElementTree"]
 # 1.2 takes compiled programs apart (services/agent/rev)
 hidden += ["pefile", "ordlookup", "elftools", "elftools.elf.elffile"]
 datas = [
+    (str(ROOT / "services" / "agent" / "rev" / "helpers"), "services/agent/rev/helpers"),  # sources of the helpers that put changes into programs
     (str(ROOT / "VERSION"), "."),  # the one place the version number lives
     (str(ROOT / "web"), "web"),
     (str(ROOT / "tools"), "tools"),

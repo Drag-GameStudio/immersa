@@ -885,13 +885,14 @@ export function CodeView() {
         <span className="muted">{cm ? `${cm.files.length}${cm.truncated ? '+' : ''} files · ${cm.edges.length} imports · ${cm.routes.length} routes · ${cm.http.length} API calls` : 'scanning…'}</span>
         <span style={{ flex: 1 }} />
         <div className="seg mini"><button className={tab === 'files' ? 'on' : ''} onClick={() => setTab('files')}>Files</button><button className={tab === 'versions' ? 'on' : ''} onClick={() => setTab('versions')}>Versions</button></div>
-        <label className="switch-row inline" title="Allow Claude to change the project files">
+        {!C.isCompiled() && <label className="switch-row inline" title="Allow Claude to change the project files">
           <span>{ro ? 'Read-only' : 'Editing allowed'}</span>
           <Switch on={!ro} set={v => C.setReadonly(!v).catch(fail(toast))} />
-        </label>
-        {C.isCompiled() ? <button className="primary-btn" disabled={busy} title="Read the program again and rebuild the architecture" onClick={() => C.runTask('compiled').catch(e => toast('Error', e.message, '#ff7b72'))}>Take apart again</button>
+        </label>}
+        {C.isCompiled() ? <button className="ghost-btn" disabled={busy} title="Read the program again and rebuild the architecture" onClick={() => C.runTask('compiled').catch(e => toast('Error', e.message, '#ff7b72'))}>Take apart again</button>
           : <button className="primary-btn" disabled={busy || ro || !C.board().cards.length} onClick={write}>Write the code</button>}
       </div>
+      {tab === 'files' && C.isCompiled() && <ProgramChanges busy={busy} />}
       {tab === 'versions' && <div className="versions-wrap"><Bare><HistoryPanel /></Bare></div>}
       {tab === 'files' && langs.length > 0 && <div className="langbar">{langs.map(([l, k]) => <i key={l} style={{ flex: k, background: C.LANG_COLORS[l] || C.LANG_COLORS.other }} title={`${l} ${Math.round(k * 100)}%`}><span>{k > 0.06 ? l : ''}</span></i>)}</div>}
       {tab !== 'files' ? null : !cm ? <Empty icon="" text="Scanning project files (read-only)…" /> : !cm.files.length ? <Empty icon="" text="No files yet. After “Write the code” you’ll see the full tree and every connection here." /> : (
@@ -911,6 +912,45 @@ export function CodeView() {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** A compiled program: what is changed, building the changed copy and starting it. The original program is never touched. */
+function ProgramChanges({ busy }) {
+  useCoreEvents('program');
+  const { toast } = useUi();
+  const [wait, setWait] = useState(''), [open, setOpen] = useState(false), [said, setSaid] = useState(null);
+  const pid = state.project?.id;
+  useEffect(() => { if (!busy) C.loadProgram().catch(() => {}); }, [pid, busy]);
+  const s = state.program?.pid === pid ? state.program : null;
+  if (!s) return null;
+  const n = s.files.length, r = s.last, fine = s.fresh;
+  const act = (what, body) => async () => {
+    setWait(what); setSaid(null);
+    try { const x = await C.programAction(what, body); if (what === 'start') setSaid(x); if (what === 'undo') { await C.loadProgram(); C.loadCodemap(true); } }
+    catch (e) { if (what === 'start') setSaid({ ok: false, text: e.message }); else toast('Program', e.message, '#ff7b72'); }
+    setWait('');
+  };
+  const build = () => C.runTask('rebuild').then(() => C.setChatOpen(true)).catch(e => toast('Build', e.message, '#ff7b72'));
+  const L = (title, items, cls) => items?.length ? <div className={'pc-list ' + (cls || '')}><b>{title}</b>{items.slice(0, 12).map((x, i) => <div key={i}>{x}</div>)}{items.length > 12 && <div className="muted">and {items.length - 12} more</div>}</div> : null;
+  return (
+    <div className={'prog-changes' + (!n ? '' : r && !r.ok && !fine ? ' bad' : fine ? ' good' : '')}>
+      <div className="pc-row">
+        <span>{!n ? <>Nothing is changed. <span className="muted">Write in the chat what should be different: Claude changes a copy, the original stays as it is.</span></>
+          : <><b>{n} file{n !== 1 ? 's' : ''} changed.</b> {fine ? 'The changed program is built and checked.' : r && !r.ok ? 'The last build found errors.' : 'Not built yet.'}</>}</span>
+        <span style={{ flex: 1 }} />
+        {n > 0 && <button className="ghost-btn" onClick={() => setOpen(o => !o)}>{open ? 'Hide' : 'Details'}</button>}
+        {n > 0 && <button className={fine ? 'ghost-btn' : 'primary-btn'} disabled={busy || !!wait} onClick={build}>{fine ? 'Build again' : 'Build'}</button>}
+        {s.built && <button className="ghost-btn" disabled={busy || !!wait} onClick={act('open')}>Open folder</button>}
+        {s.built && <button className={fine ? 'primary-btn' : 'ghost-btn'} disabled={busy || !!wait} title={fine ? 'Start the changed copy' : 'Starts the last copy that was built'} onClick={act('start')}>{wait === 'start' ? 'Starting…' : 'Start'}</button>}
+      </div>
+      {said && <pre className={'pc-said' + (said.ok ? '' : ' bad')}>{said.text}</pre>}
+      {open && n > 0 && <div className="pc-more">
+        <div className="pc-list"><b>Files</b>{s.files.map(f => <div key={f} className="pc-file"><span className="link" onClick={() => C.emit('openFile', 'changes/' + f)}>{f}</span><button className="ghost" disabled={busy || !!wait} title="Take this change back" onClick={act('undo', { path: f })}>✕</button></div>)}</div>
+        {r && <>{L('Errors', r.errors, 'bad')}{L('Changed', r.changed)}{L('New', r.added)}{L('Check these: the restored code differs from the original', r.doubts, 'warn')}{L('Notes', r.warnings)}
+          {r.ok && r.same > 0 && <p className="muted small">Compared with the original: {r.same.toLocaleString('en')} other parts are the same.</p>}</>}
+      </div>}
     </div>
   );
 }

@@ -108,7 +108,7 @@ def selftest() -> int:
     if getattr(sys, "frozen", False):
         import immersa_gui  # noqa: F401
         import webview  # noqa: F401  (the window: must be inside the build)
-    need = [WEB / "index.html", RES / "tools" / "immersa_devops.py", RES / "tools" / "immersa_re.py", RES / "services" / "agent" / "scripts" / "setup.sh"]
+    need = [WEB / "index.html", RES / "tools" / "immersa_devops.py", RES / "tools" / "immersa_re.py", RES / "services" / "agent" / "rev" / "helpers" / "NetPatch.cs", RES / "services" / "agent" / "scripts" / "setup.sh"]
     missing = [str(p) for p in need if not p.exists()]
     print(f"Immersa {VERSION} selftest: frozen={FROZEN} home={ROOT} files={RES}")
     if missing:

@@ -143,6 +143,7 @@ function connect() {
         }
         break;
       case 'models': loadModels(); break;
+      case 'program': if (m.pid === cur) { loadProgram().catch(() => {}); if (state.world === 'code') loadCodemap(true); } break;
       case 'busy':
         if (m.pid === cur) { busySeq++; state.busy = m.busy; emit('busy', m.busy); }
         refreshProjects();
@@ -309,6 +310,8 @@ export const logic = () => state.project?.meta?.logic?.modules || [];
 export const devops = () => state.project?.meta?.devops || null;
 export const detectKind = path => api('/api/import/detect?path=' + encodeURIComponent(path));
 export const reTools = () => api('/api/re/tools');
+export async function loadProgram() { const pid = state.project?.id; if (!pid || !isCompiled()) return null; const r = await api(`/api/p/${pid}/program`); if (state.project?.id === pid) { state.program = { pid, ...r }; emit('program'); } return r; }
+export const programAction = (what, body) => api(`/api/p/${state.project.id}/program/${what}`, body || {});
 export async function importProject(path, title, kind, compiled) {
   const r = await api('/api/import', { path, title, ...(kind ? { kind } : {}), ...(compiled ? { compiled } : {}) });
   await selectProject(r.id, true);

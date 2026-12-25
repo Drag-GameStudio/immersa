@@ -392,7 +392,7 @@ class Tools(Folder):
                 if k in t:
                     self.assertRegex(t[k][0], r"^https://", n)
                     self.assertRegex(t[k][1], r"^[0-9a-f]{64}$", n)
-        self.assertEqual(set(T.ORDER), set(T.TOOLS))
+        self.assertEqual(set(T.ORDER), {n for n, t in T.TOOLS.items() if t.get("for") != "demand"})
 
     def test_the_tools_do_not_see_our_keys(self):
         with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "k", "IMMERSA_INTERNAL_TOKEN": "t", "GEMINI_API_KEY": "g"}):

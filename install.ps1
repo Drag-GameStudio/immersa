@@ -259,13 +259,13 @@ if ($pyCmd) {
 if ((-not (Test-Path '.env')) -and (Test-Path '.env.example')) { Copy-Item .env.example .env }
 }
 
-Say '6. Tools to look inside compiled programs (free, open source, about 900 MB)'
-# Rizin, Ghidra, ILSpy, jadx and what they need (.NET runtime, Java). They stay in data\re-tools inside Immersa's own folder: nothing is added to the PATH or to Windows, and deleting Immersa deletes them.
+Say '6. Tools to look inside compiled programs and to change them (free, open source, about 1.1 GB)'
+# Rizin, Ghidra, ILSpy, jadx, what they need (.NET runtime, Java), and the compilers for changes (C#, C, Android). They stay in data\re-tools inside Immersa's own folder: nothing is added to the PATH or to Windows, and deleting Immersa deletes them.
 $reExe = if ($Exe) { Join-Path $PSScriptRoot 'Immersa-cli.exe' } else { Join-Path $PSScriptRoot '.venv\Scripts\python.exe' }
 $reTool = if ($Exe) { Join-Path $PSScriptRoot '_internal\tools\immersa_re.py' } else { Join-Path $PSScriptRoot 'tools\immersa_re.py' }
 if ((Test-Path $reExe) -and (Test-Path $reTool)) {
     & $reExe $reTool setup | ForEach-Object { if ($_ -notmatch ' of \d+ MB') { Write-Host $_ -ForegroundColor Gray } }
-    if ($LASTEXITCODE -eq 0) { Ok 'Rizin, Ghidra, ILSpy, jadx' } else { Say '  Not all tools were downloaded. Immersa works without them and downloads what is missing when you take a program apart.' 'Yellow' }
+    if ($LASTEXITCODE -eq 0) { Ok 'Rizin, Ghidra, ILSpy, jadx, Roslyn, Zig, Apktool' } else { Say '  Not all tools were downloaded. Immersa works without them and downloads what is missing when you take a program apart.' 'Yellow' }
 } else { Say '  Skipped: they are downloaded when you take a program apart for the first time.' 'Gray' }
 
 Say '7. Headset access (Windows firewall, ports 8080 and 8443)'

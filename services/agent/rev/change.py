@@ -90,6 +90,24 @@ def state(project: Path) -> dict:
     return {"files": ch, "last": st or None, "built": bool(out and out.exists()), "fresh": bool(st.get("ok") and st.get("print") == print_of(project) and out and out.exists())}
 
 
+def told(project: Path, mark: str) -> None:
+    """The report of this build was shown to the user."""
+    try:
+        st = json.loads((project / STATE).read_text(encoding="utf-8"))
+        (project / STATE).write_text(json.dumps({**st, "told": mark}, ensure_ascii=False, indent=1), encoding="utf-8")
+    except (OSError, ValueError):
+        pass
+
+
+def _ignore(project: Path) -> None:
+    """The copy of somebody's program does not belong into the versions."""
+    f = project / ".gitignore"
+    t = f.read_text(encoding="utf-8") if f.is_file() else ""
+    add = [x for x in (f"{BASE}/", f"{OUT}/") if x not in t.split()]
+    if add:
+        f.write_text(t + ("" if not t or t.endswith("\n") else "\n") + "\n".join(add) + "\n", encoding="utf-8")
+
+
 def _place(f: dict, rel: str) -> dict:
     top = rel.split("/")[0]
     w = f["where"].get(top)
@@ -543,6 +561,7 @@ def build(program: Path, project: Path, say=lambda t: None, stop=lambda: False, 
     ch = files(project)
     if not ch:
         raise ChangeError("Nothing is changed yet: there are no changed files in changes/")
+    _ignore(project)
     groups: dict[str, dict[str, Path]] = {}
     for r in ch:
         _place(f, r)
@@ -621,6 +640,22 @@ def report(r: dict) -> str:
 
 
 # ---------------- starting the changed copy ----------------
+def show(project: Path) -> bool:
+    """Opens the folder of the changed copy."""
+    st = state(project)
+    if not st["built"]:
+        raise ChangeError("The changed program is not built yet.")
+    d = st["last"]["folder"]
+    try:
+        if T.WIN:
+            os.startfile(d)  # noqa: S606 - a folder of ours
+        else:
+            subprocess.Popen(["xdg-open", d], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        raise ChangeError(f"The folder could not be opened: {d} ({e})") from e
+    return True
+
+
 def start(project: Path, seconds: float = 6) -> dict:
     """Starts the changed copy (only when the user presses the button) and looks whether it stays alive. -> {"ok", "text"}"""
     st = state(project)

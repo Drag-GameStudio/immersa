@@ -534,7 +534,7 @@ async def reject(pid: str):
 
 @app.post("/api/p/{pid}/run/{kind}")
 async def run_kind(pid: str, kind: str):
-    if kind not in ("compiled", "analyze", "analyze_ai", "logic", "devops", "deploy", "docker", "cloud", "oracle", "tests", "local", "moretests", "codetests", "codetests_write"):
+    if kind not in ("compiled", "rebuild", "analyze", "analyze_ai", "logic", "devops", "deploy", "docker", "cloud", "oracle", "tests", "local", "moretests", "codetests", "codetests_write"):
         raise AppError(400, "Unknown task")
     return await call("agent", "POST", "/runs", json={"pid": pid, "kind": kind})
 
@@ -557,6 +557,22 @@ async def testmap(pid: str, force: bool = False):
 @app.get("/api/p/{pid}/file")
 async def project_file(pid: str, path: str):
     return await call("projects", "GET", f"/projects/{pid}/file", params={"path": path})
+
+
+@app.get("/api/p/{pid}/program")
+async def program_state(pid: str):
+    """A compiled program: what is changed and whether the changed copy is up to date."""
+    return await call("agent", "GET", f"/program/{pid}")
+
+
+@app.post("/api/p/{pid}/program/{action}")
+async def program_action(pid: str, action: str, request: Request):
+    if action not in ("start", "undo", "open"):
+        raise AppError(404, "Unknown action")
+    if not is_local(request):
+        raise AppError(403, "The changed program can be started and opened only on the PC itself")
+    b = await request.json() if action == "undo" else {}
+    return await call("agent", "POST", f"/program/{pid}/{action}", json=b if isinstance(b, dict) else {}, timeout=60)
 
 
 @app.put("/api/p/{pid}/readonly")

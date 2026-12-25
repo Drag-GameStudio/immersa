@@ -184,7 +184,7 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
         from .rev import claude as RC
         env = {**RC.env(p), **(env or {})}
         if mode == "read" and tools is None:
-            tools, add_dirs = RC.TOOLS, RC.dirs(p)
+            tools, add_dirs = RC.CHANGE_TOOLS, RC.dirs(p)  # he may write in changes/ only
     model = MD.pick(model)
     lv = SESSIONS.get(key)
     if lv and (not lv.alive() or lv.mode != mode or lv.asked != model or (lv.sid and saved != lv.sid)):

@@ -531,7 +531,7 @@ async def import_program(d: Path, title: str | None) -> dict:
         while w.exists() and any(w.iterdir()):
             w, k = root / f"{base.name}-{k}", k + 1
         w.mkdir(parents=True, exist_ok=True)
-        (w / ".gitignore").write_text("# code restored from somebody's program: it stays on this PC and is never published\nrecovered/\n", encoding="utf-8")
+        (w / ".gitignore").write_text("# code restored from somebody's program: it stays on this PC and is never published\nrecovered/\nbuild/\n", encoding="utf-8")
         p = insert_project(name, w, meta={"readonly": True, "compiled": {"program": str(d), "main": look["main"]}})
     set_setting("current", p["id"])
     await publish({"type": "projects"})

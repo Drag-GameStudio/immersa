@@ -20,6 +20,7 @@ from shared.client import ServiceError, activity, call, publish
 from shared import models as MD
 from . import runner as RN
 from .rev import build as RB
+from .rev import change as CH2
 from .rev import claude as RC
 from shared.config import CHEAP_FIRST, CLAUDE_MODEL_LIGHT as LIGHT, CLAUDE_MODEL_FAST as FAST, CLAUDE_MODEL_SMART as SMART, SPECS
 from shared.util import new_id, stamp
@@ -289,7 +290,13 @@ async def set_meta(pid: str, key: str, value) -> None:
     await call("projects", "PUT", f"/projects/{pid}/meta/{key}", json=value)
 
 
+def is_program(p: dict) -> bool:
+    return bool((p.get("meta") or {}).get("compiled"))
+
+
 def mode(p: dict) -> str:
+    if is_program(p):
+        return "change"  # a compiled program: only in changes/ (rev/claude.py)
     return "read" if is_ro(p) else "edit"
 
 
@@ -1428,6 +1435,7 @@ async def execute(run: Run, b: "RunIn") -> None:
                 await message(pid, "assistant", (display or "(empty reply)") + (f"\n\nUpdated: {', '.join(done)}" if done else ""), extra, run)
                 if done:
                     await commit(pid, f"{'Architecture' if 'stack' in blocks else 'Claude'}: {short(b.text)}")
+                await after_change(run, p, b.text or "")
                 return
             res = await run_claude(run, p, plan_prompt(p, ask, b.cardId) + await _hint(p, ask) + recent_chat(p), "read", model=FAST, max_turns=30)  # a question needs a few reads, not a hunt
             display, blocks, errs, plan = extract_blocks(res)
@@ -1477,7 +1485,7 @@ async def execute(run: Run, b: "RunIn") -> None:
                 await commit(pid, f"Implementation: {short(res.splitlines()[0] if res else '') or 'code by Claude'}\n\n{res[:1500]}")
             else:
                 mdl, lvl = await _pick(run, p, pl, b.strong)
-                res = await run_plan(run, p, exec_prompt(p, pl) + await _hint(p, f"{pl.get('request', '')}\n{pl.get('plan', '')}"), mode(p), mdl, lvl, _chat_env(p))
+                res = await run_plan(run, p, (RC.exec_prompt(p, pl, header(p)) if is_program(p) else exec_prompt(p, pl)) + await _hint(p, f"{pl.get('request', '')}\n{pl.get('plan', '')}"), mode(p), mdl, lvl, _chat_env(p))
                 display, blocks, errs, _ = extract_blocks(res)
                 done = await apply_blocks(pid, blocks)
                 if errs:
@@ -1485,8 +1493,11 @@ async def execute(run: Run, b: "RunIn") -> None:
                 extra = {"boardChanged": True} if "stack" in blocks else None
                 await message(pid, "assistant", (display or "Done") + (f"\n\nUpdated: {', '.join(done)}" if done else ""), extra, run)
                 await commit(pid, f"{'Architecture' if 'stack' in blocks else 'Claude'}: {short(pl.get('request'))}\n\n{display[:1500]}")
+                await after_change(run, p, pl.get("request") or "")
         elif kind == "compiled" or (kind in ("analyze", "analyze_ai") and (p.get("meta") or {}).get("compiled")):
             await compiled_run(run, p)
+        elif kind == "rebuild":
+            await after_change(run, p, "", button=True)
         elif kind in ("analyze", "logic", "devops") and await _scripted_kind(run, pid, p, kind):
             pass  # done by a script: no tokens spent (see scripted.py)
         elif kind in ("analyze", "analyze_ai", "logic", "devops"):
@@ -1631,7 +1642,7 @@ async def compiled_run(run: Run, p: dict) -> None:
     n = sum(len(x["units"]) for x in facts["parts"])
     await set_meta(pid, "compiled", {"program": prog, "main": facts["main"], "tech": facts["engine"] or facts["tech"], "parts": n, "files": facts["files"], "at": int(time.time() * 1000)})
     notes = "".join(f"\n⚠ {x}" for x in facts["notes"][:4])
-    await message(pid, "assistant", f"{b['summary']} It took {facts['seconds']} s. The restored code is in the Code world, the overview in REPORT.md.{notes}\nClaude is now reading the parts to say what each one does…", {"boardChanged": True}, run)
+    await message(pid, "assistant", f"{b['summary']} It took {facts['seconds']} s. The restored code is in the Code world, the overview in REPORT.md.{notes}\nClaude is now reading the parts to say what each one does…\nTo change the program, write in this chat what should be different: the original stays as it is, a changed copy is built.", {"boardChanged": True}, run)
     await commit(pid, f"The program was taken apart: {n} parts")
     if not n:  # nothing for Claude to read: an installer, a protected file, tools that are missing
         return
@@ -1650,6 +1661,89 @@ async def compiled_run(run: Run, p: dict) -> None:
         display += "\n\n⚠ Could not parse JSON: " + "; ".join(errs)
     await message(pid, "assistant", (display or "Done") + (f"\n\n⚠ {note}" if note else "") + (f"\n\nUpdated: {', '.join(done)}" if done else ""), {"boardChanged": "stack" in good} if done else None, run)
     await commit(pid, "Claude described the parts of the program")
+
+
+async def build_program(run: Run, p: dict) -> dict:
+    """The changed copy of the program (rev/change.py). -> its report; ClaudeError when it could not even start"""
+    pid, root = p["id"], Path(p["workDir"])
+    loop, h = asyncio.get_running_loop(), DT.Holder()
+    run.subs.append(h)
+
+    def say(text: str) -> None:
+        asyncio.run_coroutine_threadsafe(activity(pid, run.kind, "info", text), loop)
+    try:
+        return await asyncio.to_thread(CH2.build, Path(RC.program(p)), root, say, lambda: run.stopped, lambda proc: setattr(h, "proc", proc))
+    except CH2.ChangeError as e:
+        raise ClaudeError("Stopped" if run.stopped else str(e))
+    finally:
+        if h in run.subs:
+            run.subs.remove(h)
+
+
+async def after_change(run: Run, p: dict, request: str, button: bool = False) -> None:
+    """After Claude worked on a compiled program (or the user pressed Build): the changed copy is built by Immersa itself, whatever Claude said about it. Errors go back to Claude, twice at most."""
+    if not is_program(p):
+        return
+    pid, root = p["id"], Path(p["workDir"])
+    st = await asyncio.to_thread(CH2.state, root)
+    if not button and (not st["files"] or st["fresh"]):
+        if st["fresh"] and st["last"].get("told") != st["last"]["print"]:  # Claude has built it himself: the user still gets the report of the check
+            await _told(run, p, st["last"])
+        return
+    await message(pid, "user", "Build the changed program") if button else None
+    rep = await build_program(run, p)
+    for _ in range(2):
+        if not rep["errors"] or run.stopped:
+            break
+        await activity(pid, run.kind, "info", f"the build found {len(rep['errors'])} error(s) — Claude repairs them")
+        try:
+            await run_claude(run, p, RC.fix_prompt(rep, header(p)), "change", model=SMART, session=False, max_turns=60)
+        except ClaudeError as e:
+            if run.stopped:
+                raise
+            await activity(pid, run.kind, "info", f"Claude could not repair it: {e}")
+            break
+        rep = await build_program(run, p)
+    await _told(run, p, rep)
+    await commit(pid, (f"Changed: {short(request)}" if request else "The changed program was built") + ("" if rep["ok"] else " (does not build yet)"))
+
+
+async def _told(run: Run, p: dict, rep: dict) -> None:
+    await message(p["id"], "assistant" if rep["ok"] else "system", CH2.report(rep) + ("\n\nTry it: Code → Start." if rep["ok"] else ""), {"program": True}, run)
+    await asyncio.to_thread(CH2.told, Path(p["workDir"]), rep["print"])
+    await publish({"type": "program", "pid": p["id"]})
+
+
+@app.get("/program/{pid}")
+async def program_state(pid: str):
+    p = await project(pid)
+    if not is_program(p):
+        raise AppError(400, "This is not a compiled program")
+    return await asyncio.to_thread(CH2.state, Path(p["workDir"]))
+
+
+@app.post("/program/{pid}/{action}")
+async def program_action(pid: str, action: str, b: dict | None = None):
+    p = await project(pid)
+    if not is_program(p):
+        raise AppError(400, "This is not a compiled program")
+    root = Path(p["workDir"])
+    if action not in ("start", "undo", "open"):
+        raise AppError(404, "Unknown action")
+    if pid in running:
+        raise AppError(409, "Claude is working on this project — wait or press Stop")
+    try:
+        if action == "start":
+            return await asyncio.to_thread(CH2.start, root)
+        if action == "open":
+            return {"ok": await asyncio.to_thread(CH2.show, root)}
+        if not await asyncio.to_thread(CH2.undo, root, str((b or {}).get("path") or "")):
+            raise AppError(404, "There is no such changed file")
+    except CH2.ChangeError as e:
+        raise AppError(409, str(e))
+    await commit(pid, f"Taken back: {(b or {}).get('path')}")
+    await publish({"type": "program", "pid": pid})
+    return await asyncio.to_thread(CH2.state, root)
 
 
 @app.get("/re/tools")
@@ -1703,7 +1797,7 @@ class RunIn(BaseModel):
     ch: str = "arch"  # which chat typed it (chat kind): arch / devops / tests
 
 
-TITLES = {"compiled": "Taking the program apart", "chat": "Claude is planning", "approve": "Running the plan", "spec": "Writing the spec", "implement": "Preparing an implementation plan",
+TITLES = {"compiled": "Taking the program apart", "rebuild": "Building the changed program", "chat": "Claude is planning", "approve": "Running the plan", "spec": "Writing the spec", "implement": "Preparing an implementation plan",
           "analyze": "Scanning the imported project", "analyze_ai": "Deep analysis of the imported project", "deploy": "Deploying containers", "docker": "Deploying containers", "local": "Starting the app on this PC",
           "cloud": "Choosing clouds", "oracle": "Deploying to your server", "test": "Testing the deployment", "tests": "Claude is writing tests", "moretests": "Claude is adding tests for the latest changes", "codetests": "Running the tests of the project", "codetests_write": "Claude is writing the tests of the project", "suite": "Running the saved tests", "fixtests": "Claude is fixing failed tests", "logic": "Mapping the code logic", "devops": "Pricing hosting"}
 

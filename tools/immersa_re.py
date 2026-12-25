@@ -1,6 +1,7 @@
 """immersa-re — looks inside a compiled program. Claude uses it while he explains the program; install.ps1 uses `immersa-re setup`.
 
-It only reads: the program is never started and never changed. The program is the one of the project (IMMERSA_PROGRAM)."""
+The program itself is never started and never changed: a changed copy is built from the files in changes/ (services/agent/rev/change.py).
+The program is the one of the project (IMMERSA_PROGRAM, IMMERSA_PROJECT)."""
 import os
 import re
 import sys
@@ -15,9 +16,95 @@ HELP = """immersa-re — look inside the compiled program of this project (it is
   functions <file> [regex]        functions of machine code: address, size, callers, texts (first call takes a minute, then it is quick)
   function <file> <name|0xaddr>   one function: who calls it, what it calls, system calls, texts
   decompile <file> <0xaddr>...    pseudo-code of functions (up to 20 addresses at once; it takes minutes, so ask for several together)
+  code <file> <class> [method]    the real code: IL of .NET, byte code of Java; Python: code <file> <module> [function or Class.method]
+  edit <recovered/file>           copy a restored file to changes/, where you change it
+  changes                         which files are changed, and is the built copy up to date
+  undo <changes/file>             take a changed file back
+  build                           compile the changes, check them and make the changed copy of the program
   tools                           which open-source tools are installed
   setup [name...]                 install the missing tools
 <file> is a path from `files`. Restored source code is in the project folder under recovered/ : read it with your normal tools."""
+
+
+def changes(cmd: str, a: list[str]) -> int:
+    from services.agent.rev import change as C
+    prog, proj = Path(os.environ.get("IMMERSA_PROGRAM", "")), Path(os.environ.get("IMMERSA_PROJECT", ""))
+    if not os.environ.get("IMMERSA_PROGRAM") or not os.environ.get("IMMERSA_PROJECT") or not prog.exists() or not proj.is_dir():
+        print("This project has no compiled program, or its folder is not on this PC")
+        return 2
+    try:
+        if cmd == "edit":
+            if not a:
+                print("Say which file: immersa-re edit recovered/...")
+                return 2
+            for x in a:
+                print("\n".join(C.edit(proj, x, prog, print)))
+        elif cmd == "undo":
+            ok = [C.undo(proj, x) for x in a]
+            print("done" if ok and all(ok) else "There is no such changed file")
+            return 0 if ok and all(ok) else 1
+        elif cmd == "changes":
+            s = C.state(proj)
+            print("\n".join(s["files"]) or "Nothing is changed")
+            print("The built copy is up to date" if s["fresh"] else "Not built since the last change: immersa-re build" if s["files"] else "")
+        else:
+            r = C.build(prog, proj, lambda s: None if " of " in s else print("  " + s, flush=True))
+            print(C.report(r))
+            return 0 if r["ok"] else 1
+        return 0
+    except C.ChangeError as e:
+        print(e)
+        return 1
+
+
+def code(f: Path, a: list[str]) -> int:
+    """The code as it really is in the program: what a restored file is compared with."""
+    from services.agent.rev import native as N
+    from services.agent.rev import pack as P
+    from services.agent.rev import scan as S
+    from services.agent.rev import tools as T
+    if not a:
+        print("Say which class or module: immersa-re code <file> <class or module> [method]")
+        return 2
+    want, method = a[0], a[1] if len(a) > 1 else ""
+    marks = S.marks(f)
+    with tempfile.TemporaryDirectory(prefix="immersa-re-") as w:
+        work = Path(w)
+        if "Python (PyInstaller)" in marks:
+            ver, scripts, mods = P.pyinstaller_code(f.read_bytes())
+            blob = mods.get(want) or scripts.get(want)
+            if not blob:
+                print("There is no such module. Modules: " + ", ".join(sorted([*scripts, *(m for m in mods if want.split(".")[0] in m)])[:80]))
+                return 1
+            tool = f"python3{ver[1]}"
+            if T.missing([tool]):
+                T.install([tool])
+            (work / "m.bin").write_bytes(blob)
+            rc, out = N._run([str(T.path(tool)), "-I", str(Path(N.__file__).parent / "helpers" / "py_patch.py"), "show", str(work / "m.bin"), *([method] if method else [])], work, 120)
+        elif f.suffix.lower() in (".jar", ".war"):
+            if T.missing(["jdk"]):
+                T.install(["jdk"])
+            rc, out = N._run([str(T.path("jdk").with_name("javap" + T.EXE)), "-c", "-p", "-constants", "-cp", str(f), want], work, 120)
+            if method and not rc:
+                out = "\n\n".join(b for b in out.split("\n\n") if re.search(rf"[ .]{re.escape(method)}\(", b.split("Code:")[0])) or f"There is no method {method} in {want}"
+        else:
+            src = f
+            if ".NET (one file)" in marks:
+                data, host = f.read_bytes(), work / "one"
+                host.mkdir()
+                for n in P.bundle_files(data):
+                    if n.lower().endswith(".dll") and not S.library(n):
+                        (host / Path(n).name).write_bytes(P.bundle_read(data, n))
+                files = sorted(host.glob("*.dll"), key=lambda x: (x.stem != f.stem, x.name))
+                src = files[0]
+            if T.missing(["ilspy"]):
+                T.install(["ilspy"])
+            rc, out = N._run([str(T.path("dotnet")), str(T.path("ilspy")), "--disable-updatecheck", "-il", "-t", want, str(src)], work, 300)
+            if method and not rc:
+                hit = re.findall(rf"^[ \t]*\.method(?:(?!\n[ \t]*\.method).)*?\b{re.escape(method)}\b[^\n]*\(.*?^[ \t]*\}} // end of method[^\n]*", out, re.S | re.M)
+                out = "\n\n".join(x for x in hit if re.search(rf"end of method [^\n]*::'?{re.escape(method)}'?\s*$", x)) or f"There is no method {method} in {want}"
+    print(S.hide(out)[:60000])
+    return 0 if not rc else 1
 
 
 def main(a: list[str]) -> int:
@@ -43,7 +130,9 @@ def main(a: list[str]) -> int:
             return 1
         print("  Installed: " + ", ".join(got) if got else "  Everything is already installed.")
         return 0
-    if cmd not in ("files", "info", "strings", "functions", "function", "decompile"):
+    if cmd in ("edit", "changes", "undo", "build"):
+        return changes(cmd, a)
+    if cmd not in ("files", "info", "strings", "functions", "function", "decompile", "code"):
         print(HELP)
         return 0 if cmd in ("help", "-h", "--help") else 2
     prog = os.environ.get("IMMERSA_PROGRAM", "")
@@ -69,6 +158,8 @@ def main(a: list[str]) -> int:
         imp = i.pop("imports", {})
         print("\n".join(f"{k}: {v}" for k, v in i.items() if v not in ("", [], None)) + "\nuses:\n" + "\n".join(f"  {d}: {', '.join(n[:40])}{' …' if len(n) > 40 else ''}" for d, n in imp.items()))
         return 0
+    if cmd == "code":
+        return code(f, a[1:])
     if cmd == "strings":
         try:
             rx = re.compile(a[1] if len(a) > 1 else r"\w{6}", re.I)

@@ -231,8 +231,8 @@ async def run_claude(run: Run, project: dict, prompt: str, edits="read", *, mode
     if (project.get("meta") or {}).get("compiled"):  # a compiled program: reading plus the immersa-re command
         from .rev import claude as RC
         env = {**RC.env(project), **(env or {})}
-        if edits == "read" and tools is None:
-            tools, add_dirs = RC.TOOLS, [*(add_dirs or []), *RC.dirs(project)]
+        if edits in ("read", "change") and tools is None:
+            tools, add_dirs = RC.CHANGE_TOOLS if edits == "change" else RC.TOOLS, [*(add_dirs or []), *RC.dirs(project)]
     if not _retried:  # a retry already has its model
         model = MD.pick(model)
     t0 = time.time() * 1000  # when this run started: files changed after it are what the run did (see knowledge.py)
