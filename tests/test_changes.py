@@ -197,7 +197,7 @@ class Building(Program):
             cmd = os.environ["COMSPEC"]
             self.assertIn("code 3", C._as_admin(cmd, "/c exit 3", self.root, 30)["text"])
             self.assertTrue(C._as_admin(cmd, "/c exit 0", self.root, 30)["ok"])
-            self.assertIn("is running", C._as_admin(cmd, "/c ping -n 6 127.0.0.1", self.root, 1)["text"])
+            self.assertIn("is running", C._as_admin(cmd, "/c ping -n 6 127.0.0.1", os.environ["SYSTEMROOT"], 1)["text"])
             self.assertFalse(C._as_admin(self.root / "none.exe", "", self.root, 1)["ok"])
 
 
