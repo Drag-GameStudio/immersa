@@ -155,11 +155,23 @@ def _doc(c: Code) -> str:
     return " ".join(d.split())[:160].replace('"""', "'''").replace("\\", "/") if isinstance(d, str) and " " in d.strip() else ""
 
 
-def _imports(c: Code, mod: str, package: bool, known: set[str]) -> tuple[list[str], list[str]]:
+def _imported(c: Code, depth: int = 0) -> tuple[set[str], set[str]]:
+    """(names that may be modules, names of “from x import names”). Inside a function `answer.json()` leaves the name “json” too, so there a name counts only when an import can have made it."""
+    lists = {n for t in c.consts if isinstance(t, tuple) and t and all(isinstance(n, str) for n in t) and set(t) <= set(c.names) for n in t}
+    out = {n for n in c.names if isinstance(n, str) and (depth == 0 or "." in n or lists or n in c.varnames)}
+    for x in _nested(c) if depth < 12 else []:
+        a, b = _imported(x, depth + 1)
+        out, lists = out | a, lists | b
+    return out, lists
+
+
+def _imports(c: Code, mod: str, package: bool, known: set[str], libs=()) -> tuple[list[str], list[str]]:
     """(modules of the same program, outside modules). Names are compared with the modules that exist, so the byte code of any Python version works."""
     names = _all_names(c)
     parent = mod if package else mod.rpartition(".")[0]
     own, out = set(), set()
+    may, lists = _imported(c)
+    own |= {f"{p}.{n}" for p in may for n in lists if f"{p}.{n}" in known} - {mod}
     for n in names:
         if not re.fullmatch(r"[A-Za-z_][\w.]*", n):
             continue
@@ -168,7 +180,9 @@ def _imports(c: Code, mod: str, package: bool, known: set[str]) -> tuple[list[st
             own.add(rel)
         elif n in known and n != mod:
             own.add(n)
-        elif n.split(".")[0] in STD:
+        elif n in may and n.split(".")[0] in libs:
+            out.add(n.split(".")[0])
+        elif n in may and n.split(".")[0] in STD:
             out.add(n if n in STD else n.split(".")[0])
     return sorted(own), sorted(out)
 
@@ -177,11 +191,11 @@ def _ident(n) -> str:
     return n if isinstance(n, str) and n.isidentifier() else "arg"
 
 
-def outline(c: Code, mod: str, package: bool, known: set[str]) -> str:
+def outline(c: Code, mod: str, package: bool, known: set[str], libs=()) -> str:
     """The module as Python text that can be parsed: imports, classes, functions. Bodies are “...”."""
-    own, std = _imports(c, mod, package, known)
+    own, std = _imports(c, mod, package, known, libs)
     lines = [f'"""{_doc(c) or mod}"""', "# Outline restored from the byte code by Immersa: names, arguments and docstrings are real, the bodies are not restored."]
-    lines += [f"import {x}" for x in std if x in STD]
+    lines += [f"import {x}" for x in std]
     for x in own:
         a, _, b = x.rpartition(".")
         lines.append(f"from {a} import {b}" if a else f"import {b}")
@@ -314,7 +328,7 @@ def third_party(modules: dict, scripts: dict) -> tuple[dict, dict[str, int]]:
     for top, mods in tops.items():
         path = next((str(modules[m][1].file or "") for m in mods), "").replace("\\", "/")
         site = "site-packages/" in path or "dist-packages/" in path
-        std = top in STD or top.lstrip("_") in STD or top.startswith("_") and len(mods) == 1
+        std = top in ("sitecustomize", "usercustomize") or top in STD or top.lstrip("_") in STD or top.startswith("_") and len(mods) == 1
         if std:
             continue
         if site or (top not in used and used):
@@ -339,13 +353,13 @@ def write_python(arc: dict, out: Path) -> dict:
     for name, c in arc["scripts"].items():
         f = out / (re.sub(r"[^\w.-]", "_", name) + ".py")
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(outline(c, name, False, known), encoding="utf-8")
+        f.write_text(outline(c, name, False, known, libs), encoding="utf-8")
         n += 1
     for name, (pkg, c) in own.items():
         parts = [re.sub(r"[^\w-]", "_", x) for x in name.split(".")]
         f = out.joinpath(*parts, "__init__.py") if pkg else out.joinpath(*parts[:-1], parts[-1] + ".py")
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(outline(c, name, pkg, known), encoding="utf-8")
+        f.write_text(outline(c, name, pkg, known, libs), encoding="utf-8")
         n += 1
     return {"own": sorted(own), "libs": libs, "files": n, "hosts": hosts}
 

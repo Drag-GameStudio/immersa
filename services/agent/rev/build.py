@@ -145,19 +145,41 @@ def typed_units(root: Path, sub: Path, lang: str, lib: re.Pattern, only: tuple =
     return {"units": sorted(units.values(), key=lambda u: -u["size"]), "edges": dict(edges), "libs": dict(libs)}
 
 
-def file_units(root: Path, sub: Path) -> dict:
-    """Parts of Python outlines and JavaScript by folder; links are the imports."""
+def _py_functions(t: str, limit: int = 8) -> list[dict]:
+    """Functions and methods of an outline, with the first line of their docstrings."""
+    out, cls = [], ""
+    for m in re.finditer(r'^(?:class\s+(\w+)|(    )?(?:async )?def\s+(\w+)\((.*)\):(?:\n\s+"""(.+?)(?:"""|\n))?)', t, re.M):
+        if m.group(1):
+            cls = m.group(1)
+            continue
+        name = m.group(3)
+        if name.startswith("_") and name != "__init__":
+            continue
+        full = f"{cls}.{name}" if m.group(2) and cls else name
+        out.append({"name": full, "signature": f"{full}({m.group(4)[:80]})", "purpose": (m.group(5) or "").strip()[:140]})
+    return out[:limit]
+
+
+IMPORTS = re.compile(r"^(?:from\s+(\w[\w.]*)\s+import|import\s+(\w[\w., ]*))|(?:require\(|\bfrom\s+|\bimport\s+)['\"]((?:@[\w.-]+/)?[\w][\w.-]*)", re.M)
+
+
+def file_units(root: Path, sub: Path, libs: dict | None = None) -> dict:
+    """Parts of Python outlines and JavaScript by folder (a small program: by file); links are the imports, also those of `libs`."""
     from services.projects.codemap import scan as cm_scan
     cm = cm_scan(str(sub))
     files = [f for f in cm["files"] if f["l"] in ("py", "js", "ts", "vue", "html")]
     dotted = {f["p"]: re.sub(r"\.(py|m?js|cjs|jsx?|tsx?|vue|html)$", "", f["p"]).replace("/", ".") for f in files}
-    names = Counter({(d.rpartition(".")[0] or d): 0 for d in dotted.values()})
-    for d in dotted.values():
-        names[d.rpartition(".")[0] or d] += 1
-    groups = group_names(names)
-    of = {p: groups[d.rpartition(".")[0] or d] for p, d in dotted.items()}
+    small = len(files) <= 40 and len({d.rpartition(".")[0] for d in dotted.values()}) < 4
+    if small:  # an empty __init__ is not a part
+        files = [f for f in files if not (f["p"].endswith("__init__.py") and not re.search(r"^(def|class|from|import)\s", read(sub / f["p"]), re.M))] or files
+    where = {f["p"]: dotted[f["p"]].removesuffix(".__init__") if small else dotted[f["p"]].rpartition(".")[0] or dotted[f["p"]] for f in files}
+    names = Counter(where.values())
+    groups = {n: n for n in names} if small and len(names) <= 16 else group_names(names)
+    of = {p: groups[w] for p, w in where.items()}
     pre = sub.relative_to(root).as_posix() + "/"
     units: dict[str, dict] = {}
+    edges: Counter = Counter()
+    seen = {n: "" for n in libs or {}}
     from services.agent.scripted import _functions
     for f in files:
         g = of[f["p"]]
@@ -168,8 +190,12 @@ def file_units(root: Path, sub: Path) -> dict:
         u["files"].append(pre + f["p"])
         u["types"] += re.findall(r"^class\s+(\w+)", t, re.M)[:4]
         if len(u["functions"]) < 60:
-            u["functions"] += [{"name": x["name"], "signature": x["signature"], "purpose": x["purpose"]} for x in _functions(t, f["l"], 6)]
-    edges: Counter = Counter()
+            u["functions"] += _py_functions(t) if f["l"] == "py" else [{"name": x["name"], "signature": x["signature"], "purpose": x["purpose"]} for x in _functions(t, f["l"], 6)]
+        for name in {x for m in IMPORTS.findall(t) for x in ([m[2]] if m[2] else [y.strip().split(".")[0].split(" ")[0] for y in (m[0] or m[1]).split(",")])}:
+            name = "SQLite" if name in ("sqlite3", "better-sqlite3") else name
+            if name in seen or name == "SQLite":
+                seen.setdefault(name, "")
+                edges[(g, name)] += 1
     for a, b in cm["edges"]:
         x, y = of.get(cm["files"][a]["p"]), of.get(cm["files"][b]["p"])
         if x and y and x != y:
@@ -177,7 +203,7 @@ def file_units(root: Path, sub: Path) -> dict:
     for u in units.values():
         u["files"].sort(key=lambda x: -(root / x).stat().st_size)
         u["types"] = u["types"][:40]
-    return {"units": sorted(units.values(), key=lambda u: -u["size"]), "edges": dict(edges), "libs": {}}
+    return {"units": sorted(units.values(), key=lambda u: -u["size"]), "edges": dict(edges), "libs": {**seen, **(libs or {})}}
 
 
 # ---------------- one binary ----------------
@@ -290,8 +316,8 @@ def _analyze(inv: dict, base: Path, root: Path, work: Path, say, stop, hold, dee
 
             def electron(a=a, out=out):
                 r = U.write_asar(base / a, out) if a.endswith(".asar") else U.copy_code(base / a, out)
-                res = file_units(root, out)
-                add({"path": a}, {**res, "libs": r["libs"], "package": {k: r["package"].get(k) for k in ("name", "productName", "version", "description", "main") if r["package"].get(k)}}, "JavaScript from the app archive")
+                res = file_units(root, out, r["libs"])
+                add({"path": a}, {**res, "package": {k: r["package"].get(k) for k in ("name", "productName", "version", "description", "main") if r["package"].get(k)}}, "JavaScript from the app archive")
             say(f"{a}: taking the app out of its archive…")
             step({"path": a}, electron)
     else:
@@ -342,7 +368,7 @@ def _analyze(inv: dict, base: Path, root: Path, work: Path, say, stop, hold, dee
                         raise BuildError("the Python code inside is encrypted")
                     r = U.write_python(arc, o)
                     hosts.update(r["hosts"])
-                    add(b, {**file_units(root, o), "libs": r["libs"], "python": ".".join(map(str, arc["python"]))}, "outline of the Python code (names and arguments, without the bodies)")
+                    add(b, {**file_units(root, o, r["libs"]), "python": ".".join(map(str, arc["python"]))}, "outline of the Python code (names and arguments, without the bodies)")
                 step(b, py)
             elif b.get("format") in ("pe", "elf", "macho") and not b.get("error"):
                 if natives >= 4 or not T.ready("rizin"):
@@ -479,7 +505,7 @@ def board(f: dict) -> dict:
     if first:
         for u in first["units"][:14]:
             shown.add(u["id"])
-            bits = [u["about"][:1].upper() + u["about"][1:] if u["about"] else "", f"{u['count']} {counts}", ("System calls: " + ", ".join(dict.fromkeys(a.split(":")[1] for a in u["api"][:6]))) if u["api"] else "",
+            bits = [u["about"][:1].upper() + u["about"][1:] if u["about"] else "", f"{u['count']} {counts if u['count'] != 1 else counts[:-1]}", ("System calls: " + ", ".join(dict.fromkeys(a.split(":")[1] for a in u["api"][:6]))) if u["api"] else "",
                     ("For example " + ", ".join(u["types"][:5])) if u.get("types") else ""]
             cards.append({"id": u["id"], "category": _role(u), "name": u["name"].rsplit(".", 1)[-1] if counts == "types" else u["name"], "why": ". ".join(b for b in bits if b) + ".", "layer": 1 if _role(u) in ("frontend", "core") else 2})
         for a, b, n in first["links"][:40]:
@@ -503,15 +529,21 @@ def board(f: dict) -> dict:
     for p in f["parts"][:1]:
         for a, b, n in p.get("uses") or []:
             users[b].append((n, a))
-    for x in real[:8]:
+    direct = [x for x in real if x["name"] in users]  # the program's own code calls them; the others came along with them
+    if direct:
+        real = direct + [x for x in real if x["name"] not in users]
+    script = any(re.search("Python|JavaScript", p["how"]) for p in f["parts"][:1])
+    top = min(8, len(direct) if direct and script else 8)
+    for x in real[:top]:
         i = "lib-" + slug(x["name"])[:34]
         if i in {c["id"] for c in cards}:
             continue
         cards.append({"id": i, "category": "external", "name": x["name"], "why": f"Library ({x['group']})" + (f", version {x['note']}" if x["note"] else "") + ".", "layer": 3})
         by = max(users.get(x["name"], []), default=(0, ""))[1]
         links.append({"from": by if by in shown else "program", "to": i, "label": "uses", "kind": "sdk"})
-    if len(real) > 8:
-        cards.append({"id": "libs-more", "category": "external", "name": f"{len(real) - 8} more libraries", "why": ", ".join(x["name"] for x in real[8:40]) + ".", "layer": 3})
+    if len(real) > top:
+        rest = len(real) - top
+        cards.append({"id": "libs-more", "category": "external", "name": f"{rest} more librar{'ies' if rest > 1 else 'y'}", "why": ", ".join(x["name"] for x in real[top:top + 32]) + ".", "layer": 3})
         links.append({"from": "program", "to": "libs-more", "label": "uses", "kind": "sdk"})
     find = lambda rx: next((u["id"] for u in (first or {"units": []})["units"][:14] if re.search(rx, u["name"], re.I)), "program")  # noqa: E731
     hosts = list(f["hints"]["hosts"])

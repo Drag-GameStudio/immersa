@@ -25,7 +25,7 @@ PROGRAMS = {
     "7zr": (GH + "ip7z/7zip/releases/download/24.09/7zr.exe", "C", [], ".c"),
     "nuget": ("https://dist.nuget.org/win-x86-commandline/v6.11.0/nuget.exe", ".NET", ["NuGet"], ".cs"),
     "ripgrep": (GH + "BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-pc-windows-msvc.zip", "Rust", ["searcher"], ".c"),
-    "fzf": (GH + "junegunn/fzf/releases/download/v0.56.3/fzf-0.56.3-windows_amd64.zip", "Go", ["fzf"], ".c"),
+    "fzf": (GH + "junegunn/fzf/releases/download/v0.56.3/fzf-0.56.3-windows_amd64.zip", "Go", ["src/tui", "matcher"], ".c"),
     "yt-dlp": (GH + "yt-dlp/yt-dlp/releases/download/2024.12.13/yt-dlp_x86.exe", "Python", ["extractor"], ".py"),
     "f-droid": ("https://f-droid.org/F-Droid.apk", "Android", ["org.fdroid"], ".java"),
     "jsoup": ("https://repo1.maven.org/maven2/org/jsoup/jsoup/1.18.3/jsoup-1.18.3.jar", "Java", ["jsoup"], ".java"),

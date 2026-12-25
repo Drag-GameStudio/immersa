@@ -135,7 +135,8 @@ def scan(root: str) -> dict:
             roots = [str(basep) if str(basep) != "." else ""]
         else:
             tops = {f["p"].split("/")[0] for f in files if "/" in f["p"]}
-            roots = ["", *sorted(tops), "src", "app", "backend"]
+            near = [str(x) for x in PurePosixPath(src).parents if str(x) != "."]  # a program started from its own folder
+            roots = list(dict.fromkeys(["", *sorted(tops), "src", "app", "backend", *near]))
         mpath = mod.replace(".", "/")
         for r in roots:
             pre = f"{r}/" if r else ""

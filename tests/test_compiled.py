@@ -117,6 +117,31 @@ class Python(Folder):
         self.assertTrue(all((self.root / f).is_file() for u in r["units"] for f in u["files"]))
         self.assertTrue(r["edges"])
 
+    def test_a_small_program_is_shown_by_its_files(self):
+        r = U.write_python(U.pyinstaller(pyinstaller({**APP, "app.web": (False, "import requests, json\ndef go(): return requests.get('x')", "app/web.py"), "sitecustomize": (False, "", "sitecustomize.py")}, {"main": "from app import net, web\n"})), self.root / "recovered/x")
+        self.assertEqual(set(r["libs"]), {"requests"})
+        u = B.file_units(self.root, self.root / "recovered/x", r["libs"])
+        self.assertEqual({x["name"] for x in u["units"]}, {"main", "app.net", "app.store", "app.web"})  # the empty __init__ is not a part
+        self.assertEqual({k for k in u["edges"] if k[1] in ("requests", "SQLite")}, {("app.web", "requests"), ("app.store", "SQLite")})
+        store = next(x for x in u["units"] if x["name"] == "app.store")
+        self.assertIn("Store.save", [f["name"] for f in store["functions"]])
+
+    def test_a_method_name_is_not_an_import(self):
+        src = "from app import store\nimport requests\ndef f(): return requests.get('x').json()\ndef g():\n    import csv\n    return csv\n"
+        r = self.root / "o"
+        U.write_python(U.pyinstaller(pyinstaller({**APP, "app.web": (False, src, "app/web.py")}, {"main": "from app import web\n"})), r)
+        t = (r / "app/web.py").read_text(encoding="utf-8")
+        self.assertEqual({x for x in t.splitlines() if "import " in x}, {"import requests", "import csv", "from app import store", "import app"} & set(t.splitlines()))
+        for x in ("import requests", "import csv", "from app import store"):
+            self.assertIn(x, t)
+        self.assertNotIn("import json", t)
+
+    def test_the_code_map_finds_modules_next_to_the_script(self):
+        from services.projects import codemap as CM
+        self.write("a/b/main.py", "from pack import tool\n")
+        self.write("a/b/pack/tool.py", "x = 1\n")
+        self.assertEqual(len(CM.scan(str(self.root))["edges"]), 1)
+
     def test_damaged_archives_are_refused_not_crashed_on(self):
         good = pyinstaller(APP, {"main": "x=1"})
         for bad in (b"", b"MZ", U.MEI, U.MEI + b"\xff" * 80, good[-88:], good[:200] + b"\0" * 300 + good[500:]):
