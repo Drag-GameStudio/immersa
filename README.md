@@ -8,7 +8,7 @@ Say or type an idea. AI agents turn it into an architecture you can see and edit
 
 **Website:** https://drag-gamestudio.github.io/immersa/  ·  **Source:** https://github.com/Drag-GameStudio/immersa
 
-> Version 1.0.0 · Windows 10/11 · Python 3.10+ · Claude Code (your Claude subscription, no API key)
+> Version 1.1.0 · Windows 10/11 · Python 3.10+ · Claude Code (your Claude subscription, no API key)
 
 ![How Immersa works: idea → architecture → approved plan → live deploy](docs/demo.gif)
 
