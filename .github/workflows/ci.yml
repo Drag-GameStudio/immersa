@@ -1,7 +1,7 @@
 name: ci
 on:
   push:
-    branches: [main, nativeUI, exe, GlobalUsage, 'feature/**']
+    branches: [main, nativeUI, exe, GlobalUsage, 'feature/**', 'fix/**']
   pull_request:
     branches: [main]
 permissions:
