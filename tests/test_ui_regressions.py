@@ -85,6 +85,25 @@ class Bundle(unittest.TestCase):
         for needle in ("Run on this PC", "Clean test data (PC)", "Choose settings file"):
             self.assertIn(needle, b, needle)
 
+    def test_every_chunk_the_page_loads_is_committed(self):
+        """A new chunk that was built but not added to Git leaves a blank page in every fresh clone (it happened: `git commit -a` does not add new files)."""
+        import subprocess
+        app = ROOT / "web" / "app"
+        need, todo = set(), ["main.js"]
+        while todo:
+            f = todo.pop()
+            if f in need:
+                continue
+            need.add(f)
+            self.assertTrue((app / f).is_file(), f"{f} is imported but does not exist: run `npm run build` in web-src")
+            todo += re.findall(r"chunk-[A-Z0-9]+\.js", text(app / f))
+        have = {p.name for p in app.glob("*.js")}
+        self.assertEqual(have - need, set(), "chunks nothing imports: a leftover of an old build")
+        r = subprocess.run(["git", "ls-files", "web/app"], cwd=ROOT, capture_output=True, text=True)
+        if r.returncode == 0 and r.stdout.strip():  # in a checkout: every one of them is in Git
+            tracked = {x.rsplit("/", 1)[-1] for x in r.stdout.split()}
+            self.assertEqual(need - tracked, set(), "built but not added to Git")
+
     def test_no_dev_leftovers(self):
         b = self.bundle()
         self.assertNotIn("localhost:3000", b)

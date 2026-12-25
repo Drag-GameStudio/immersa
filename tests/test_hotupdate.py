@@ -32,6 +32,14 @@ def _payload(d: Path, version="1.2.0", sha="abcdef1234567", engine=None, extra=N
     return zp
 
 
+class EngineModules(unittest.TestCase):
+    def test_new_standard_modules_are_named_in_the_exe_recipe(self):
+        """A files-only update runs inside the OLD exe: a standard module it never had must change the engine id (the recipe is a part of it)."""
+        spec = (ROOT / "packaging" / "immersa.spec").read_text(encoding="utf-8")
+        for m in ("xml.etree.ElementTree", "ast"):
+            self.assertIn(f'"{m}"', spec)
+
+
 class OneVersion(unittest.TestCase):
     def test_version_file_is_the_source(self):
         from shared.config import VERSION

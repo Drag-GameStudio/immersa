@@ -23,7 +23,7 @@ const fail = toast => e => toast('Error', e.message, '#ff7b72');
 
 // ===================== навигация между мирами =====================
 export function WorldNav() {
-  useCoreEvents('world');
+  useCoreEvents('world', 'project');
   const ref = useRef(null);
   const [pill, setPill] = useState(null);
   useLayoutEffect(() => {
@@ -31,7 +31,7 @@ export function WorldNav() {
     if (el) setPill({ left: el.offsetLeft, width: el.offsetWidth });
   }, [state.world]);
   const usable = w => w.id === 'hub' || w.global || !!state.project;
-  const shown = C.WORLDS;
+  const shown = C.visibleWorlds();
   useEffect(() => { // Ctrl/Cmd + 1..7 switch the world, like the tabs of a native app
     const k = e => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || !/^[1-9]$/.test(e.key)) return;
@@ -50,7 +50,7 @@ export function WorldNav() {
   return (
     <div id="worldNav" ref={ref} role="tablist" aria-label="Sections" onKeyDown={arrows}>
       {pill && <div className="wn-pill" style={{ transform: `translateX(${pill.left}px)`, width: pill.width }} />}
-      {C.WORLDS.map(w => (
+      {shown.map(w => (
         <button key={w.id} data-w={w.id} className={'wn' + (state.world === w.id ? ' on' : '')} style={{ '--wc': w.color }} title={`${w.hint}  ·  Ctrl+${shown.indexOf(w) + 1}`} role="tab" aria-selected={state.world === w.id} tabIndex={state.world === w.id ? 0 : -1}
           onClick={() => C.setWorld(w.id)} disabled={w.id !== 'hub' && !w.global && !state.project}>
           <span className="wi"><Icon id={w.id} /></span><span className="wt">{w.title}</span>
@@ -66,6 +66,8 @@ const ICONS = {
   logic: <><path d="M4 6h10M4 12h16M4 18h7" /><circle cx="18" cy="6" r="2" /><circle cx="15" cy="18" r="2" /></>,
   devops: <><path d="M4 17l5-5 4 4 7-8" /><path d="M15 8h5v5" /></>,
   code: <><path d="M9 7l-5 5 5 5M15 7l5 5-5 5" /></>,
+  tests: <><path d="M5 5h14v14H5z" /><path d="M8.5 12.5l2.5 2.5 4.5-5" /></>,
+  testrun: <><circle cx="12" cy="12" r="9" /><path d="M10 8.5v7l6-3.5z" /></>,
   servers: <><rect x="3" y="4" width="18" height="6" rx="1.5" /><rect x="3" y="14" width="18" height="6" rx="1.5" /><path d="M7 7h.01M7 17h.01" /></>,
   optimize: <><path d="M13 3L5 13h6l-1 8 8-10h-6z" /></>,
 };
@@ -91,7 +93,7 @@ export function BuildBar() {
   const steps = [
     ['arch', 'Architecture', p.board.cards.length > 0],
     ['logic', 'Logic', (m.logic?.modules || []).length > 0],
-    ['devops', 'DevOps', (m.devops?.tiers || []).length > 0],
+    ...(C.isWeb() ? [['devops', 'DevOps', (m.devops?.tiers || []).length > 0]] : [['tests', 'Tests', !!m.codeTests?.ok]]),
     ['prompt', 'Prompt', !!m.prompt?.text],
   ];
   const openPrompt = async () => {
@@ -237,7 +239,7 @@ export function HubView() {
         <div className="hub-title">
           <h1>Projects</h1>
           <p className="hub-lead">Describe an idea — Immersa designs the architecture, maps the logic, writes the code, then deploys and tests it.</p>
-          <div className="hub-steps">{C.WORLDS.filter(w => w.step).map(w => <span key={w.id}><b>{w.step}</b>{w.title}<small>{w.hint}</small></span>)}</div>
+          <div className="hub-steps">{C.WORLDS.filter(w => w.step && !w.notWeb).map(w => <span key={w.id}><b>{w.step}</b>{w.title}<small>{w.hint}</small></span>)}</div>
           <p className="hub-meta">{state.info?.engine || 'Claude Code'} · {state.projects.length} project{state.projects.length === 1 ? '' : 's'}{state.info?.fullAccess ? ' · full PC access' : ''} · <button className="linkbtn" onClick={() => setTour(true)}>Take the tour</button></p>
           <div className="row hub-actions">
             {cur && <button className="primary-btn" onClick={() => open(cur.id)}>Continue “{cur.title}”</button>}
@@ -363,24 +365,71 @@ function FolderPicker({ onPick, pickLabel }) {
 function ImportModal() {
   const { closeModal, toast } = useUi();
   const [busy, setBusy] = useState(false);
-  const pick = async path => {
+  const [path, setPath] = useState(null);   // the chosen folder
+  const [guess, setGuess] = useState(null); // what Immersa thinks it is
+  const [kind, setKind] = useState('');     // '' = decide automatically
+  const [url, setUrl] = useState('');       // or: a GitHub repository to download
+  const clone = async e => {
+    e.preventDefault(); setBusy(true);
+    try { const r = await C.githubClone(url.trim()); closeModal(); C.setWorld('arch'); toast('GitHub', `“${r.title}” was downloaded to ${r.path}. Reading the code…`, '#3fb950'); }
+    catch (x) { setBusy(false); toast('GitHub', x.message, '#ff7b72'); }
+  };
+  const pick = async p => {
+    setPath(p); setGuess(null); setKind('');
+    try { setGuess(await C.detectKind(p)); } catch { setGuess({ kind: '', reason: '', title: '' }); }
+  };
+  const go = async () => {
     setBusy(true);
     try {
-      const r = await C.importProject(path);
+      const r = await C.importProject(path, undefined, kind || undefined);
       closeModal(); C.setWorld('arch');
       toast('Import', r.created ? `“${r.title}” is linked read-only. Claude is reading the code and mapping its architecture and logic…` : `“${r.title}” was already imported — opened it.`, '#5ee7ff');
     } catch (e) { setBusy(false); toast('Import', e.message, '#ff7b72'); }
   };
+  const auto = guess?.kind ? `Automatically: looks like ${guess.title.toLowerCase()} (${guess.reason})` : 'Automatically: Claude decides when it reads the code';
   return (
     <>
       <h3 style={{ marginTop: 0 }}>Import an existing project</h3>
-      <p className="muted">Pick the project folder. It is linked <b>read-only</b>: Immersa and Claude never change it —
-        Claude reads the code and builds the architecture, logic and file map. You can allow edits later in the Code world.</p>
-      {busy ? <p>Linking…</p> : <FolderPicker onPick={pick} pickLabel="Import this folder" />}
-      <div className="row" style={{ marginTop: 10 }}><button onClick={closeModal}>Cancel</button></div>
+      {!path && <>
+        <p className="muted">Pick the project folder. It is linked <b>read-only</b>: Immersa and Claude never change it —
+          Claude reads the code and builds the architecture, logic and file map. You can allow edits later in the Code world.</p>
+        <FolderPicker onPick={pick} pickLabel="Choose this folder" />
+        <form className="row" style={{ gap: 8, marginTop: 12 }} onSubmit={clone}>
+          <input value={url} onChange={e => setUrl(e.target.value)} placeholder="Or a GitHub repository: https://github.com/owner/name" aria-label="GitHub repository" style={{ flex: 1, minWidth: 0 }} />
+          <button className="ghost-btn" disabled={busy || !url.trim()}>{busy ? 'Downloading…' : 'Download from GitHub'}</button>
+        </form>
+      </>}
+      {path && <>
+        <div className="crumb">{path}</div>
+        <p className="muted" style={{ margin: '10px 0 6px' }}>What is it? Immersa works on any code. The choice decides which tabs and panels the project gets.</p>
+        <div className="kind-pick" role="radiogroup" aria-label="What is it">
+          <label className={'kp' + (kind === '' ? ' on' : '')}><input type="radio" name="kind" checked={kind === ''} onChange={() => setKind('')} />
+            <span><b>Detect automatically</b><small>{guess ? auto : 'Looking at the folder…'}</small></span></label>
+          {Object.entries(C.KINDS).map(([id, title]) => (
+            <label key={id} className={'kp' + (kind === id ? ' on' : '')}><input type="radio" name="kind" checked={kind === id} onChange={() => setKind(id)} />
+              <span><b>{title}</b><small>{KIND_NOTE[id]}</small></span></label>
+          ))}
+        </div>
+      </>}
+      <div className="row" style={{ marginTop: 12, justifyContent: 'flex-end' }}>
+        <button onClick={path && !busy ? () => setPath(null) : closeModal}>{path ? 'Back' : 'Cancel'}</button>
+        {path && <button className="primary-btn" disabled={busy} onClick={go}>{busy ? 'Linking…' : 'Import'}</button>}
+      </div>
     </>
   );
 }
+const KIND_NOTE = {
+  web: 'Routes, a front end, a place to run. Gets DevOps, servers and load tests',
+  bot: 'Reacts to chat events: Telegram, Discord, Slack',
+  script: 'Runs, does the job, exits; maybe on a schedule',
+  cli: 'Commands with arguments and options',
+  lib: 'Code that other programs import',
+  worker: 'Takes jobs from a queue, a stream or files',
+  ml: 'Data in, model or analysis out; notebooks',
+  tests: 'Automated tests for another system: UI, API, e2e, load',
+  app: 'Desktop or mobile app, a game',
+  other: 'Anything else',
+};
 
 export function AppSettings({ onRoot, tab: tab0 = 'general', focus = null, why = '' }) {
   useCoreEvents('settings');

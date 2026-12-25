@@ -205,10 +205,18 @@ async def import_project(request: Request):
     b = await request.json()
     if not is_local(request) and not FULL_ACCESS:
         raise AppError(403, "Import is only available on the PC itself")
-    p = await call("projects", "POST", "/projects/import", json={"path": b.get("path") or "", "title": b.get("title")})
+    p = await call("projects", "POST", "/projects/import", json={"path": b.get("path") or "", "title": b.get("title"), "kind": b.get("kind") or None})
     if b.get("analyze", True) and not p.get("restored") and (p.get("created") or not p.get("cards")):
         await _safe(call("agent", "POST", "/runs", json={"pid": p["id"], "kind": "analyze"}))
     return p
+
+
+@app.get("/api/import/detect")
+async def import_detect(request: Request, path: str):
+    """What the folder looks like (web app, bot, script, tests...), for the Import dialog."""
+    if not is_local(request) and not FULL_ACCESS:
+        raise AppError(403, "Import is only available on the PC itself")
+    return await call("projects", "GET", "/detect-kind", params={"path": path})
 
 
 @app.get("/api/deploy/tools")
@@ -504,7 +512,7 @@ async def reject(pid: str):
 
 @app.post("/api/p/{pid}/run/{kind}")
 async def run_kind(pid: str, kind: str):
-    if kind not in ("analyze", "analyze_ai", "logic", "devops", "deploy", "docker", "cloud", "oracle", "tests", "local", "moretests"):
+    if kind not in ("analyze", "analyze_ai", "logic", "devops", "deploy", "docker", "cloud", "oracle", "tests", "local", "moretests", "codetests", "codetests_write"):
         raise AppError(400, "Unknown task")
     return await call("agent", "POST", "/runs", json={"pid": pid, "kind": kind})
 
@@ -517,6 +525,11 @@ async def make_prompt(pid: str):
 @app.get("/api/p/{pid}/codemap")
 async def codemap(pid: str, force: bool = False):
     return await call("projects", "GET", f"/projects/{pid}/codemap", params={"force": str(force).lower()}, timeout=120)
+
+
+@app.get("/api/p/{pid}/testmap")
+async def testmap(pid: str, force: bool = False):
+    return await call("projects", "GET", f"/projects/{pid}/testmap", params={"force": str(force).lower()}, timeout=120)
 
 
 @app.get("/api/p/{pid}/file")
@@ -557,6 +570,46 @@ async def commit(pid: str, request: Request):
 @app.post("/api/p/{pid}/restore")
 async def restore(pid: str, request: Request):
     return await call("vcs", "POST", f"/repos/{pid}/restore", json=await request.json(), timeout=300)
+
+
+@app.get("/api/github")
+async def github_account():
+    return await call("vcs", "GET", "/github", timeout=40)
+
+
+@app.post("/api/github/clone")
+async def github_clone(request: Request):
+    if not is_local(request) and not FULL_ACCESS:
+        raise AppError(403, "Import is only available on the PC itself")
+    r = await call("vcs", "POST", "/github/clone", json=await request.json(), timeout=1600)
+    if r.get("created") and not r.get("restored"):
+        try:
+            await call("agent", "POST", "/runs", json={"pid": r["id"], "kind": "analyze"})
+        except ServiceError:
+            pass
+    return r
+
+
+@app.get("/api/p/{pid}/github")
+async def github_state(pid: str, fetch: bool = False):
+    return await call("vcs", "GET", f"/repos/{pid}/github", params={"fetch": fetch}, timeout=120)
+
+
+@app.post("/api/p/{pid}/github/{action}")
+async def github_action(pid: str, action: str, request: Request):
+    if action not in ("create", "link", "unlink", "push", "pull", "pr", "auto"):
+        raise AppError(404, "Unknown action")
+    return await call("vcs", "POST", f"/repos/{pid}/github/{action}", json=await request.json(), timeout=900)
+
+
+@app.get("/api/p/{pid}/arch-sync")
+async def arch_sync_get(pid: str):
+    return await call("vcs", "GET", f"/repos/{pid}/arch-sync", timeout=60)
+
+
+@app.post("/api/p/{pid}/arch-sync")
+async def arch_sync_set(pid: str, request: Request):
+    return await call("vcs", "POST", f"/repos/{pid}/arch-sync", json=await request.json(), timeout=300)
 
 
 @app.get("/api/p/{pid}/show")
@@ -694,6 +747,9 @@ async def keys_check(name: str):
             return {"ok": False, "text": msg[:160]}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "text": f"Could not reach Google: {e.__class__.__name__}"}
+    if name == "IMMERSA_GITHUB_TOKEN":
+        a = await call("vcs", "GET", "/github", timeout=40)
+        return {"ok": True, "text": f"Signed in as {a['login']}"} if a.get("signedIn") else {"ok": False, "text": str(a.get("error") or "GitHub did not accept the token")[:200]}
     return {"ok": True, "text": "Saved"}
 
 

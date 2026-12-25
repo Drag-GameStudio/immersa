@@ -828,7 +828,7 @@ function renderControl() {
   const busy = state.busy, rec = C.recording(), pl = C.plan(), hasP = !!state.project, w = state.world, b = C.board();
   const ctx = [];
   control.set([
-    { t: 'btns', size: 26, items: C.WORLDS.filter(x => !x.pcOnly).map(x => ({ id: 'world:' + x.id, label: x.title, active: x.id === w, disabled: x.id !== 'hub' && !hasP })) },
+    { t: 'btns', size: 26, items: C.visibleWorlds().filter(x => !x.pcOnly).map(x => ({ id: 'world:' + x.id, label: x.title, active: x.id === w, disabled: x.id !== 'hub' && !hasP })) },
     ...(pl ? [{ t: 'btns', size: 26, items: [{ id: 'chat:open', label: 'Plan waiting — open', active: true }] }] : []),
     ...(hasP && w !== 'hub' ? [{ t: 'btns', size: 25, items: [
       { id: 'rec', label: rec ? 'Send' : 'Talk', danger: rec },

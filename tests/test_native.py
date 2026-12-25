@@ -310,6 +310,7 @@ class Live(Fixture):
 
 
 class Wiring(unittest.TestCase):
+    @unittest.skipIf(sys.version_info < (3, 12), "the agent service needs Python 3.12")
     def test_photos_reach_the_devops_and_tests_chats(self):
         """A photo / screenshot sent in the DevOps or Tests chat is saved next to Claude's working folder and named in the message (it used to be dropped)."""
         import base64, tempfile

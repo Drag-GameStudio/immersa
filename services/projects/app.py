@@ -18,6 +18,7 @@ from shared.client import publish
 from shared.config import DATA, HOME, IS_WIN, ROOT
 from shared.schemas import empty_board, merge_positions, normalize_board
 from shared.util import new_id, now_ms, slug
+from shared import kinds as KD
 from shared import projcache as PC
 import asyncio
 
@@ -284,7 +285,7 @@ def summary(p: dict) -> dict:
             "warnings": len(p["board"]["warnings"]), "missing": not Path(p["workDir"]).exists(), "workDir": p["workDir"],
             "summary": p["board"].get("summary", "")[:200], "readonly": bool(m.get("readonly")), "imported": bool(m.get("imported")),
             "modules": len((m.get("logic") or {}).get("modules") or []), "prices": [t.get("monthlyUsd") for t in tiers],
-            "categories": [c["category"] for c in p["board"]["cards"]][:14]}
+            "categories": [c["category"] for c in p["board"]["cards"]][:14], "kind": KD.valid(p["board"].get("kind"))}
 
 
 @app.get("/projects")
@@ -321,7 +322,7 @@ async def get_project(pid: str, chat: int = 300):
     wd = Path(p["workDir"])
     from .codemap import count_code
     return p | {"chat": chat_of(pid, chat), "workDirAbs": str(wd), "missing": not wd.exists(), "hasSpec": (wd / "SPEC.md").exists(),
-                "codeFiles": count_code(str(wd))}
+                "codeFiles": count_code(str(wd)), **{("kind" if k == "kind" else "kind" + k.capitalize()): v for k, v in (await asyncio.to_thread(KD.resolve, p["board"], wd)).items()}}
 
 
 class PatchIn(BaseModel):
@@ -451,7 +452,7 @@ async def get_spec(pid: str):
 
 
 # ---------------- миры: логика, DevOps, промпт, план ----------------
-META_KEYS = {"sessions", "logic", "devops", "prompt", "plan", "readonly", "deploy", "summary", "ctx", "addons", "hygiene"}
+META_KEYS = {"sessions", "logic", "devops", "prompt", "plan", "readonly", "deploy", "summary", "ctx", "addons", "hygiene", "codeTests"}
 
 
 @app.put("/projects/{pid}/meta/{key}")
@@ -474,6 +475,18 @@ async def put_meta(pid: str, key: str, request: Request, by: str | None = None):
 class ImportIn(BaseModel):
     path: str
     title: str | None = None
+    kind: str | None = None  # what the person says it is (web, bot, tests...); empty = Immersa decides from the folder and the AI confirms
+
+
+@app.get("/detect-kind")  # not under /projects/: "/projects/{pid}" would swallow it
+async def detect_kind(path: str):
+    """A guess of what the folder is, shown in the Import dialog before anything is linked."""
+    d = Path(path).expanduser()
+    if not d.is_absolute() or not d.is_dir():
+        raise AppError(400, f"Folder not found: {path}")
+    from .codemap import count_code
+    k, why = await asyncio.to_thread(KD.detect, d)
+    return {"kind": k, "reason": why, "title": KD.KINDS[k]["title"] if k else "", "codeFiles": await asyncio.to_thread(count_code, str(d.resolve()))}
 
 
 @app.post("/projects/import")
@@ -504,6 +517,10 @@ async def import_project(b: ImportIn):
         else:
             p = insert_project((b.title or d.name)[:60], d, meta={"readonly": False, "imported": True})
         created = True
+    chosen = KD.valid(b.kind)
+    if chosen and p["board"].get("kind") != chosen:  # the person said what it is: it is kept, whatever the AI's architecture says later
+        p["board"]["kind"], p["board"]["kindBy"] = chosen, "user"
+        save(p)
     set_setting("current", p["id"])
     await publish({"type": "projects"})
     await publish({"type": "current", "pid": p["id"]})
@@ -518,6 +535,17 @@ async def codemap(pid: str, force: bool = False):
     if not Path(wd).exists():
         raise AppError(409, f"Project folder not found: {wd}")
     return await asyncio.to_thread(get_map, wd, force)
+
+
+@app.get("/projects/{pid}/testmap")
+async def testmap(pid: str, force: bool = False):
+    """Every automated test and what it calls (static reading, nothing is run)."""
+    import asyncio
+    from .testmap import get_map as get_test_map
+    wd = load(pid)["workDir"]
+    if not Path(wd).exists():
+        raise AppError(409, f"Project folder not found: {wd}")
+    return await asyncio.to_thread(get_test_map, wd, force)
 
 
 @app.get("/projects/{pid}/file")

@@ -67,6 +67,7 @@ function PlaceCard({ mode, title, sub, run, live, toast }) {
           {run.history?.length > 1 && <div style={{ display: 'flex', gap: 2, marginTop: 6 }} title="Last runs, oldest first">
             {run.history.map((h, i) => <i key={i} style={{ width: 10, height: 10, borderRadius: 2, background: h.ok ? '#3fb950' : '#ff7b72', opacity: 0.35 + 0.65 * ((i + 1) / run.history.length) }} title={`${h.passed}/${h.ran} · ${ago(h.at)}`} />)}
           </div>}
+          {!ran.length && <div className="small" style={{ color: '#ff7b72', marginTop: 3 }}>Nothing was checked here.</div>}
           {bad.slice(0, 3).map((r, i) => <div key={i} className="small" style={{ color: '#ff7b72', marginTop: 3 }}>✗ {r.name.replace(/^[a-z]+:\s*/i, '')}: {String(r.detail).split('\n')[0].slice(0, 110)}</div>)}
           {mode === 'local' && <FixBar names={bad.map(r => r.tname || r.name)} toast={toast} />}
         </>
@@ -166,11 +167,36 @@ function Verdict({ runs, cov, count }) {
       <div style={{ fontSize: 18, fontWeight: 700, color: head[2] }}>{head[0]}</div>
       <div className="muted">{head[1]}</div>
       {pct != null && (
-        <div style={{ marginTop: 8 }} title={cov.uncovered?.length ? 'Not covered: ' + cov.uncovered.join(', ') : 'Every known page and endpoint has a test'}>
-          <div className="muted small">Your tests cover {cov.covered} of {cov.total} pages and endpoints ({pct}%)</div>
-          <div style={{ height: 6, background: 'var(--line, #30363d)', borderRadius: 3, marginTop: 3 }}><i style={{ display: 'block', height: 6, width: pct + '%', borderRadius: 3, background: pct >= 90 ? '#3fb950' : '#d29922' }} /></div>
+        <div style={{ marginTop: 8 }} title={cov.uncovered?.length ? 'Not covered: ' + cov.uncovered.join(', ') : 'Every known endpoint has a test that uses it'}>
+          <div className="muted small">Your tests really use {cov.covered} of {cov.total} functions of the app ({pct}%, minimum {cov.target || 80}%){cov.negative ? ` · ${cov.negative} also checked with wrong input or no rights` : ''}</div>
+          <div style={{ height: 6, background: 'var(--line, #30363d)', borderRadius: 3, marginTop: 3 }}><i style={{ display: 'block', height: 6, width: pct + '%', borderRadius: 3, background: pct >= (cov.target || 80) ? '#3fb950' : '#d29922' }} /></div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Is the suite itself any good? Measured by code (services/agent/quality.py): real coverage, tests that prove nothing, a stack that is not like production. */
+function Quality({ q, cov, onRaise, busy }) {
+  const [open, setOpen] = useState(false);
+  if (!q) return null;
+  const list = q.findings || [], env = q.parity || [];
+  const low = cov && cov.total > 0 && !cov.ok;
+  const good = q.ok && !low;
+  return (
+    <div className="sv-card" style={{ padding: 12, margin: '10px 0', borderLeft: `4px solid ${good ? SCOL.ok : SCOL.ign}` }}>
+      <div className="row" style={{ alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <b>{good ? 'The tests can be trusted' : 'The tests need work'}</b>
+        <span className="muted small">{[low ? `coverage ${cov.pct}% is below ${cov.target}%` : '', q.bad ? `${q.bad} test${q.bad === 1 ? '' : 's'} prove nothing or leave data` : '',
+          env.length ? 'the tested stack is not like production' : '', q.weak ? `${q.weak} could check more` : ''].filter(Boolean).join(' · ') || 'real requests, like in production, nothing skipped'}</span>
+        <span style={{ flex: 1 }} />
+        {(low || q.bad > 0) && <button className="primary-btn" disabled={busy} onClick={onRaise} title="Claude adds tests for what is not covered and repairs the listed ones">Raise quality with Claude</button>}
+        {(list.length > 0 || env.length > 0) && <button className="mini" onClick={() => setOpen(o => !o)}>{open ? 'Hide' : 'Details'}</button>}
+      </div>
+      {open && <div className="small" style={{ marginTop: 6 }}>
+        {env.map((x, i) => <div key={'e' + i} style={{ color: SCOL.bad }}>{x.file}, line {x.line}: {x.text}</div>)}
+        {list.map((x, i) => <div key={i} style={{ marginTop: 2 }}><b style={{ color: x.level === 'bad' ? SCOL.bad : SCOL.ign }}>{x.level === 'bad' ? '✗' : '~'}</b> {human(x.test)}: <span className="muted">{x.text}</span></div>)}
+      </div>}
     </div>
   );
 }
@@ -294,10 +320,11 @@ export function TestsPanel() {
       </div>
 
       {!count && <p className="muted small">{deployed
-        ? 'Press “Write tests with Claude”: he reads your code, writes 8–25 HTTP scenarios (sign-up, sign-in, private pages that need an account, bad input), checks them on the running site, adds clean-up steps that delete the test users again, and saves everything. After that “Run tests” takes seconds.'
+        ? 'Press “Write tests with Claude”: he reads your code, writes scenarios that use the real running product like its users do (sign-up, sign-in, the main features, bad input, other people’s data), at least 80% of its functions, with clean-up of everything they create. Immersa measures the result and sends him back until it is good. After that “Run tests” takes seconds.'
         : 'Deploy the project first (Deploy tab) — tests are written and checked against the running site.'}</p>}
 
       <Verdict runs={runs} cov={cov} count={count} />
+      {count > 0 && <Quality q={suite.quality} cov={cov} busy={busy} onRaise={more} />}
 
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', margin: '10px 0' }}>
         {PLACES.map(([m, title, sub]) => <PlaceCard key={m} mode={m} title={title} sub={sub} toast={toast} run={runs[m]} live={live && ((m === 'local') === (live.target === 'local')) ? live : null} />)}
@@ -315,12 +342,12 @@ export function TestsPanel() {
       <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', marginTop: 6 }}>
         <div style={{ flex: '1 1 260px' }}>
           <b>On this PC (Docker, before deploy)</b><br /><small className="muted">A throw-away copy: test users are harmless here.</small>
-          <Opt on={st.local.mutate} set={place('local', 'mutate')} title="Run tests that create data (sign-ups, posts…)" />
+          <p className="muted small" style={{ margin: '4px 0' }}>Every test runs here, nothing is skipped.</p>
           <Opt on={st.local.cleanup} set={place('local', 'cleanup')} title="Delete the test data afterwards" hint="Runs each test's clean-up steps." />
         </div>
         <div style={{ flex: '1 1 260px' }}>
           <b>On the public site (the Run tests button after a deploy)</b><br /><small className="muted">Real users and a real database.</small>
-          <Opt on={st.public.mutate} set={place('public', 'mutate')} title="Run tests that create data (sign-ups, posts…)" hint="Off = those tests are skipped; private pages are then not checked." />
+          <Opt on={st.public.mutate} set={place('public', 'mutate')} title="Run tests that create data (sign-ups, posts…)" hint="Off = those checks are not made on the site and are shown as problems, not as passed." />
           <Opt on={st.public.cleanup} set={place('public', 'cleanup')} title="Delete the test data afterwards" hint="The created test user is removed again by the test's clean-up steps." />
         </div>
       </div>

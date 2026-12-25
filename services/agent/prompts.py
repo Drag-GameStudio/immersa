@@ -17,23 +17,30 @@ CATALOG = _catalog()
 
 SCHEMA = """{
  "title":"short name","summary":"2–3 sentences: what it is and who it is for",
- "cards":[{"id":"kebab-id","layer":0,"category":"platform|frontend|backend|database|engine|ai|auth|hosting|tools|assets|other","name":"technology","why":"one sentence","alternatives":["…","…"]}],
- "links":[{"from":"caller","to":"callee","label":"REST /api/x, SQL, WebSocket…","kind":"http|ws|sql|queue|sdk|file|cdn"}],
+ "kind":"web|bot|script|cli|lib|worker|ml|app|other",
+ "cards":[{"id":"kebab-id","layer":0,"category":"platform|frontend|backend|database|engine|ai|auth|hosting|tools|assets|entry|core|module|data|external|config|output|other","name":"technology or component","why":"one sentence","alternatives":["…","…"]}],
+ "links":[{"from":"caller","to":"callee","label":"REST /api/x, SQL, calls parse(), reads config.yaml, sends a message…","kind":"http|ws|sql|queue|sdk|file|cdn|call|event|cli|schedule"}],
  "setups":[{"id":"min","title":"Free","summary":"…","users":"up to 100 a day","monthlyCost":"$0","capacityRps":20,"baseLatencyMs":300,"choices":{"card-id":"technology or —"}},{"id":"mid",…},{"id":"max",…}],
  "endpoints":[{"group":"Auth","method":"POST","path":"/api/auth/login","desc":"…","auth":false,"flow":["client","api","db","api","client"]}],
  "warnings":[{"severity":"critical|high|medium|low","type":"security|architecture|performance|cost|reliability","title":"…","detail":"what the risk is","fix":"how to fix it","cards":["card-id"]}]
 }"""
 
 RULES = """JSON rules: 6–14 cards; layer 0 client, 1 entry/API/auth, 2 logic/services/AI, 3 data/infrastructure.
+kind — first decide what the code IS: web (HTTP routes + front end), bot (chat / platform events), script (runs and exits, maybe on a schedule), cli (commands with arguments),
+lib (imported by other programs), worker (queue / stream / file jobs), ml (data and models), app (desktop, mobile or game), other. It works for ANY code, not only web apps.
+For every kind except web use the ROLE categories: entry (what starts it: a command, an event, a schedule, a user), core (the main logic), module (a part of it), data (files, database,
+cache, state), external (a third-party API, SDK or service it calls), ai (a model), config (settings, secrets), output (what it produces: messages, files, reports), tools (build, test, run).
+The cards are the REAL parts of this code (modules, processes, entry points), not generic technologies; their order of layers is entry → flow control → logic → data / external.
+Only web apps get hosting, setups and endpoints: for any other kind endpoints and setups are empty arrays and warnings are about the code (bugs, error handling, secrets, races, tests).
 links — who calls whom, only existing ids, every card in at least one link.
-setups — exactly three (min, mid, max) with realistic capacityRps and baseLatencyMs; choices — each card's technology in that setup ("—" if not needed).
-endpoints — 6–20 main requests GROUPED by group (Auth, Users, Content, Admin, Files…); flow — the request path by id there and back; auth — whether sign-in is required. No backend — empty array.
+setups — web apps only: exactly three (min, mid, max) with realistic capacityRps and baseLatencyMs; choices — each card's technology in that setup ("—" if not needed). Other kinds: [].
+endpoints — web apps only: 6–20 main requests GROUPED by group (Auth, Users, Content, Admin, Files…); flow — the request path by id there and back; auth — whether sign-in is required. No backend — empty array.
 warnings — 3–8 real risks of THIS project: vulnerabilities (OWASP: injection, auth/IDOR, file upload, secrets, CORS, rate limits, XSS), architecture problems (single point of failure, bottlenecks, no cache/queues/backups/monitoring), cost.
 Keep the ids of existing cards. Prefer free and open-source solutions. Write all human-readable text in English."""
 
 
 LOGIC_SCHEMA = """{
- "modules":[{"id":"kebab-id","card":"architecture card id","name":"AuthService","kind":"ui|controller|service|model|repo|job|lib|config",
+ "modules":[{"id":"kebab-id","card":"architecture card id","name":"AuthService","kind":"ui|controller|service|model|repo|job|lib|config|command|handler|task|pipeline|util",
    "purpose":"one sentence","files":["relative/path/to/file.py"],"data":["User","Session"],
    "functions":[{"name":"login","signature":"login(email, password) -> Token","purpose":"…","steps":["step 1","step 2"],
                  "calls":["users-repo.get_by_email"],"errors":["401 wrong password"]}]}]
@@ -186,8 +193,26 @@ def plan_prompt(p: dict, text: str, card_id: str | None) -> str:
 
 
 def exec_prompt(p: dict, plan: dict) -> str:
-    return (f"{header(p)}\n\nThe user APPROVED the plan — carry it out completely.\nOriginal request: {plan.get('request', '')}\n"
+    return (f"{header(p)}\n\nThe user APPROVED the plan — carry it out completely. If it changes what the code does, the same work includes automated tests of it: the real code, real data, "
+            f"negative cases, nothing mocked, nothing skipped.\nOriginal request: {plan.get('request', '')}\n"
             f"Plan:\n{plan.get('plan', '')}\n\n{blocks_help()}\n\n{world_ctx(p)}")
+
+
+def kind_hint(p: dict) -> str:
+    """A guess of what kind of code the folder is (shared/kinds.py), for the AI to confirm - it may be any code, not only a web app."""
+    from shared import kinds as KD
+    chosen = KD.valid((p.get("board") or {}).get("kind")) if (p.get("board") or {}).get("kindBy") == "user" else ""
+    if chosen:  # the person said what it is
+        extra = "" if KD.KINDS[chosen]["web"] else " It is not a web app: describe its real entry points, modules, data and external services, and leave endpoints and setups empty."
+        return f"The user says this project is: {KD.KINDS[chosen]['title']}. Use `\"kind\": \"{chosen}\"` and build the architecture for that kind of code.{extra}\n"
+    try:
+        k, why = KD.detect(p.get("workDir") or "")
+    except OSError:
+        k, why = "", ""
+    if not k:
+        return "This may be ANY kind of code (a web app, a bot, a script, a command-line tool, a library, a worker, ML, a desktop app or a game): say which in the `kind` field.\n"
+    extra = "" if KD.KINDS[k]["web"] else (" It is not a web app: describe its real entry points (commands, events, schedules), modules, data and external services, and leave endpoints and setups empty.")
+    return f"A quick look at the folder suggests: {KD.KINDS[k]['title']} ({why}). Confirm or correct it in the `kind` field.{extra}\n"
 
 
 def analyze_prompt(p: dict) -> str:
@@ -195,9 +220,9 @@ def analyze_prompt(p: dict) -> str:
 
 The user imported an existing project. Study it (READ-ONLY — change nothing): folder structure, package.json / requirements / Dockerfile,
 entry points, API routes, data models, calls between parts, deploy configs.
-Then: 3–6 sentences on what the project is and how it is built, and BOTH blocks: ```stack-json``` (the real architecture, endpoints — real routes,
+@KINDHINT@Then: 3–6 sentences on what the project is and how it is built, and BOTH blocks: ```stack-json``` (the real architecture, endpoints — real routes,
 warnings — real problems and vulnerabilities found in the code) and ```logic-json``` (modules with real file paths and key functions).
-{blocks_help()}"""
+{blocks_help()}""".replace("@KINDHINT@", kind_hint(p))
 
 
 def logic_prompt(p: dict) -> str:
@@ -245,6 +270,34 @@ TEST_SUPPORT = (
 )
 
 
+def test_rules(p: dict) -> str:
+    """Said whenever Claude writes code: the tests come with it, for any kind of project."""
+    from .codetests import HOW, RULES
+    kind = p.get("kind") or (p.get("board") or {}).get("kind") or ""
+    if kind == "tests":
+        return "TESTS: this project is a set of automated tests; keep them running, never switch one off."
+    return f"TESTS (part of the work, not an extra): every behaviour you add or change comes with automated tests in the project's tests folder.\nHow to test this kind of project: {HOW.get(kind, HOW['other'])}\n{RULES}"
+
+
+def runtime_rules(p: dict) -> str:
+    """How the program must be built so that it can run: containers for a web app, the natural way for everything else."""
+    from shared.kinds import is_web
+    kind = p.get("kind") or (p.get("board") or {}).get("kind") or ""
+    if is_web(kind):
+        return f"""Write the code so it can run in containers without changes (DevOps does that separately, in .immersa_cache/deploy):
+port and service addresses from environment variables (PORT, DATABASE_URL…), the API has GET /health, the frontend calls the API by a
+relative path (/api) or via a variable, data lives in the DB/storage rather than local files, migrations run with a command.
+Do not create or touch .immersa_cache — Immersa maintains it.
+{TEST_SUPPORT}"""
+    how = {"bot": "one command starts it; the token and the platform's API address come from environment variables; it survives network errors, stops cleanly and keeps the state between restarts",
+           "script": "one command with clear arguments; exit code 0 only on success; it can be started twice without harm; paths and settings come from arguments or environment variables",
+           "cli": "every subcommand has --help; errors go to stderr with a non-zero exit code; it works in a pipe", "lib": "a normal package that can be installed and imported; a small documented public API; no side effects on import",
+           "worker": "one command starts it; the queue address comes from environment variables; a job can be repeated without harm; it finishes the current job when it is stopped",
+           "ml": "one command per stage (prepare, train, evaluate, predict); a fixed seed; paths and parameters from a config; the model is saved together with what is needed to use it",
+           "app": "the logic is separate from the window so it can be tested without a screen; settings and saves live in the user's data folder; it closes cleanly"}.get(kind, "one command starts it; settings come from arguments or environment variables; errors are clear")
+    return f"HOW IT MUST RUN: {how}. It is not a web app: no Dockerfile, no server, no /health unless the plan asks for them. Do not create or touch .immersa_cache — Immersa maintains it (only codetests.json there is yours)."
+
+
 def implement_prompt(p: dict, plan: dict, spec: str) -> str:
     return f"""{header(p)}
 
@@ -254,11 +307,8 @@ Plan:
 
 Work in stages; before each big step write one short line about what you are doing. Close the risks from the Security section.
 Install dependencies and run the tests. At the end — README.md in English (how to run it) and a short report: what was done, how to run it, what is left.
-Write the code so it can run in containers without changes (DevOps does that separately, in .immersa_cache/deploy):
-port and service addresses from environment variables (PORT, DATABASE_URL…), the API has GET /health, the frontend calls the API by a
-relative path (/api) or via a variable, data lives in the DB/storage rather than local files, migrations run with a command.
-Do not create or touch .immersa_cache — Immersa maintains it.
-{TEST_SUPPORT}
+{runtime_rules(p)}
+{test_rules(p)}
 
 Build prompt:
 {spec[:30000]}"""
@@ -320,7 +370,8 @@ def build_prompt(p: dict) -> str:
         L += ["", "## Security and risks — must be addressed"]
         L += [f"- [{w['severity']}] {w['title']}: {w.get('detail', '')} → {w.get('fix', '')}" for w in b["warnings"]]
     L += ["", "## Deliverables", "- Code in the project folder, a clear folder structure, config via .env (+ .env.example).",
-          "- Tests for the key logic, README.md in English: how to run it locally and how to deploy to the selected tier.",
+          "- Automated tests that use the real program like its users do (no mocks of its own code, nothing skipped), at least 80% of the functionality, with negative cases.",
+          "- README.md in English: how to run it, how to test it" + (" and how to deploy to the selected tier." if sel else "."),
           "- Finish with a short report: what was done, what is left."]
     return "\n".join(L)
 

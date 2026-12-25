@@ -92,7 +92,7 @@ import contextvars
 CH = contextvars.ContextVar("immersa_chat_channel", default="arch")
 CHANNELS = ("arch", "devops", "tests")
 _CH_OF = {"docker": "devops", "deploy": "devops", "oracle": "devops", "cloud": "devops", "devops": "devops", "test": "devops",
-          "tests": "tests", "suite": "tests", "fixtests": "tests", "moretests": "tests"}
+          "tests": "tests", "suite": "tests", "fixtests": "tests", "moretests": "tests"}  # code tests (codetests*) belong to the project chat: they are about the code itself
 
 
 def chan_of(kind: str) -> str:

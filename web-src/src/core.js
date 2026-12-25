@@ -1,8 +1,11 @@
 // Общее ядро для VR и ПК: API, PIN, живой поток (SSE), проекты, симуляция, запись голоса.
 
 export const COLORS = { platform: '#a371f7', frontend: '#58a6ff', backend: '#3fb950', database: '#d29922', engine: '#f778ba',
-  ai: '#ff7b72', auth: '#79c0ff', hosting: '#56d4dd', tools: '#8b949e', assets: '#e3b341', other: '#6e7681' };
-export const LINK_COLORS = { http: '#58a6ff', ws: '#a371f7', sql: '#d29922', queue: '#f778ba', sdk: '#3fb950', file: '#8b949e', cdn: '#56d4dd' };
+  ai: '#ff7b72', auth: '#79c0ff', hosting: '#56d4dd', tools: '#8b949e', assets: '#e3b341', other: '#6e7681',
+  // roles of code that is not a web app
+  entry: '#58a6ff', core: '#3fb950', module: '#a371f7', data: '#d29922', external: '#f778ba', config: '#8b949e', output: '#56d4dd' };
+export const LINK_COLORS = { http: '#58a6ff', ws: '#a371f7', sql: '#d29922', queue: '#f778ba', sdk: '#3fb950', file: '#8b949e', cdn: '#56d4dd',
+  call: '#58a6ff', event: '#f778ba', cli: '#e3b341', schedule: '#d29922' };
 export const SEV = { critical: { color: '#ff4d4f', label: 'CRITICAL', icon: 'octagon' }, high: { color: '#ff7b72', label: 'HIGH', icon: 'alert' },
   medium: { color: '#d29922', label: 'MEDIUM', icon: 'alert' }, low: { color: '#8b949e', label: 'LOW', icon: 'ring' } };
 export const METHOD_COLORS = { GET: '#3fb950', POST: '#58a6ff', PUT: '#d29922', PATCH: '#e3b341', DELETE: '#ff7b72', WS: '#a371f7' };
@@ -25,7 +28,7 @@ export const state = {
   activity: [], busy: null, connected: false,
   world: localStorage.getItem('vrsb-world') || 'hub',
   settings: { voice: true, ...JSON.parse(localStorage.getItem('vrsb-settings') || '{}') },
-  codemap: null, chatOpen: false, unread: 0, focusCard: null,
+  codemap: null, testmap: null, chatOpen: false, unread: 0, focusCard: null,
   testLive: null, // живой прогресс теста: { target, startedAt, total, phase, checks[], ended, ok, counts }
 };
 
@@ -35,15 +38,33 @@ export const WORLDS = [
   { id: 'arch', icon: '1', title: 'Architecture', step: 1, color: '#0a84ff', hint: 'What the system is made of' },
   { id: 'logic', icon: '2', title: 'Logic', step: 2, color: '#bf5af2', hint: 'How each part works, step by step' },
   { id: 'code', icon: '3', title: 'Code', step: 3, color: '#ff9f0a', hint: 'Every file and how they connect' },
+  { id: 'testrun', icon: 'play', title: 'Test run', step: 4, color: '#3fb950', hint: 'Every test and what it calls', testsOnly: true, pcOnly: true },
+  { id: 'tests', icon: 'check', title: 'Tests', step: 4, color: '#30d158', hint: 'The tests of the project: run them, see what they cover, let Claude write them', notWeb: true, pcOnly: true },
   { id: 'devops', icon: '4', title: 'DevOps', step: 4, color: '#30d158', hint: 'Servers, deploy, containers and tests' },
   { id: 'servers', icon: 'S', title: 'Servers', color: '#64d2ff', hint: 'All connected servers and their state', global: true, pcOnly: true },
   { id: 'optimize', icon: 'bolt', title: 'Optimize', color: '#ffd60a', hint: 'One shared database and cache for all apps on a server', global: true, pcOnly: true },
 ];
+// What the code IS. Immersa works on any code; the tabs that only make sense for a web app (DevOps, Servers, Optimize) are shown for web apps
+// and for projects whose kind is not known yet - never for a bot, a script, a library...
+export const KINDS = { web: 'Web app / API', bot: 'Bot', script: 'Script or job', cli: 'Command-line tool', lib: 'Library / package', worker: 'Worker / pipeline',
+  ml: 'ML / data science', tests: 'Autotests', app: 'Desktop, mobile or game', other: 'Other' };
+const WEB_ONLY = ['devops', 'servers', 'optimize'];
+export const projectKind = () => state.project?.kind || '';
+export const isTests = () => projectKind() === 'tests';
+export const isWeb = () => { const k = projectKind(); return !k || k === 'web'; };
+export const visibleWorlds = () => WORLDS.filter(w => (isWeb() || !WEB_ONLY.includes(w.id)) && (!w.testsOnly || isTests()) && (!w.notWeb || !isWeb()));
+export function setKind(k) { // the person corrects the guess: it is saved in the board and wins over any later guess
+  if (!state.project || !(k in KINDS)) return;
+  state.project.board.kind = k; state.project.board.kindBy = 'user'; state.project.kind = k; state.project.kindSource = 'board';
+  saveBoardSoon(); emit('project', state.project, false);
+  if (!visibleWorlds().some(w => w.id === state.world)) setWorld('arch');
+}
 // Which chat belongs to what is on screen: Architecture / Logic / Code -> architecture chat; DevOps -> DevOps chat, its Tests tab -> Tests chat; Servers / Optimize -> DevOps chat.
 export const chatChannel = () => (state.world === 'devops' ? (state.devTab === 'tests' ? 'tests' : 'devops') : state.world === 'servers' || state.world === 'optimize' ? 'devops' : 'arch');
 export function setDevTab(t) { if (state.devTab !== t) { state.devTab = t; emit('devTab', t); } }
 export function setWorld(w) {
   if (w === state.world) return;
+  if (!visibleWorlds().some(x => x.id === w)) return; // this tab does not exist for this kind of code
   const from = state.world;
   state.world = w; localStorage.setItem('vrsb-world', w);
   emit('world', w, from);
@@ -70,7 +91,7 @@ export async function api(path, body, method) {
   const ct = r.headers.get('content-type') || '';
   const data = ct.includes('json') ? await r.json().catch(() => ({})) : await r.text();
   if (r.status === 401) { emit('needPin'); throw new Error('PIN required'); }
-  if (!r.ok) throw new Error(data?.error || data || `HTTP ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(data?.error || data || `HTTP ${r.status}`), { status: r.status });
   return data;
 }
 export async function submitPin(pin) {
@@ -173,7 +194,7 @@ function onTestProgress(m) {
   if (!tlT) tlT = setTimeout(() => { tlT = null; emit('testLive', state.testLive); }, 60); // не чаще ~16 раз в секунду
 }
 
-try { if (localStorage.getItem('immersa-debug')) window.__immersa = { state, onTestProgress }; } catch { /* no storage */ } // a hook for trying the UI by hand (localStorage immersa-debug=1)
+try { if (localStorage.getItem('immersa-debug')) window.__immersa = { state, onTestProgress, setKind, visibleWorlds }; } catch { /* no storage */ } // a hook for trying the UI by hand (localStorage immersa-debug=1)
 
 export async function selectProject(pid, fromServer) {
   if (!pid) return;
@@ -195,8 +216,9 @@ export async function reloadProject(switched) {
       if (p.id !== state.current) return;
       if (busySeq !== seq0) p.busy = state.busy; // пока ждали ответ, пришло свежее событие «занят/свободен» — оно точнее
       const prevWarn = new Set((state.project?.id === p.id ? state.project.board.warnings : p.board.warnings).map(w => w.id));
-      if (switched || state.codemap?.pid !== p.id) { state.codemap = null; state.focusCard = null; }
+      if (switched || state.codemap?.pid !== p.id) { state.codemap = null; state.testmap = null; state.focusCard = null; }
       state.project = p; state.busy = p.busy;
+      if (!visibleWorlds().some(w => w.id === state.world)) setWorld('arch'); // the project is not a web app: its web tabs are gone
       emit('project', p, !!switched);
       emit('busy', p.busy);
       if (!switched) {
@@ -253,6 +275,12 @@ export function loadHistory() {
   }, 200);
 }
 export const commitVersion = message => api(`/api/p/${state.project.id}/commit`, { message });
+export const archSyncState = () => api(`/api/p/${state.project.id}/arch-sync`);
+export const archSyncSet = body => api(`/api/p/${state.project.id}/arch-sync`, body);
+export const githubAccount = () => api('/api/github');
+export const githubState = (fetchToo = false) => api(`/api/p/${state.project.id}/github?fetch=${fetchToo}`);
+export const githubDo = (action, body = {}) => api(`/api/p/${state.project.id}/github/${action}`, body);
+export async function githubClone(url, kind) { const r = await api('/api/github/clone', { url, ...(kind ? { kind } : {}) }); await selectProject(r.id, true); return r; }
 export const restoreVersion = hash => api(`/api/p/${state.project.id}/restore`, { hash });
 export const showVersion = hash => api(`/api/p/${state.project.id}/show?hash=${hash}`);
 export const saveSettings = (projectsRoot, moveExisting) => api('/api/settings', { projectsRoot, moveExisting });
@@ -270,10 +298,29 @@ export const setReadonly = ro => api(`/api/p/${state.project.id}/readonly`, { re
 export const loadFile = path => api(`/api/p/${state.project.id}/file?path=${encodeURIComponent(path)}`);
 export const logic = () => state.project?.meta?.logic?.modules || [];
 export const devops = () => state.project?.meta?.devops || null;
-export async function importProject(path, title) {
-  const r = await api('/api/import', { path, title });
+export const detectKind = path => api('/api/import/detect?path=' + encodeURIComponent(path));
+export async function importProject(path, title, kind) {
+  const r = await api('/api/import', { path, title, ...(kind ? { kind } : {}) });
   await selectProject(r.id, true);
   return r;
+}
+// the map of every automated test and what it calls (read from the code, nothing is run)
+let tmLoading = null;
+export async function loadTestmap(force, check) {
+  const pid = state.project?.id; if (!pid) return null;
+  if (!force && !check && state.testmap?.pid === pid) return state.testmap;
+  if (tmLoading) return tmLoading;
+  if (!check) emit('testmapLoading', true);
+  tmLoading = (async () => {
+    try {
+      const d = await api(`/api/p/${pid}/testmap${force ? '?force=true' : ''}`);
+      if (state.project?.id !== pid) return null;
+      if (check && state.testmap?.pid === pid && state.testmap.stamp === d.stamp) return state.testmap; // nothing changed in the files
+      d.pid = pid; state.testmap = d; emit('testmap', d); return d;
+    } catch (e) { if (!check) emit('error', e); return null; }
+    finally { tmLoading = null; if (!check) emit('testmapLoading', false); }
+  })();
+  return tmLoading;
 }
 let cmLoading = null;
 export async function loadCodemap(force) {
