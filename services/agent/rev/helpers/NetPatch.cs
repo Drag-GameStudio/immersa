@@ -159,16 +159,27 @@ static class Program {
     // Short branches may become long ones when the file is written; the instruction is the same.
     static string Norm(string il) => il.Replace("_S ", " ");
 
+    static IEnumerable<(TypeDefinition, TypeDefinition)> Pairs(IList<TypeDefinition> a, IList<TypeDefinition> b, Report rep) {
+        for (int i = 0; i < a.Count; i++) {
+            if (i >= b.Count || a[i].FullName != b[i].FullName) { rep.errors.Add("lost while writing: " + a[i].FullName); yield break; }
+            yield return (a[i], b[i]);
+            foreach (var x in Pairs(a[i].NestedTypes, b[i].NestedTypes, rep)) yield return x;
+        }
+    }
+
     static void Compare(Request rq, ReaderParameters read, Merger mg, Report rep) {
         var a = ModuleDefinition.ReadModule(rq.original, read);
         var b = ModuleDefinition.ReadModule(rq.output, read);
-        var now = new Dictionary<string, MethodDefinition>();
-        foreach (var m in b.Types.SelectMany(Merger.Tree).SelectMany(t => t.Methods)) now[m.FullName] = m;
-        foreach (var m in a.Types.SelectMany(Merger.Tree).SelectMany(t => t.Methods)) {
-            if (mg != null && mg.Touched.Contains(m.FullName)) continue;
-            if (!now.TryGetValue(m.FullName, out var n)) { rep.errors.Add("lost while writing: " + m.FullName); return; }
-            if (Norm(Il(m)) != Norm(Il(n))) { rep.errors.Add("changed by accident while writing: " + m.FullName); return; }
-            rep.same++;
+        // by place, not by name: overloads may differ only in what their name does not show; new members are always at the end
+        foreach (var (t, u) in Pairs(a.Types, b.Types, rep)) {
+            for (int i = 0; i < t.Methods.Count; i++) {
+                var m = t.Methods[i];
+                if (mg != null && mg.Touched.Contains(Merger.Key(m))) continue;
+                var n = i < u.Methods.Count ? u.Methods[i] : null;
+                if (n == null || n.FullName != m.FullName) { rep.errors.Add("lost while writing: " + m.FullName); return; }
+                if (Norm(Il(m)) != Norm(Il(n))) { rep.errors.Add("changed by accident while writing: " + m.FullName); return; }
+                rep.same++;
+            }
         }
         if (a.Resources.Count != b.Resources.Count) rep.errors.Add("a resource was lost while writing");
     }
@@ -511,6 +522,7 @@ class Merger {
     readonly TypeReference tv; readonly MethodReference mv; // carriers of generic parameters: only their position is written
     public readonly HashSet<string> Touched = new();
     int n;
+    public static string Key(MethodDefinition m) => m.DeclaringType.FullName + "#" + m.DeclaringType.Methods.IndexOf(m);
 
     public Merger(ModuleDefinition original, ModuleDefinition patch, Report r) { o = original; p = patch; rep = r; tv = new TypeReference("", "g", o, o); mv = new MethodReference("g", o.TypeSystem.Void, tv); }
     public static IEnumerable<TypeDefinition> Tree(TypeDefinition t) => t.NestedTypes.SelectMany(Tree).Prepend(t);
@@ -556,7 +568,7 @@ class Merger {
     void Put(MethodDefinition m) {
         var to = Method(m);
         if (!filled.Add(to)) return;
-        Touched.Add(to.FullName);
+        Touched.Add(Key(to));
         for (int i = to.CustomAttributes.Count - 1; i >= 0; i--) if (to.CustomAttributes[i].AttributeType.Name is "AsyncStateMachineAttribute" or "IteratorStateMachineAttribute" or "AsyncIteratorStateMachineAttribute") to.CustomAttributes.RemoveAt(i);
         foreach (var a in m.CustomAttributes.Where(a => a.AttributeType.Name is "AsyncStateMachineAttribute" or "IteratorStateMachineAttribute" or "AsyncIteratorStateMachineAttribute")) to.CustomAttributes.Add(Attribute(a));
         bodies.Enqueue((m, to));
@@ -694,7 +706,7 @@ class Merger {
             to.PInvokeInfo = new PInvokeInfo(pi.Attributes, pi.EntryPoint, mod);
         }
         Attributes(m, to, false);
-        Touched.Add(to.FullName);
+        Touched.Add(Key(to));
         if (filled.Add(to)) bodies.Enqueue((m, to));
         return to;
     }
