@@ -144,6 +144,15 @@ def projects_root() -> Path:
     return Path(r) if r else LEGACY_ROOT
 
 
+def root_ok() -> bool:
+    """The projects folder was chosen and can be used here. After a move to another PC the setting still names a folder of the old one (C:\\Users\\old-name\\...): then it has to be chosen again."""
+    r = get_setting("projectsRoot")
+    try:
+        return bool(r) and (Path(r).is_dir() or Path(r).parent.is_dir())
+    except OSError:
+        return False
+
+
 def row_project(r: sqlite3.Row) -> dict:
     return {"id": r["id"], "title": r["title"], "workDir": r["work_dir"], "createdAt": r["created_at"],
             "updatedAt": r["updated_at"], "sessionId": r["session_id"], "board": json.loads(r["board"]),
@@ -302,6 +311,8 @@ class CreateIn(BaseModel):
 @app.post("/projects")
 async def create_project(b: CreateIn):
     title = (b.title or "New project").strip()[:60]
+    if get_setting("projectsRoot") and not root_ok():
+        raise AppError(409, f"The projects folder is not on this PC: {projects_root()}. Choose another one in ⚙ first.")
     root = projects_root()
     base = root / slug(title)
     d, k = base, 2
@@ -575,7 +586,7 @@ async def set_current(b: CurrentIn):
 
 @app.get("/settings")
 async def get_settings():
-    return {"projectsRoot": str(projects_root()), "rootChosen": bool(get_setting("projectsRoot")),
+    return {"projectsRoot": str(projects_root()), "rootChosen": root_ok(), "rootMissing": bool(get_setting("projectsRoot")) and not root_ok(),
             "suggestedRoot": str(HOME / "Projects")}
 
 

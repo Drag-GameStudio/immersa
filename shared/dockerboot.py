@@ -12,6 +12,8 @@ import sys
 import time
 from pathlib import Path
 
+from .winpath import which
+
 IS_WIN = sys.platform == "win32"
 LAST_PROBE = [""]  # what the last check saw (shown in the start log: "why does Immersa think Docker is (not) running")
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -29,14 +31,19 @@ def _roots() -> list[Path]:
     return out or [Path(r"C:\Program Files")]
 
 
+def _homes() -> list[Path]:
+    """Folders Docker Desktop lives in: for all users (Program Files\\Docker\\Docker) or for one user (AppData\\Local\\Programs\\DockerDesktop)."""
+    return [r / sub for r in _roots() for sub in (Path("Docker") / "Docker", Path("DockerDesktop"))]
+
+
 def docker_exe() -> str | None:
     """docker CLI: PATH first, then the places Docker Desktop installs it to."""
-    found = shutil.which("docker")
+    found = which("docker")
     if found:
         return found
     if IS_WIN:
-        for r in _roots():
-            p = r / "Docker" / "Docker" / "resources" / "bin" / "docker.exe"
+        for h in _homes():
+            p = h / "resources" / "bin" / "docker.exe"
             if p.exists():
                 return str(p)
     for p in ("/usr/bin/docker", "/usr/local/bin/docker", "/opt/homebrew/bin/docker"):
@@ -49,7 +56,11 @@ def desktop_exe() -> Path | None:
     """Docker Desktop itself (Windows only)."""
     if not IS_WIN:
         return None
-    return next((r / "Docker" / "Docker" / "Docker Desktop.exe" for r in _roots() if (r / "Docker" / "Docker" / "Docker Desktop.exe").exists()), None)
+    homes = _homes()
+    cli = docker_exe()
+    if cli and Path(cli).parent.name.lower() == "bin":  # another folder was chosen at the installation: ...\\resources\\bin\\docker.exe
+        homes.append(Path(cli).parent.parent.parent)
+    return next((h / "Docker Desktop.exe" for h in homes if (h / "Docker Desktop.exe").exists()), None)
 
 
 def probe(timeout: float = 20) -> tuple[bool, str]:

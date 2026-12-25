@@ -15,6 +15,7 @@ import time
 import uuid
 from pathlib import Path
 
+from shared.winpath import which
 from shared.config import DATA, IS_WIN, RES
 
 from . import oracle as O
@@ -75,7 +76,7 @@ def listing() -> list[dict]:
 
 # ---------------- ssh plumbing ----------------
 def _exe(name: str) -> str:
-    p = shutil.which(name)
+    p = which(name)
     if not p:
         raise ServerError(f"'{name}' not found. Windows: Settings → System → Optional features → “OpenSSH Client”.")
     return p

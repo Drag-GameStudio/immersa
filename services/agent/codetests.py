@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from shared.winpath import which
 from shared.config import IS_WIN
 from shared.kinds import SKIP as _SKIP
 
@@ -101,7 +102,7 @@ def run_dir(root: Path) -> Path:
 
 
 def _exe(name: str) -> str:
-    return shutil.which(name) or ""
+    return which(name) or ""
 
 
 def _quiet(cmd: list[str], cwd: Path, timeout: int = 40) -> tuple[int, str]:

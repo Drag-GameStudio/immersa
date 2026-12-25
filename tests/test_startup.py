@@ -53,6 +53,35 @@ class Finding(unittest.TestCase):
         with mock.patch.object(DB.shutil, "which", return_value="/x/docker"):
             self.assertEqual(DB.docker_exe(), "/x/docker")
 
+    def test_installed_for_one_user(self):
+        tmp = Path(tempfile.mkdtemp())
+        exe, app = tmp / "DockerDesktop/resources/bin/docker.exe", tmp / "DockerDesktop/Docker Desktop.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_text("")
+        app.write_text("")
+        with mock.patch.object(DB.shutil, "which", return_value=None), mock.patch.object(DB, "IS_WIN", True), mock.patch.object(DB, "_roots", return_value=[tmp]):
+            self.assertEqual((DB.docker_exe(), DB.desktop_exe()), (str(exe), app))
+        with mock.patch.object(DB, "docker_exe", return_value=str(exe)), mock.patch.object(DB, "IS_WIN", True), mock.patch.object(DB, "_roots", return_value=[]):
+            self.assertEqual(DB.desktop_exe(), app)  # any other folder: found from the place of docker.exe
+
+    def test_a_linux_script_without_an_extension_is_not_a_windows_program(self):
+        """[WinError 193] on a real PC: "docker" (a shell script for WSL) was started instead of docker.exe."""
+        from shared import winpath
+        d, other = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        (d / "docker").write_text("#!/bin/sh")
+
+        def on_windows(found, elsewhere=None):
+            with mock.patch.object(winpath, "os", mock.Mock(wraps=os, path=os.path, environ={"PATHEXT": ".EXE;.CMD"})) as o, \
+                    mock.patch.object(winpath.shutil, "which", side_effect=lambda c, path=None: found if c == "docker" else elsewhere if c == "docker.cmd" else None):
+                o.name = "nt"
+                return winpath.which("docker")
+        self.assertIsNone(on_windows(str(d / "docker")))
+        self.assertEqual(on_windows(str(d / "docker"), str(other / "docker.cmd")), str(other / "docker.cmd"))
+        (d / "docker.exe").write_text("")
+        self.assertEqual(on_windows(str(d / "docker")), str(d / "docker.exe"))
+        self.assertEqual(on_windows(str(d / "docker.EXE")), str(d / "docker.EXE"))
+        self.assertIsNone(on_windows(None))
+
     def test_desktop_exe(self):
         tmp = Path(tempfile.mkdtemp())
         app = tmp / "Docker" / "Docker" / "Docker Desktop.exe"

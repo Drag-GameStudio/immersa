@@ -143,7 +143,7 @@ class Local(Target):
             return None, (time.time() - t0) * 1000, f"{e.__class__.__name__}: {e}"
 
     async def stats(self):
-        code, out = await H.sh(None, ["docker", "stats", "--no-stream", "--format", "{{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}"], self.w,
+        code, out = await H.sh(None, [H.docker_exe() or "docker", "stats", "--no-stream", "--format", "{{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}"], self.w,
                                timeout=60)
         return "\n".join(l for l in out.splitlines() if H.project_name(self.pid) in l)
 
@@ -829,7 +829,7 @@ async def servers(projects: list[dict]) -> dict:
     online = await H.docker_ready()
     local_rows = []
     if online:
-        code, out = await H.sh(None, ["docker", "ps", "-a", "--format", "json"], ROOT, timeout=30)
+        code, out = await H.sh(None, [H.docker_exe() or "docker", "ps", "-a", "--format", "json"], ROOT, timeout=30)
         local_rows = _containers(out) if code == 0 else []
     res = [{"id": "local", "title": "This PC", "kind": "pc", "online": online,
             "detail": "Docker Desktop" + ("" if online else " is not running"), "edge": "Cloudflare Quick Tunnel", "projects": []}]
