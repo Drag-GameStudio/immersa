@@ -350,13 +350,14 @@ def native(c: Case):
         price = next(x for x in fns if any("price of" in s for s in x["strings"]) and "main" not in x["name"])
         c.put(f"{top}/native.json", new='{"texts": [{"old": "price of %d is %d\\n", "new": "cost: %d = %d\\n"}, {"old": "done", "new": "everything is finished now, thank you"}]}')
         c.expect(f"{name}: texts, also a longer one", {"price of 7 is 28": "cost: 7 = 28", "done": "everything is finished now, thank you"})
+        say = "" if "static" in name else 'printf("%s %s %d (%d)\\n", word, b, twice(n) * 10, calls);'
         static = "static" in name  # a static program has no names of system functions left
         c.put(f"{top}/patch.c", new=f"""int printf(const char *f, ...);
 static int calls;
 static const char *const word = "new price";
 static int twice(int x) {{ return x * 2 + (x > 100 ? twice(x - 100) : 0); }}
 // replace 0x{price['addr']:x}
-int show_price(int n) {{ calls++; char b[64]; for (int i = 0; i < 64; i++) b[i] = 0; b[0] = 'A' + n; {"" if static else 'printf("%s %s %d (%d)\\n", word, b, twice(n) * 10, calls);'} return twice(n); }}
+int show_price(int n) {{ calls++; char b[64]; for (int i = 0; i < 64; i++) b[i] = 0; b[0] = 'A' + n; {say} return twice(n); }}
 """)
         c.expect(f"{name}: a function written anew in C", {"price of 7 is 28": None if static else "new price H 140 (1)", "sum 28": "sum 14"})
         c.put(f"{top}/native.json", new='{"texts": [{"old": "no such text here", "new": "x"}]}')
