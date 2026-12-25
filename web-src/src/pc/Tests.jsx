@@ -252,6 +252,7 @@ function Board({ suite, runs, toast, flt, setFlt }) {
                     <span style={{ flex: 1 }}>{human(x.n)}{isAuto(x.n) && <span className="muted small"> · made by Immersa</span>}{r?.mutates && <span className="muted small"> · creates test data{cleanupNote(x.rl, x.rp)}</span>}</span>
                     <span className="muted small" title="This PC / Server">PC <b style={{ color: SCOL[x.rl ? status(x.rl, null) : 'none'] }}>{SICO[x.rl ? status(x.rl, null) : 'none']}</b> · Server <b style={{ color: SCOL[x.rp ? status(null, x.rp) : 'none'] }}>{SICO[x.rp ? status(null, x.rp) : 'none']}</b></span>
                   </div>
+                  {x.st === 'na' && <div className="small muted" style={{ margin: '2px 0 0 24px' }}>{(x.rl || x.rp).detail}</div>}
                   {bads.map(([w, row]) => { const e = explain(row.detail); return (
                     <div key={w} className="small" style={{ margin: '4px 0 0 24px', color: '#ff7b72' }}>{w}: {e.title}{e.hint && <div className="muted">{e.hint}</div>}</div>
                   ); })}
