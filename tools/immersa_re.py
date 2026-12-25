@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-HELP = """immersa-re — look inside the compiled program of this project (it is only read, never started).
+HELP = """immersa-re — look inside the compiled program of this project (the original is only read, never started; changes go into a copy).
   files [text]                    the program's files: what each one is, whose it is; [text] filters
   info <file>                     format, language, maker, libraries and system functions it uses, what it exports
   strings <file> <regex>          texts inside a file that match (case is ignored); at most 200

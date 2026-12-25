@@ -70,6 +70,10 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: '8.0.x' }
       - run: pip install -r requirements.txt
+      - name: What the real Claude Code lets Claude do in a compiled program (no account, the model is a local stand-in)
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          python tests/real_permissions.py
       - name: Change compiled programs, build them again and run them
         env: { IMMERSA_HOME: '${{ github.workspace }}' }
         run: python tests/real_changes.py

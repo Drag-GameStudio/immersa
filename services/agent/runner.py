@@ -69,6 +69,8 @@ def builtin_tools(edits, tools: list[str] | None) -> list[str]:
     """The built-in tools a run can use. Every tool that is not listed is also left out of the request (its description is paid for on every run)."""
     if tools is not None:
         names = list(dict.fromkeys(t.split("(")[0] for t in tools))
+        if any(t.startswith("Edit(") for t in tools):  # the right to write in one folder covers every tool that writes files, but the tools themselves must be there too: without Write no new file can be made
+            names += [n for n in ("Write", "MultiEdit") if n not in names]
     elif edits is True or edits == "edit":
         names = ["Read", "Glob", "Grep", "LS", "Edit", "Write", "MultiEdit", "Bash", "TodoWrite", "WebSearch", "WebFetch"]
     elif edits == "read":

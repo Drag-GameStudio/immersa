@@ -343,6 +343,14 @@ class WithClaude(Folder):
         self.assertNotIn("bypassPermissions", args)
         self.assertEqual(env["IMMERSA_PROJECT"], p["workDir"])
 
+    def test_the_tools_for_writing_are_really_there(self):
+        # the right alone is not enough: Claude Code offers only the tools named in --tools
+        with mock.patch.object(RN, "probe_flags", lambda exe: {"--tools"}):
+            a = RN.lean_args("change", RC.CHANGE_TOOLS, "claude")
+            self.assertTrue({"Write", "Edit", "Read", "Bash"} <= set(a[a.index("--tools") + 1].split(",")))
+            a = RN.lean_args("read", RC.TOOLS, "claude")
+            self.assertFalse({"Write", "Edit"} & set(a[a.index("--tools") + 1].split(",")))
+
     def test_the_rules_say_how_and_what_not(self):
         t = RC.rules(self.project())
         for w in ("ONLY in changes/", "immersa-re build", "licence check", "CHECK THESE", "Do not add hidden functions", "Never start the program"):
