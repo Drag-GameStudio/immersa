@@ -265,7 +265,39 @@ class Typed(Folder):
         self.assertIn("Client.Send", [f["name"] for u in r["units"] for f in u["functions"]])
         self.assertFalse((self.root / "recovered/a/Newtonsoft.Json").exists())
 
+    def test_a_packed_app_keeps_only_its_own_packages(self):
+        for i in range(6):
+            self.write(f"recovered/a/org/shop/p{i}/A{i}.java", f"package org.shop.p{i};\nclass A{i} {{ }}")
+        self.write("recovered/a/io/ktor/K.java", "package io.ktor;\nclass K { }")
+        self.write("recovered/a/androidx/core/C.java", "package androidx.core;\nclass C { }")
+        r = B.typed_units(self.root, self.root / "recovered/a", "java", B.JAVA_LIB, ("org.shop",))
+        self.assertEqual((len(r["units"]), r["libs"]), (6, {"io.ktor": 1, "AndroidX": 1}))
+        # a manifest that names a package the code does not have is not the measure
+        self.write("recovered/b/net/other/M.java", "package net.other;\nclass M { }")
+        self.assertEqual(len(B.typed_units(self.root, self.root / "recovered/b", "java", B.JAVA_LIB, ("org.shop",))["units"]), 1)
+
+    def test_the_android_manifest(self):
+        words = ["manifest", "package", "org.shop.app", "application", "name", ".App"]
+        for utf8 in (True, False):
+            blob, offs = b"", []
+            for w in words:
+                offs.append(len(blob))
+                blob += (bytes([len(w), len(w)]) + w.encode() + b"\0") if utf8 else struct.pack("<H", len(w)) + w.encode("utf-16-le") + b"\0\0"
+            pool = struct.pack("<HHIIIIII", 1, 28, 28 + 4 * len(words) + len(blob), len(words), 0, 0x100 if utf8 else 0, 28 + 4 * len(words), 0) + struct.pack(f"<{len(words)}I", *offs) + blob
+            tag = lambda n, k, v: struct.pack("<HHIII", 0x102, 16, 56, 1, 0xFFFFFFFF) + struct.pack("<IIHHHHHH", 0xFFFFFFFF, n, 20, 20, 1, 0, 0, 0) + struct.pack("<IIIHBBI", 0xFFFFFFFF, k, v, 8, 0, 3, v)  # noqa: E731
+            data = struct.pack("<HHI", 3, 8, 0) + pool + tag(0, 1, 2) + tag(3, 4, 5)
+            self.assertEqual(U.apk_names(data), ["org.shop.app", "org.shop.app.App"])
+            for cut in range(0, len(data), 7):
+                try:
+                    U.apk_names(data[:cut])
+                except ValueError:
+                    pass
+        with self.assertRaises(ValueError):
+            U.apk_names(b"<manifest package='x'/>")
+
     def test_neither_two_giants_nor_a_hundred_parts(self):
+        giant = Counter({f"org.app.{x}": 30 for x in "abcdef"} | {"io.x": 1, "me.y": 1, "cc.z": 1, "mu.w": 1})
+        self.assertEqual(len({g for n, g in B.group_names(giant).items() if n.startswith("org")}), 6)
         many = Counter({f"App.{a}.{b}": 1 for a in "ABCDEFGHIJKLMNOPQRSTUV" for b in "xyz"} | {"(no namespace)": 5})
         g = B.group_names(many)
         self.assertTrue(4 <= len(set(g.values())) <= 17, set(g.values()))

@@ -61,6 +61,17 @@ def group_names(names: Counter, low: int = 4, high: int = 16) -> dict[str, str]:
     sizes: Counter = Counter()
     for n, c in names.items():
         sizes[best[n]] += c
+    for _ in range(3):  # one part that holds more than half of everything is split once more
+        big, c = sizes.most_common(1)[0]
+        if c * 2 <= sum(sizes.values()) or big.startswith("("):
+            break
+        deep = {n: ".".join(split[n][:big.count(".") + 2]) for n, g in best.items() if g == big}
+        if len(set(deep.values())) < 3:
+            break
+        best.update(deep)
+        sizes = Counter()
+        for n, x in names.items():
+            sizes[best[n]] += x
     keep = {g for g, _ in sizes.most_common(high)}
     return {n: g if g in keep else "Other" for n, g in best.items()}
 
@@ -72,18 +83,22 @@ def read(f: Path, limit: int = 400_000) -> str:
         return ""
 
 
-def typed_units(root: Path, sub: Path, lang: str, lib: re.Pattern, only: str = "") -> dict:
-    """Parts of decompiled C# or Java by namespace. Files outside the program's own namespaces are counted as libraries and deleted, so the Code tab shows the program itself."""
+def typed_units(root: Path, sub: Path, lang: str, lib: re.Pattern, only: tuple = ()) -> dict:
+    """Parts of decompiled C# or Java by namespace. `only`: the first words of the program's own packages, when its manifest names them; everything else is then a library. Files outside the program's own namespaces are counted as libraries and deleted, so the Code tab shows the program itself."""
     ext = ".cs" if lang == "cs" else ".java"
     rx_ns, rx_use = (NS, USING) if lang == "cs" else (PKG, JIMP)
     files, spaces, libs = [], Counter(), Counter()
-    for f in sorted(sub.rglob("*" + ext)):
+    found = sorted(sub.rglob("*" + ext))
+    mine = re.compile("^(" + "|".join(map(re.escape, only)) + r")(\.|$)") if only else None
+    # the manifest may name another package than the code (a renamed or shrunk app): then it cannot be the measure
+    strict = bool(mine) and sum(bool(mine.match(f.relative_to(sub).as_posix().replace("/", "."))) for f in found) >= 5
+    for f in found:
         t = read(f)
         m = rx_ns.search(t)
         ns = m.group(1) if m else ""
         types = [x for x in TYPE.findall(t)]
-        if lib.match(ns) and not (only and ns.startswith(only)):
-            libs[".".join(ns.split(".")[:2])] += 1
+        if not mine.match(ns) if strict else lib.match(ns) and not (mine and mine.match(ns)):
+            libs[_java_lib(ns) if lang == "java" else ".".join(ns.split(".")[:2])] += 1
             f.unlink(missing_ok=True)
             continue
         if not types or re.search(r"AssemblyInfo|GlobalUsings|PrivateImplementationDetails", f.name):
@@ -365,15 +380,24 @@ def _analyze(inv: dict, base: Path, root: Path, work: Path, say, stop, hold, dee
     return facts
 
 
-def _java_app(jar: Path) -> str:
-    """The package of the program's main class, from the manifest."""
+def _java_lib(ns: str) -> str:
+    for start, name in (("androidx", "AndroidX"), ("android", "Android support"), ("kotlin", "Kotlin"), ("com.google.android", "Google Android libraries"), ("java", "Java extensions")):
+        if ns.split(".")[0].startswith(start) or ns.startswith(start + "."):
+            return name
+    return ".".join(ns.split(".")[:2]) or "(no package)"
+
+
+def _java_app(jar: Path) -> tuple:
+    """The first two words of the program's own packages, from its manifest."""
     import zipfile
     try:
         with zipfile.ZipFile(jar) as z:
+            if "AndroidManifest.xml" in z.namelist():
+                return tuple(sorted({".".join(n.split(".")[:2]) for n in U.apk_names(z.read("AndroidManifest.xml")) if n.count(".") >= 1 and not JAVA_LIB.match(n)}))
             m = re.search(r"(?:Start|Main)-Class:\s*([\w.$]+)", z.read("META-INF/MANIFEST.MF").decode("utf-8", "replace"))
-            return ".".join(m.group(1).split(".")[:2]) if m and m.group(1).count(".") >= 2 else ""
-    except (OSError, KeyError, zipfile.BadZipFile):
-        return ""
+            return (".".join(m.group(1).split(".")[:2]),) if m and m.group(1).count(".") >= 2 else ()
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+        return ()
 
 
 def _source_hints(root: Path, h: dict) -> None:

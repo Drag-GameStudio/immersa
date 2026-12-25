@@ -437,3 +437,42 @@ def copy_code(src: Path, out: Path, limit: int = 4000) -> dict:
     except (OSError, ValueError):
         pkg = {}
     return {"files": n, "libs": libs, "package": pkg if isinstance(pkg, dict) else {}}
+
+
+# ---------- Android manifest (binary XML) ----------
+def apk_names(data: bytes) -> list[str]:
+    """[package of the app, its application class] from a compiled AndroidManifest.xml. ValueError when it is not one."""
+    try:
+        if struct.unpack_from("<H", data, 0)[0] != 3:
+            raise ValueError("not a compiled manifest")
+        strings, found, pos = [], {}, struct.unpack_from("<H", data, 2)[0]
+        while pos + 8 <= len(data):
+            kind, _, size = struct.unpack_from("<HHI", data, pos)
+            if size < 8:
+                break
+            if kind == 1 and not strings:
+                n, _, flags, start = struct.unpack_from("<IIII", data, pos + 8)
+                for i in range(min(n, 100_000)):
+                    p = pos + start + struct.unpack_from("<I", data, pos + 28 + 4 * i)[0]
+                    if flags & 0x100:  # UTF-8: length in characters, then in bytes; long ones take two bytes
+                        p += 2 if data[p] & 0x80 else 1
+                        ln = data[p]
+                        ln, p = (((ln & 0x7F) << 8) | data[p + 1], p + 2) if ln & 0x80 else (ln, p + 1)
+                        strings.append(data[p:p + ln].decode("utf-8", "replace"))
+                    else:
+                        ln = struct.unpack_from("<H", data, p)[0]
+                        strings.append("" if ln & 0x8000 else data[p + 2:p + 2 + ln * 2].decode("utf-16-le", "replace"))
+            elif kind == 0x102:
+                tag, at, asize, count = struct.unpack_from("<IHHH", data, pos + 20)
+                if strings[tag] in ("manifest", "application"):
+                    for i in range(count):
+                        _, name, raw = struct.unpack_from("<III", data, pos + 16 + at + i * asize)
+                        if raw < len(strings):
+                            found.setdefault((strings[tag], strings[name]), strings[raw])
+                if strings[tag] == "application":
+                    break
+            pos += size
+    except (struct.error, IndexError) as e:
+        raise ValueError(f"damaged manifest: {e}") from None
+    pkg, cls = found.get(("manifest", "package"), ""), found.get(("application", "name"), "")
+    return [pkg, pkg + cls if cls.startswith(".") else cls]
