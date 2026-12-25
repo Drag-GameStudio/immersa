@@ -50,8 +50,8 @@ class Finding(unittest.TestCase):
             self.assertEqual(DB.docker_exe(), str(exe))
 
     def test_path_wins(self):
-        with mock.patch.object(DB.shutil, "which", return_value="/x/docker"):
-            self.assertEqual(DB.docker_exe(), "/x/docker")
+        with mock.patch.object(DB.shutil, "which", return_value="/x/docker.exe"):
+            self.assertEqual(DB.docker_exe(), "/x/docker.exe")
 
     def test_installed_for_one_user(self):
         tmp = Path(tempfile.mkdtemp())
