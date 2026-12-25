@@ -95,6 +95,7 @@ export function SecretsPanel({ goDeploy }) {
     C.secretsBulk(bulk).then(d => { setData(d); setBulk(''); setShowBulk(false); setChanged(true); toast('Secrets', `${d.added.length} saved`, '#3fb950'); }).catch(e => toast('Error', e.message, '#ff7b72')).finally(() => setBusy(false));
   };
   const rows = data?.secrets || [];
+  const unused = ((C.state.project?.meta?.hygiene || {}).items || []).filter(f => f.kind === 'secret' && rows.some(r => r.name === f.target)).map(f => f.target);
   const needed = rows.filter(r => r.state === 'needed').length;
   return (
     <div className="hs-panel sc-panel">
@@ -102,6 +103,7 @@ export function SecretsPanel({ goDeploy }) {
       {err && <div className="hs-err small">{err}</div>}
       {data?.git?.length > 0 && <div className="sc-warn small"><Ico n="alert" size={13} /> These files with secrets are already inside this project's Git history: <code>{data.git.join(', ')}</code>. Remove them from Git and replace the keys — anything that was pushed before is no longer private.</div>}
       {needed > 0 && <div className="sc-warn soft small">{needed} variable{needed > 1 ? 's are' : ' is'} read by the app but still empty — set {needed > 1 ? 'them' : 'it'} below.</div>}
+      {unused.length > 0 && <div className="muted small">Nothing in the project uses: {unused.join(', ')}. Delete {unused.length === 1 ? 'it' : 'them'} if you no longer need {unused.length === 1 ? 'it' : 'them'}.</div>}
       {changed && (
         <div className="sc-note small">Saved. The running site gets the new values with the next update.
           <button className="mini primary-btn" onClick={goDeploy}>Go to Deploy</button></div>

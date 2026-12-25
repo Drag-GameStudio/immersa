@@ -226,8 +226,8 @@ class ClaudeLookup(unittest.TestCase):
         self.assertEqual(winpath.claude_exe(str(f)), str(f))
 
     def test_found_on_path(self):
-        with mock.patch("shutil.which", return_value="/bin/claude"):
-            self.assertEqual(winpath.claude_exe(), "/bin/claude")
+        with mock.patch("shutil.which", return_value="/bin/claude.exe"):
+            self.assertEqual(winpath.claude_exe(), "/bin/claude.exe")
 
     def test_found_in_a_known_folder_when_path_is_short(self):
         d = tmp()
@@ -249,7 +249,7 @@ class ClaudeLookup(unittest.TestCase):
             self.assertEqual(winpath.claude_exe("no-such-tool"), "no-such-tool")
 
     def test_result_is_cached_until_the_file_disappears(self):
-        f = tmp() / "tool"
+        f = tmp() / "tool.exe"
         f.write_text("x")
         with mock.patch("shutil.which", return_value=str(f)) as w:
             winpath.claude_exe("tool")

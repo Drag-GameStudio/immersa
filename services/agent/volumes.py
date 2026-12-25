@@ -251,7 +251,7 @@ async def guard(p: dict, target: str, projects: list[dict]) -> str:
     f = L["found"][0]
     names = ", ".join(v["key"] + (" (" + v["size"] + ")" if v["size"] else "") for v in f["volumes"])
     return ("STOPPED before the deploy: data of this app was found that belongs to no project - " + names + " in \"" + f["project"] + "\" (" + f["created"][:10] + "). "
-            "If you start now, the app gets a NEW EMPTY database. Open DevOps -> Volumes and choose: \"Use this data\" (the app continues with it) "
+            "If you start now, the app gets a NEW EMPTY database. Open DevOps -> Containers -> Data and choose: \"Use this data\" (the app continues with it) "
             "or \"Start empty\" (keep the old data untouched).")
 
 
@@ -313,7 +313,7 @@ def table(L: dict) -> str:
         out.append(f"{r['name']}  [{r['owner']}]  {r['size'] or '?'}  " + ("in use by " + ", ".join(r["usedBy"]) if r["usedBy"] else "not used"))
     if L["found"]:
         out += ["", "OLD DATA found that belongs to nobody (the app may be running on a new empty database): " +
-                "; ".join(f["project"] for f in L["found"]) + ". Do not delete it. The person decides in DevOps -> Volumes."]
+                "; ".join(f["project"] for f in L["found"]) + ". Do not delete it. The person decides in DevOps -> Containers -> Data."]
     return "\n".join(out)
 
 

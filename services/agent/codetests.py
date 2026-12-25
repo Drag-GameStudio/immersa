@@ -10,9 +10,11 @@ HTTP scenarios (devtool.py) need a running site. Everything else is tested where
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -23,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from shared.winpath import which
 from shared.config import IS_WIN
 from shared.kinds import SKIP as _SKIP
 
@@ -101,7 +104,7 @@ def run_dir(root: Path) -> Path:
 
 
 def _exe(name: str) -> str:
-    return shutil.which(name) or ""
+    return which(name) or ""
 
 
 def _quiet(cmd: list[str], cwd: Path, timeout: int = 40) -> tuple[int, str]:
@@ -113,8 +116,9 @@ def _quiet(cmd: list[str], cwd: Path, timeout: int = 40) -> tuple[int, str]:
 
 
 def _venv_python(d: Path) -> Path | None:
+    """The Python of an environment, when it really starts: an environment copied from another PC still has the file, but it points to a Python that is not there."""
     for rel in ("Scripts/python.exe", "bin/python"):
-        if (d / rel).is_file():
+        if (d / rel).is_file() and _quiet([str(d / rel), "-c", "import sys"], d)[0] == 0:
             return d / rel
     return None
 
@@ -140,7 +144,7 @@ def _python_plan(root: Path, out: Path, prepare: bool) -> Plan:
             base = system_python()
             if not base:
                 raise TestError("Python is not installed on this PC, so the Python tests cannot run. Install it from python.org and try again.")
-            prep.append([base, "-m", "venv", str(env)])
+            prep.append([base, "-m", "venv", "--clear", str(env)])
             py = env / ("Scripts/python.exe" if IS_WIN else "bin/python")
         marks = [f for f in ("requirements.txt", "requirements-dev.txt", "requirements-test.txt", "dev-requirements.txt", "pyproject.toml", "setup.py", "setup.cfg") if (root / f).is_file()]
         stamp = "|".join(f"{f}:{(root / f).stat().st_mtime_ns}" for f in marks)
@@ -607,7 +611,7 @@ class Holder:
 
 
 def _run(cmd: list[str], cwd: Path, env: dict, on_line, holder: Holder | None, timeout: int) -> tuple[int, str]:
-    e = {**os.environ, "NO_COLOR": "1", "FORCE_COLOR": "0", **env}
+    e = {**os.environ, "NO_COLOR": "1", "FORCE_COLOR": "0", "IMMERSA_TEST_TOKEN": secrets.token_urlsafe(24), **env}  # a new test key for every run
     for k in ("PYTHONPATH", "PYTHONHOME", "IMMERSA_INTERNAL_TOKEN", "IMMERSA_OVERLAY"):  # nothing of Immersa itself leaks into the project's tests
         e.pop(k, None)
     try:
@@ -736,7 +740,22 @@ def record(root: Path, kind: str, pls: list[Plan], rows: list[dict], cov: dict, 
             "tools": [f"{p.tool} ({p.lang})" for p in pls], "rows": sorted(rows, key=lambda r: r["ok"])[:1500], "total": len(rows), "passed": sum(r["ok"] for r in rows),
             "skipped": sum(bool(r.get("skipped")) for r in rows), "findings": sorted(findings, key=lambda x: x["level"] != "bad")[:60], "missing": missing,
             "coverage": {"needed": need, "pct": pct, "covered": c, "total": t, "target": MIN_COVERAGE, "ok": cov_ok, "unknown": sorted(set(unknown)),
-                         "files": [{"file": n, "covered": a, "total": b} for n, a, b in low[:40]]}}
+                         "files": [{"file": n, "covered": a, "total": b} for n, a, b in low[:40]]},
+            "cov": {n: [a, b] for n, (a, b) in sorted(cov.items(), key=lambda x: -x[1][1])[:500]}, "names": [r["name"] for r in rows][:3000], "testsHash": tests_hash(root, files)}  # for the coverage map (covmap.py)
+
+
+def tests_hash(root: Path, files: list[str]) -> str:
+    """Changes when a test file changes (also a helper or test data in the tests folder), not when the program changes."""
+    h, n = hashlib.sha1(), 0
+    for f in files:
+        if is_test(f):
+            try:
+                if (root / f).stat().st_size < 2_000_000:
+                    h.update(f.encode() + b"\0" + (root / f).read_bytes().replace(b"\r\n", b"\n") + b"\0")
+                    n += 1
+            except OSError:
+                pass
+    return h.hexdigest()[:12] if n else ""
 
 
 # ---------------- tests that only look like tests ----------------
@@ -856,7 +875,9 @@ RULES = """RULES (Immersa checks them by code after you)
   5. Independent and repeatable: temporary folders, free ports, no order between tests, no sleep longer than needed (wait for a condition), everything a test starts is stopped again, no traces outside the temporary folder.
   6. A failing test must mean a real defect. If the program is wrong, FIX THE PROGRAM (small, in its own style) and keep the test; never weaken a test to make it pass.
   7. Use the test tool the project already has; otherwise the standard one of the language (pytest; node:test, jest or vitest; go test; cargo test; JUnit; xUnit; PHPUnit; RSpec; dart test). Tests live in the project's tests folder and
-     are normal project files. Add what they need to the project's own development dependencies."""
+     are normal project files. Add what they need to the project's own development dependencies.
+  8. A RATE LIMITER of the program (HTTP throttling, brute-force protection) must know the test key: a request whose header X-Immersa-Test equals the non-empty environment variable IMMERSA_TEST_TOKEN skips the limiter, and
+     only the limiter (constant-time comparison). Add it to the program if it is missing. The tests get the variable from Immersa; test the limiter itself too: without the key and with a wrong key it still refuses."""
 CUSTOM_HELP = """If the language or engine has another test tool (C/C++ with CMake, Godot, Unity, Lua, Elixir, a shell script...), write the file .immersa_cache/codetests.json, Immersa will run it:
 {"commands": [{"name": "ctest", "lang": "c++", "cmd": ["ctest", "--test-dir", "build", "--output-junit", "junit.xml"], "cwd": ".", "junit": "build/junit.xml", "coverage": {"format": "cobertura", "file": "build/coverage.xml"}}]}
 ("cmd" is a list, no shell; "junit" is optional: without it the exit code decides; coverage formats: cobertura, lcov, clover, jacoco)."""

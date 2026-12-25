@@ -27,7 +27,7 @@ Immersa keeps the speed of vibe coding and adds understanding and control:
 - **Every step is a version.** Each project is a Git repository with automatic commits, history, diffs and one-click restore.
 - **The architecture follows the code.** Every saved version is compared with the previous one, and what changed in the code (technologies, endpoints, files, functions, known risks) changes in the architecture, in the same commit. Commits made in an IDE, pulls and branch switches are followed too. It is plain code: no AI, no tokens, and your own texts, cards and positions stay. The switch and *Sync now* are in Code → Versions.
 - **Understand anyone's code fast.** Import an existing folder (read-only if you like): Immersa maps its services, links and logic.
-- **No leftovers, ever.** After each task a script looks for rudiments and an AI pass reviews them; you clean up with one click.
+- **No leftovers, ever.** After each task a script looks for rudiments, an AI pass reviews them, and the real ones go to a trash you can restore from.
 
 ## Features
 
@@ -36,14 +36,18 @@ The work is split into four "worlds" that follow the workflow:
 1. **Architecture.** Components and connections, three setups (small / medium / large) with a load simulation, request map, risks.
 2. **Logic.** Every component broken into modules, functions and step-by-step algorithms.
 3. **Code.** The file tree, imports, routes and API calls. Claude writes the code after you approve a plan.
-4. **DevOps.** Pricing for three tiers and one-click deploy, with these tabs:
+4. **DevOps.** Pricing for three tiers and one-click deploy, with four tabs:
    - **Deploy.** Build and run in Docker on this PC, or on your own Linux server added by IP and login. Live links to the frontend and backend.
    - **Secrets.** API keys are kept only on this PC. Claude sees just their names, and Git refuses any commit that contains a secret value.
-   - **Domain.** Automatic HTTPS address (`<project>.<ip>.sslip.io`) through a shared Caddy, or your own domain.
-   - **Containers.** State, logs, restart.
-   - **Load test.**
-   - **Memory.** A per-project memory file with decisions, accounts and deploy facts, so the agents never lose context.
-   - **Tidy.** Leftover finder (see below).
+     The domain is here too: an automatic HTTPS address (`<project>.<ip>.sslip.io`) through a shared Caddy, or your own.
+   - **Containers.** State, logs, restart, and the data of the app (database and files).
+   - **Tests.** Scenarios against the running app, the coverage map, and the load test.
+
+   The rest works by itself: leftovers are tidied up after every task (see below), and the project memory with decisions, accounts and deploy facts is written during the work (open it in Settings).
+
+**Coverage map.** Every time the tests change, the Tests tab and the chat show the coverage before and after: what is newly covered, what was covered before, what was lost and what has no test yet.
+
+**Rate limits.** When the server limits requests, Claude adds a secret test key to the limiter before he writes the tests. Without the key everybody is limited as before, and the key never opens the sign-in.
 
 Voice input uses Gemini speech-to-text (optional, free key).
 
@@ -83,7 +87,7 @@ Voice input uses Gemini speech-to-text (optional, free key).
   2. After each task, a script finds leftovers: temp and backup files, empty folders, unused secrets, Dockerfiles of removed services, and old settings.
   3. A short AI review marks each finding as a real leftover or as kept on purpose.
 
-  Immersa's own leftovers are removed automatically. Nothing in your project is removed without your click.
+  Immersa's own leftovers are removed. Real leftovers in your project are moved to `.immersa_cache/trash` and kept there for 30 days; the chat says what was moved and has a **Restore** button. Saved secrets are never removed: the Secrets tab only says that nothing uses them.
 
 ## Install
 
@@ -196,7 +200,7 @@ start.bat/.ps1       starter
 services/
   gateway/           network entry, PIN, UI, API proxy, event stream
   projects/          projects, chats, settings (SQLite), code map
-  agent/             Claude Code runner, prompts, planning, DevOps, deploy, hygiene, memory
+  agent/             Claude Code runner, prompts, planning, DevOps, deploy, tests and coverage, hygiene, memory
   vcs/               Git versions
   speech/            speech ↔ text
 shared/              config and helpers used by all services

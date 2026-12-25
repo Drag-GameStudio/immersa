@@ -220,6 +220,15 @@ class Plans(unittest.TestCase):
         self.assertIn(str(d / "requirements.txt"), p.prepare[1])
         self.assertIn("testrun", p.cmd[0])  # nothing is installed into the user's own Python
 
+    def test_an_environment_from_another_pc_is_not_used(self):
+        d = mk({"a.py": "", "tests/test_a.py": ""})
+        for rel in ("Scripts/python.exe", "bin/python"):
+            for v in (".venv", ".immersa_cache/testrun/env"):
+                (d / v / rel).parent.mkdir(parents=True, exist_ok=True)
+                (d / v / rel).write_text("No Python at 'C:/Users/old/python.exe'", encoding="utf-8")
+        self.assertIsNone(CT._venv_python(d / ".venv"))
+        self.assertIn("--clear", CT.plans(d)[0].prepare[0])  # a new private one is made, the project's own folder is not touched
+
     def test_inside_the_exe_immersa_never_starts_itself_as_python(self):
         with mock.patch.object(sys, "frozen", True, create=True), mock.patch.object(CT, "_exe", lambda n: "C:/WindowsApps/python3.exe" if n == "python3" else ""):
             self.assertEqual(CT.system_python(), "")
@@ -333,7 +342,7 @@ class Kinds(unittest.TestCase):
             txt = P.implement_prompt(p, {"plan": "x"}, "spec")
             self.assertIn(CT.HOW[k], txt)
             self.assertIn("80%", txt)
-            self.assertNotIn("X-Immersa-Test", txt)  # the switch of the web tests makes no sense here
+            self.assertNotIn("TEST SUPPORT (required", txt)  # the long rules of the web tests (compose, accounts) make no sense here
             self.assertNotIn("run in containers", txt)
         web = P.implement_prompt({"kind": "web", "board": {"cards": []}, "title": "T", "workDir": "/x", "id": "1", "meta": {}}, {"plan": "x"}, "spec")
         self.assertIn("X-Immersa-Test", web)
@@ -372,6 +381,9 @@ class Rounds(unittest.TestCase):
         async def msg(pid, role, text, *a, **k):
             said.append(text)
 
+        async def proj(pid, chat=0):
+            return {**p, "meta": {**p["meta"], **saved}}
+
         async def meta(pid, key, v):
             saved[key] = v
 
@@ -379,7 +391,7 @@ class Rounds(unittest.TestCase):
             calls.append(prompt)
             edits[min(len(calls), len(edits)) - 1](d)
             return "written"
-        with mock.patch.multiple(A, activity=none, commit=none, message=msg, set_meta=meta, run_claude=claude, publish=none), mock.patch.object(CT, "_venv_python", lambda x: Path(sys.executable)):
+        with mock.patch.multiple(A, project=proj, activity=none, commit=none, message=msg, set_meta=meta, run_claude=claude, publish=none), mock.patch.object(CT, "_venv_python", lambda x: Path(sys.executable)):
             asyncio.run(A.codetests_write(A.Run("p", "codetests_write", "t"), p))
         return said, calls, saved["codeTests"]
 

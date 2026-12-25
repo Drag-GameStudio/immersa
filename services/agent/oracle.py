@@ -19,6 +19,7 @@ import threading
 import time
 from pathlib import Path
 
+from shared.winpath import which
 from shared.config import DATA, IS_WIN
 
 from .hosting import NOWIN, project_name, sh
@@ -110,7 +111,7 @@ HOME = Path.home()
 
 # ---------------- SSH ----------------
 def ssh_base() -> list[str]:
-    exe = shutil.which("ssh")
+    exe = which("ssh")
     if not exe:
         raise OracleError("ssh not found. On Windows: Settings → System → Optional features → “OpenSSH Client”.")
     s = state()
@@ -334,10 +335,17 @@ async def upload(run, root: Path, pid: str) -> None:
         raise OracleError("Could not upload files to the VM:\n" + out[-400:])
 
 
+def replace_script(d: str) -> str:
+    """Unpacks stdin next to the folder, then swaps. The version before stays in ~/apps-previous: a broken upload or an emptied project on the PC cannot destroy the last copy."""
+    new, old = f"{d}.new", f"{home()}/apps-previous/{d.rsplit('/', 1)[-1]}"
+    return (f"set -e; rm -rf {new}; mkdir -p {new} {home()}/apps-previous; tar xzf - -C {new}; "
+            f"if [ -d {d} ]; then rm -rf {old} 2>/dev/null || sudo -n rm -rf {old}; mv {d} {old}; fi; mv {new} {d}")
+
+
 async def _pipe(run, tgz: Path, d: str) -> tuple[int, str]:
     def go():
         with open(tgz, "rb") as f:
-            proc = subprocess.Popen([*ssh_base(), f"{user()}@{state()['ip']}", f"rm -rf {d} && mkdir -p {d} && tar xzf - -C {d}"],
+            proc = subprocess.Popen([*ssh_base(), f"{user()}@{state()['ip']}", replace_script(d)],
                                     stdin=f, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=NOWIN)
             if run is not None:
                 run.proc = proc
@@ -421,7 +429,7 @@ async def cleanup(pid: str, mode: str) -> str:
                   f"nets=$(sudo docker network ls -q {sel}); [ -z \"$nets\" ] || sudo docker network rm $nets 2>&1"]
     steps += [f"rm -f {home()}/vrsb-edge/sites/{pid}.caddy", f"{_RELOAD} >/dev/null 2>&1"]
     if delete:
-        steps.append(f"sudo rm -rf {d} 2>&1")
+        steps.append(f"sudo rm -rf {d} {home()}/apps-previous/{pid} 2>&1")
     steps += ["sudo docker image prune -f 2>&1", "sudo docker builder prune -f 2>&1", "df -h / | tail -1",
               f"echo __LEFT__ c=$(sudo docker ps -aq {sel} | wc -l) v=$(sudo docker volume ls -q {sel} | wc -l) "
               f"d=$([ -d {d} ] && echo 1 || echo 0)"]

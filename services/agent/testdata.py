@@ -4,7 +4,7 @@ Tests create accounts / profiles / rows with unique names ("Immersa B {{rand}}",
 but an app may have no DELETE endpoint, a test may stop half way or a cleanup may fail — and then fake users show up in the real app. So after the run Immersa
 looks for rows that carry the project's OWN test markers (every template of tests.json that contains {{rand}}) in the Postgres database of the stack and deletes them,
 with the rows that depend on them (foreign keys). Real data is never matched: a pattern needs {{rand}} and at least 5 literal characters.
-Postgres only; other databases are reported as "not checked"."""
+Postgres only. A project without Postgres is "not checked" (na), which is not a failure; a Postgres that does not answer is one."""
 from __future__ import annotations
 
 import base64
@@ -72,11 +72,14 @@ async def sweep(exec_fn, services: list[str], suite: dict) -> dict:
     """-> {"checked": bool, "removed": int, "tables": [..], "note": str}. exec_fn(service, shell command) -> (code, output)."""
     pats = patterns(suite)
     if not pats:
-        return {"checked": False, "removed": 0, "tables": [], "note": "the tests have no unique markers ({{rand}}) to look for"}
+        return {"checked": False, "removed": 0, "tables": [], "na": True, "note": "Not checked: the tests have no unique markers ({{rand}}) to look for."}
     cands = [s for s in services if re.search(r"db|postgres|pg|sql|database", s, re.I)] or services
     for svc in cands[:6]:
         code, out = await exec_fn(svc, f"command -v psql >/dev/null 2>&1 && {_psql('select 1')}")
         if code != 0 or out.strip() != "1":
+            _, has = await exec_fn(svc, "command -v psql >/dev/null 2>&1 && test -n \"$POSTGRES_USER$POSTGRES_PASSWORD$POSTGRES_DB$PGDATA\" && echo has-postgres")
+            if has.strip() == "has-postgres":  # it is there and does not answer: that is a real problem, not "no database"
+                return {"checked": False, "removed": 0, "tables": [], "note": f"the Postgres of the service “{svc}” did not answer: " + (out.strip()[-160:] or "no message")}
             continue
         _, cols = await exec_fn(svc, _psql("select table_name||'.'||column_name from information_schema.columns where table_schema='public' "
                                            "and data_type in ('text','character varying','citext','character') order by 1"))
@@ -109,4 +112,4 @@ async def sweep(exec_fn, services: list[str], suite: dict) -> dict:
             return {"checked": True, "removed": 0, "tables": sorted({t for t, _ in hits}), "note": "could not delete (rolled back): " + out.strip()[-200:]}
         n = sum(int(x) for x in re.findall(r"DELETE (\d+)", out))
         return {"checked": True, "removed": n, "tables": sorted({t for t, _ in hits}), "note": ""}
-    return {"checked": False, "removed": 0, "tables": [], "note": "no Postgres database found in the stack — nothing was checked"}
+    return {"checked": False, "removed": 0, "tables": [], "na": True, "note": "Not checked: this project has no Postgres database in Docker, and Immersa can look for leftovers only there. The tests' own clean-up steps did run."}

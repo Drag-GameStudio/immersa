@@ -1,7 +1,7 @@
 name: ci
 on:
   push:
-    branches: [main, nativeUI, exe, GlobalUsage]
+    branches: [main, nativeUI, exe, GlobalUsage, 'feature/**', 'fix/**']
   pull_request:
     branches: [main]
 permissions:
@@ -34,6 +34,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
       - name: Parse every PowerShell script (install, uninstall, start, setup, build)
         shell: pwsh
         run: |
@@ -43,6 +45,21 @@ jobs:
             if ($err) { $bad++; $err | ForEach-Object { Write-Host "$f : $($_.Message) (line $($_.Extent.StartLineNumber))" } } else { Write-Host "ok  $f" }
           }
           if ($bad) { exit 1 }
+
+      - name: A .venv copied from another PC is detected and rebuilt (the functions and commands of install.ps1)
+        shell: powershell
+        run: |
+          function Say($t, $c) { Write-Host $t }
+          $src = Get-Content install.ps1 -Raw
+          $m = [regex]::Match($src, '(?m)^function Test-Venv .*$'); if (-not $m.Success) { throw 'Test-Venv not found' }
+          Invoke-Expression $m.Value
+          python -m venv .venv
+          if (-not (Test-Venv)) { throw 'a good environment was refused' }
+          (Get-Content .venv\pyvenv.cfg) -replace '^(home|executable|command) = .*', '$1 = C:\Users\nobody\Python312' | Set-Content .venv\pyvenv.cfg
+          if (Test-Venv) { throw 'a broken environment was accepted' }
+          python -m venv --clear .venv
+          if (-not (Test-Venv)) { throw 'the environment was not rebuilt' }
+          exit 0
 
   ui-build:
     runs-on: ubuntu-latest

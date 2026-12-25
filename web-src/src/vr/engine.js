@@ -1004,9 +1004,9 @@ async function renderImport(path) {
 // =====================================================================
 
 // ---- Section menus. Every world has its own pop-up menu with the actions of that section only.
-// DevOps has the same sections and functions as the PC: Deploy, Secrets, Domain, Containers, Load test, Memory, Tidy (+ Servers, Optimize).
-const DV_TABS = [['deploy', 'Deploy'], ['secrets', 'Secrets'], ['domain', 'Domain'], ['monitor', 'Containers'], ['load', 'Tests'], ['memory', 'Memory'], ['tidy', 'Tidy']];
-const dv = { tab: localStorage.getItem('vrsb-vr-dvtab') || 'deploy', d: {}, busy: '', err: '', sel: '', svc: '', log: null, ask: '', shown: '', preset: 'light', picks: new Set([0]), mode: '', at: {}, sid: '', scan: null, scanErr: '', vs: null, job: null };
+// DevOps has the same sections and functions as the PC: Deploy, Secrets, Domain, Containers, Tests (+ Servers, Optimize); leftovers and the memory need no section, they work by themselves.
+const DV_TABS = [['deploy', 'Deploy'], ['secrets', 'Secrets'], ['domain', 'Domain'], ['monitor', 'Containers'], ['load', 'Tests']];
+const dv = { tab: (t => (/^(deploy|secrets|domain|monitor|load|servers|opt)$/.test(t) ? t : 'deploy'))(localStorage.getItem('vrsb-vr-dvtab')), d: {}, busy: '', err: '', sel: '', svc: '', log: null, ask: '', shown: '', preset: 'light', picks: new Set([0]), mode: '', at: {}, sid: '', scan: null, scanErr: '', vs: null, job: null };
 const okc = '#3fb950', warnc = '#e3b341', badc = '#ff7b72', mutc = '#8b949e';
 const gbv = b => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.round(b / 1e6) + ' MB');
 const mbv = mb => (mb / 1024).toFixed(1) + ' GB';
@@ -1033,9 +1033,7 @@ async function dvFetch(tab = dv.tab) {
     } else if (tab === 'load') {
       const [load, arch] = await Promise.all([safe(C.loadStatus()), D.endpoints ? D.arch : safe(C.deployArch(0))]);
       D.load = load && load.state !== 'idle' ? load : null; if (arch) { D.arch = arch; D.endpoints = arch.endpoints || []; }
-    } else if (tab === 'memory') D.mem = await C.memoryGet();
-    else if (tab === 'tidy') D.hyg = await C.hygieneGet();
-    else if (tab === 'servers') D.hosts = (await C.hosts()).hosts || [];
+    } else if (tab === 'servers') D.hosts = (await C.hosts()).hosts || [];
     else if (tab === 'opt') { D.hosts = (await C.hosts()).hosts || []; if (dv.sid) dv.job = await safe(C.optJob(dv.sid)); }
     dv.err = '';
   } catch (e) { dv.err = e.message; }
@@ -1110,7 +1108,7 @@ function dvBlocks() {
     if (!d.ip) T('Make a server active and deploy the app first — the address is attached to the app on the server.', { size: 18, color: warnc });
     for (const pr of d.providers) B.push({ t: 'item', title: (mode === pr.id ? '◉ ' : '○ ') + pr.title, sub: pr.text, badge: pr.free ? 'free' : '', badgeColor: okc, click: 'dv:dom:mode:' + pr.id, active: mode === pr.id, titleSize: 22, subSize: 17, mb: 5 });
     const needTyping = mode === 'own' || mode === 'duckdns', name = d.current.name || d.suggest || '';
-    if (needTyping) T('This option needs a name or token typed in — do it once on the PC (DevOps → Domain).', { size: 18, color: warnc });
+    if (needTyping) T('This option needs a name or token typed in — do it once on the PC (DevOps → Deploy → Domain).', { size: 18, color: warnc });
     else T(`Address: https://${name || 'myapp'}.${(d.ip || 'IP').replace(/\./g, '-')}.${d.providers.find(x => x.id === mode)?.suffix || ''}`, { size: 18, mono: true, color: '#93a4b8' });
     B.push({ t: 'btns', size: 21, items: [{ id: 'dv:dom:apply', label: dv.busy === 'dom' ? 'Switching…' : 'Use this address', active: true, disabled: needTyping || !d.ip || !name || !!dv.busy }, ...(d.current.host ? [{ id: 'dv:dom:reset', label: 'Back to default', disabled: !!dv.busy }] : [])] });
     T('HTTPS is set up automatically (a free certificate). The old address stops working.', { size: 17, color: '#6e7f99' });
@@ -1145,6 +1143,7 @@ function dvBlocks() {
     const r = D.load, running = r?.state === 'running', eps = (D.endpoints || []).slice(0, 8);
     { const sd = p.meta?.deploy || {}, su = sd.suite || {}, ls = sd.lastSuite;
       T(su.count ? `Saved tests: ${su.count} · this PC: ${suiteSx(sd.suiteRuns?.local)} · server: ${suiteSx(sd.suiteRuns?.public)}` + (su.coverage ? ` · endpoints ${su.coverage.covered}/${su.coverage.total}` : '') : 'No saved tests yet — Claude writes them once, then one button runs them.', { size: 18, color: ls ? (ls.ok ? okc : badc) : '#93a4b8' });
+      if (su.update) T(`Coverage ${su.update.before}% → ${su.update.after}% · newly covered ${su.update.counts.new}${su.update.counts.lost ? ` · lost ${su.update.counts.lost}` : ''} · no test yet ${su.update.counts.open}`, { size: 18, color: su.update.after >= su.update.target ? okc : warnc });
       B.push({ t: 'btns', size: 21, items: [{ id: 'dv:tests:run', label: 'Run tests', disabled: !su.count || !!busy }, { id: 'tests:write', label: su.count ? 'Rewrite (AI)' : 'Write tests (AI)', disabled: !!busy }] });
       (ls?.rows || []).filter(x => !x.ok).slice(0, 4).forEach(x => T('✗ ' + x.name + ': ' + String(x.detail).split('\n')[0].slice(0, 90), { size: 16, color: badc })); }
     T('Many requests from this PC to the app’s public address — speed, errors and server load.', { size: 18, color: '#93a4b8' });
@@ -1162,25 +1161,6 @@ function dvBlocks() {
       const errs = Object.entries(r.errors || {}).sort((a, b) => b[1] - a[1]).slice(0, 4); if (errs.length) T('Errors: ' + errs.map(([k, v]) => `${k}×${v}`).join('  '), { size: 17, mono: true, color: badc });
       if (!running && r.total > 0) T(r.errPct >= 20 ? 'Many requests failed — the site is overloaded or a request is wrong.' : r.errPct >= 1 ? 'Some requests failed — look at the error types.' : r.lat?.p95 > 1500 ? 'It works, but the slowest requests are slow.' : 'Looks healthy at this load.', { size: 19, bold: true, color: r.errPct >= 1 ? warnc : okc });
     }
-  } else if (t === 'memory') {
-    const m = D.mem; if (!m) { T('Loading…', { color: mutc }); return B; }
-    T('Claude reads this file at the start of every task, so decisions are not forgotten between chats. Say “запомни …” (or “remember …”) to add a line.', { size: 18, color: '#93a4b8' });
-    B.push({ t: 'btns', size: 22, items: [{ id: 'rec', label: C.recording() ? 'Send' : 'Talk', danger: C.recording() }, { id: 'dv:mem:reload', label: 'Reload' }] });
-    T(m.text || '(empty)', { size: 17, mono: true, bg: '#0b0f17', color: '#c9d1d9' });
-    T(m.path || '', { size: 15, color: '#6e7f99', mono: true });
-  } else if (t === 'tidy') {
-    const h = D.hyg; if (!h) { T('Loading…', { color: mutc }); return B; }
-    const items = h.items || [], v = h.verdicts || {}, sure = items.filter(f => (v[f.id] || {}).verdict === 'remove');
-    T(h.at ? 'checked ' + new Date(h.at * 1000).toLocaleString() : 'not checked yet', { size: 17, color: mutc });
-    T('Leftovers after tasks (temp and backup files, empty folders, unused secrets). Nothing is removed without your tap.', { size: 18, color: '#93a4b8' });
-    if ((h.removed || []).length) T('Removed automatically: ' + h.removed.join('; '), { size: 16, color: mutc });
-    if (!items.length) T('Nothing left over ✓', { bold: true, color: okc });
-    for (const f of items) {
-      const a = v[f.id];
-      B.push({ t: 'item', title: f.title, sub: f.detail + (a ? `\nAI: ${a.verdict === 'remove' ? 'looks like a leftover' : 'probably kept on purpose'} — ${a.why}` : ''), stripe: a?.verdict === 'remove' ? warnc : undefined, click: 'dv:ty:' + f.id, active: dv.sel === f.id, titleSize: 21, subSize: 16, mb: 4 });
-      if (dv.sel === f.id) B.push({ t: 'btns', size: 19, items: [{ id: 'dv:ty:keep', label: 'Keep', disabled: !!dv.busy }, { id: 'dv:ty:fix', label: 'Remove', disabled: !!dv.busy }] });
-    }
-    B.push({ t: 'btns', size: 21, items: [...(sure.length ? [{ id: 'dv:ty:all', label: `Remove all AI marked (${sure.length})`, disabled: !!dv.busy }] : []), { id: 'dv:ty:scan', label: dv.busy === 'scan' ? 'Checking…' : 'Check now', active: true, disabled: !!dv.busy }] });
   } else if (t === 'servers') {
     const hs = D.hosts; if (!hs) { T('Loading servers…', { color: mutc }); return B; }
     B.push({ t: 'btns', size: 21, items: [{ id: 'dv:tab:opt', label: 'Optimize a server' }, { id: 'dv:srv:reload', label: 'Refresh' }] });
@@ -1272,13 +1252,6 @@ async function dvHandle(id) {
     const targets = [...dv.picks].sort((x, y) => x - y).map(i => i === 0 ? { method: 'GET', path: '/' } : eps[i - 1] && { method: eps[i - 1].method, path: eps[i - 1].path }).filter(Boolean);
     return dvRun('lt', async () => { D.load = await C.loadStart({ targets, headers: {}, users: P.users, duration: P.duration, ramp: P.ramp, rps: 0, timeout: 10, stopErr: 50 }); });
   }
-  if (a === 'mem:reload') return dvFetch('memory');
-  // tidy
-  if (a === 'ty:scan') return dvRun('scan', async () => { D.hyg = await C.hygieneScan(); });
-  if (a === 'ty:keep') return dvRun('ty', async () => { D.hyg = await C.hygieneKeep([dv.sel]); dv.sel = ''; });
-  if (a === 'ty:fix') return dvRun('ty', async () => { D.hyg = await C.hygieneFix([dv.sel]); dv.sel = ''; });
-  if (a === 'ty:all') return dvRun('ty', async () => { const v = D.hyg.verdicts || {}; D.hyg = await C.hygieneFix((D.hyg.items || []).filter(f => (v[f.id] || {}).verdict === 'remove').map(f => f.id)); });
-  if (a.startsWith('ty:')) { const n = a.slice(3); dv.sel = dv.sel === n ? '' : n; return renderDvMenu(); }
   // servers and optimize
   if (a === 'srv:reload') return dvFetch('servers');
   if (a.startsWith('srv:sel:')) { const n = a.slice(8); dv.sel = dv.sel === n ? '' : n; return renderDvMenu(); }
@@ -1408,18 +1381,6 @@ function dvScene() {
       P('llat', 5, a3, 3, 2.1, { label: 'Response time', title: rs.lat ? `p95 ${ms(rs.lat.p95)}` : '', titleSize: 36, sub: rs.lat ? `typical ${ms(rs.lat.p50)} · slowest 1% ${ms(rs.lat.p99)}` : '', chart: ser.length > 1 ? { series: ser.map(x => x.p95 || 0), series2: ser.map(x => x.avg || 0), color: '#cc8420', color2: '#4c9aff', names: ['p95', 'avg'], unit: ' ms' } : null, color: rs.lat?.p95 > 1500 ? C0.amber : C0.green });
       if (!running && rs.total > 0) P('lv', 0, band(0.7), 8, 0.7, { label: 'Verdict', title: rs.errPct >= 20 ? 'Many requests failed: overloaded, or a request is wrong' : rs.errPct >= 1 ? 'Some requests failed: look at the error types' : rs.lat?.p95 > 1500 ? 'Works, but the slowest requests are slow' : 'Looks healthy at this load', titleSize: 32, color: rs.errPct >= 1 ? C0.amber : C0.green });
     }
-  } else if (t === 'memory') {
-    const m = D.mem; if (!m) return loading('ld');
-    bar([{ key: 'mt', title: C.recording() ? 'Send' : 'Say a line to remember', role: C.recording() ? 'danger' : 'primary', click: 'rec', w: 3.4 }, { key: 'mrl', title: 'Reload file', role: 'neutral', click: 'dv:mem:reload', w: 2.2 }]);
-    P('mtext', 0, band(3.6), 8, 3.6, { label: 'Project memory · ' + (m.path || ''), text: m.text || '(empty)', mono: true, textSize: 23, color: C0.violet });
-  } else if (t === 'tidy') {
-    const h = D.hyg; if (!h) return loading('ld');
-    const items = h.items || [], v = h.verdicts || {}, sure = items.filter(f => (v[f.id] || {}).verdict === 'remove');
-    P('thead', 0, band(0.95), 8, 0.95, { label: 'Tidy', title: items.length ? `${items.length} leftover${items.length > 1 ? 's' : ''}` : 'Nothing left over', text: h.at ? 'checked ' + new Date(h.at * 1000).toLocaleString() : 'not checked yet', color: items.length ? C0.amber : C0.green });
-    bar([{ key: 'ts', title: dv.busy === 'scan' ? 'Checking…' : 'Check now', role: 'primary', click: 'dv:ty:scan', w: 2.2, disabled: !!dv.busy }, ...(sure.length ? [{ key: 'ta', title: `Remove all AI marked (${sure.length})`, role: 'danger', click: 'dv:ty:all', w: 3.6, disabled: !!dv.busy }] : [])]);
-    const shown = items.slice(0, 8), a = band(Math.ceil(shown.length / 4) * 1.2 - 0.1 || 0.1);
-    shown.forEach((f, i) => { const x = v[f.id]; P('ty:' + f.id, (i % 4) * 2, a + Math.floor(i / 4) * 1.2, 1.9, 1.1, { label: x ? (x.verdict === 'remove' ? 'looks like a leftover' : 'maybe on purpose') : 'leftover', title: f.title, titleSize: 26, sub: f.detail, color: x?.verdict === 'remove' ? C0.amber : C0.grey, active: dv.sel === f.id, click: 'dv:ty:' + f.id }); });
-    if (dv.sel) bar([{ key: 'tk', title: 'Keep it', role: 'ok', click: 'dv:ty:keep', w: 2, disabled: !!dv.busy }, { key: 'tf', title: 'Remove it', role: 'danger', click: 'dv:ty:fix', w: 2, disabled: !!dv.busy }]);
   } else if (t === 'servers') {
     const hs = D.hosts; if (!hs) return loading('ld');
     bar([{ key: 'so', title: 'Optimize a server', role: 'primary', click: 'dv:tab:opt', w: 2.8 }, { key: 'sr', title: 'Refresh', role: 'neutral', click: 'dv:srv:reload', w: 1.7 }]);

@@ -22,6 +22,7 @@ from pathlib import Path
 
 import httpx
 
+from shared.winpath import which
 from shared import dockerboot as DB
 from shared.config import DATA, IS_WIN
 
@@ -266,7 +267,7 @@ async def wait_http(url: str, timeout: float = 180, stopped=lambda: False) -> in
 
 # ---------------- публичная ссылка ----------------
 async def ensure_cloudflared(say) -> str:
-    exe = shutil.which("cloudflared")
+    exe = which("cloudflared")
     if exe:
         return exe
     BIN.mkdir(parents=True, exist_ok=True)

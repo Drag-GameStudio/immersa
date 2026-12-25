@@ -5,6 +5,7 @@ import * as C from '../core.js';
 import { Ico } from './icons.jsx';
 import { useCoreEvents } from '../hooks.js';
 import { useUi } from './ui.jsx';
+import { CoverageMap } from './CoverageMap.jsx';
 
 const { state } = C;
 const OK = '#3fb950', BAD = '#ff7b72', WARN = '#d29922';
@@ -13,13 +14,13 @@ function Row({ r }) {
   const [open, setOpen] = useState(false);
   return (
     <div style={{ borderTop: '1px solid var(--line, #30363d)', padding: '6px 12px' }}>
-      <button className="ghost" style={{ display: 'flex', width: '100%', gap: 8, textAlign: 'left', alignItems: 'baseline' }} aria-expanded={open} disabled={!r.detail} onClick={() => setOpen(o => !o)}>
+      <button className="ghost" style={{ display: 'flex', width: '100%', gap: 8, textAlign: 'left', alignItems: 'baseline' }} aria-expanded={open} aria-disabled={!r.detail} onClick={() => setOpen(o => !o)}>
         <b style={{ width: 16, color: r.ok ? OK : BAD }}>{r.ok ? '✓' : '✗'}</b>
         <span style={{ flex: 1, overflowWrap: 'anywhere' }}>{r.name}</span>
         <span className="muted small">{r.skipped ? 'switched off' : r.ms ? `${r.ms} ms` : ''}</span>
       </button>
       {!r.ok && !open && r.detail && <div className="small" style={{ margin: '2px 0 0 24px', color: BAD }}>{r.detail.split('\n')[0].slice(0, 200)}</div>}
-      {open && <pre className="muted small" style={{ whiteSpace: 'pre-wrap', margin: '4px 0 0 24px' }}>{r.detail}</pre>}
+      {open && r.detail && <pre className="muted small" style={{ whiteSpace: 'pre-wrap', margin: '4px 0 0 24px' }}>{r.detail}</pre>}
     </div>
   );
 }
@@ -71,12 +72,14 @@ export function CodeTestsView() {
         {t?.missing?.length > 0 && <div className="small" style={{ marginTop: 6, color: BAD }}>No tests at all for the code in: {t.missing.join(', ')}</div>}
       </div>
 
+      {t?.total > 0 && <CoverageMap up={t.update} />}
+
       {find.length > 0 && <details className="sv-card" style={{ padding: 10, margin: '10px 0' }} open={find.some(x => x.level === 'bad')}>
         <summary><b>Tests that prove too little</b> <span className="muted small">{find.length}</span></summary>
         {find.map((x, i) => <div key={i} className="small" style={{ marginTop: 3 }}><b style={{ color: x.level === 'bad' ? BAD : WARN }}>{x.level === 'bad' ? '✗' : '~'}</b> <code>{x.test}</code> <span className="muted">{x.text}</span></div>)}
       </details>}
 
-      {cov?.files?.length > 0 && <details className="sv-card" style={{ padding: 10, margin: '10px 0' }}>
+      {!t.update && cov?.files?.length > 0 && <details className="sv-card" style={{ padding: 10, margin: '10px 0' }}>
         <summary><b>Least covered files</b></summary>
         {cov.files.map(f => <div key={f.file} className="row small" style={{ gap: 8, marginTop: 3 }}><code style={{ flex: 1, overflowWrap: 'anywhere' }}>{f.file}</code><span className="muted">{f.covered} of {f.total} lines</span></div>)}
       </details>}

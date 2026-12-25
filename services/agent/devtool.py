@@ -143,7 +143,7 @@ class Local(Target):
             return None, (time.time() - t0) * 1000, f"{e.__class__.__name__}: {e}"
 
     async def stats(self):
-        code, out = await H.sh(None, ["docker", "stats", "--no-stream", "--format", "{{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}"], self.w,
+        code, out = await H.sh(None, [H.docker_exe() or "docker", "stats", "--no-stream", "--format", "{{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}"], self.w,
                                timeout=60)
         return "\n".join(l for l in out.splitlines() if H.project_name(self.pid) in l)
 
@@ -195,6 +195,10 @@ class Oracle(Target):
         return await O.ssh(holder, cmd + " 2>&1", timeout=timeout, on_line=on_line, keep=keep)
 
     async def sync(self, holder):
+        """The whole project replaces its copy on the server. That copy can be the last one there is (a new PC, a lost folder), so an empty project never replaces it."""
+        from services.projects.codemap import count_code
+        if not await asyncio.to_thread(count_code, self.p["workDir"]):
+            raise O.OracleError(f"The project folder has no code in it: {self.p['workDir']}. Nothing was sent, so the copy on the server stays as it is. Bring the code back first.")
         H.fill_secrets(self.w)
         await O.upload(holder, Path(self.p["workDir"]), self.pid)
 
@@ -591,8 +595,10 @@ async def op(p: dict, target: str, args: list[str], holder=None, on_line=None) -
                    f"last test: {'passed' if ((s.get('targets') or {}).get(t.name) or {}).get('lastTest', {}).get('ok') else 'none/failed'}")
     if cmd == "config":
         H.fill_secrets(t.w)
-        if t.name == "oracle":
-            await t.sync(holder)
+        if not (t.w / "docker-compose.yml").is_file():
+            return 1, f"there is no docker-compose.yml in {t.w}"
+        if t.name == "oracle":  # a check must not replace the project on the server: only the deploy files go there
+            await O.upload_dir(holder, t.w, f"{O.home()}/apps/{t.pid}/.immersa_cache/deploy")
         code, out = await t.compose(holder, "config", "--quiet", timeout=120)
         return code, "docker-compose.yml is valid" if code == 0 else out
     if cmd == "up":
@@ -655,14 +661,14 @@ async def op(p: dict, target: str, args: list[str], holder=None, on_line=None) -
         if only:  # re-run just the tests whose name contains the text (the shared setup still runs)
             suite = {**suite, "tests": [x for x in suite["tests"] if only in str(x.get("name", "")).lower()]}
         res = await run_suite(base, suite, mode=mode, settings=test_settings(t.w)[mode], exec_fn=exec_in(t), headers=test_headers(t.w))
-        ran = [r for r in res if not r.get("skipped")]
+        ran = [r for r in res if not r.get("skipped") and not r.get("na")]
         good = sum(1 for r in ran if r["ok"])
         g = Q.gate(suite_cfg(t.w), known_endpoints(t.w, (p.get("board") or {}).get("endpoints")), t.w)
         cv = g["coverage"]
         head = (f"scenarios: {good}/{len(ran)} passed (mode {mode}, base {base})\nfunctional coverage: {cv['pct']}% ({cv['covered']}/{cv['total']} endpoints with a successful request; "
                 f"minimum {cv['target']}%), findings: {g['bad']} serious, {g['weak']} weak")
         if full:
-            body = "\n".join(("– " if r.get("skipped") else "✓ " if r["ok"] else "✗ ") + r["name"][10:] + ": " + r["detail"] for r in res)
+            body = "\n".join(("– " if r.get("skipped") or r.get("na") else "✓ " if r["ok"] else "✗ ") + r["name"][10:] + ": " + r["detail"] for r in res)
         else:  # short by default: only what needs attention (every extra line is paid for again on each following step)
             body = "\n".join(("– " if r.get("skipped") else "✗ ") + r["name"][10:] + ": " + "\n    ".join(r["detail"].splitlines()[:3])
                              for r in res if r.get("skipped") or not r["ok"])
@@ -829,7 +835,7 @@ async def servers(projects: list[dict]) -> dict:
     online = await H.docker_ready()
     local_rows = []
     if online:
-        code, out = await H.sh(None, ["docker", "ps", "-a", "--format", "json"], ROOT, timeout=30)
+        code, out = await H.sh(None, [H.docker_exe() or "docker", "ps", "-a", "--format", "json"], ROOT, timeout=30)
         local_rows = _containers(out) if code == 0 else []
     res = [{"id": "local", "title": "This PC", "kind": "pc", "online": online,
             "detail": "Docker Desktop" + ("" if online else " is not running"), "edge": "Cloudflare Quick Tunnel", "projects": []}]
@@ -1531,16 +1537,20 @@ async def run_suite(base: str, suite: dict, on_result=None, mode: str = "public"
             from . import testdata as TD
             sw = await TD.sweep(exec_fn, await exec_fn.services(), suite)
             if sw["removed"] or sw["note"]:
-                bad = bool(sw["note"]) and not sw["removed"]
+                na = bool(sw.get("na"))  # nothing to look in: said, never counted as passed or failed
+                bad = bool(sw["note"]) and not sw["removed"] and not na
                 out.append({"name": "scenario: cleanup: leftover test data", "ok": not bad, "level": "fail" if bad else "warn", "mutates": True, "skipped": False,
-                            "cleanup": "done" if sw["removed"] else "", "group": "setup", "covers": [], "ms": 0,
+                            "cleanup": "done" if sw["removed"] else "", "group": "setup", "covers": [], "ms": 0, "na": na,
                             "detail": (f"removed {sw['removed']} leftover row(s) of the tests from: {', '.join(sw['tables'])} (their own cleanup missed them)" if sw["removed"] else sw["note"])
                                       + (f"\n{sw['note']}" if sw["removed"] and sw["note"] else "")})
                 if on_result:
                     on_result(out[-1])
         except Exception as e:  # a safety net must never fail a run
             out.append({"name": "scenario: cleanup: leftover test data", "ok": True, "level": "warn", "mutates": True, "skipped": False, "cleanup": "", "group": "setup",
-                        "covers": [], "ms": 0, "detail": f"could not check for leftovers: {str(e)[:120]}"})
+                        "covers": [], "ms": 0, "na": True, "detail": f"Not checked: {str(e)[:120]}"})
+    for r in out:  # the checks around the tests (test account, teardown, leftovers) can be ignored too, not only the tests
+        if ignored and not r["ok"] and not r.get("skipped") and r["name"].replace("scenario: ", "", 1) in ignored:
+            r["ignored"] = True
     return out
 
 
@@ -1559,17 +1569,17 @@ def exec_in(t: Target):
 
 
 def suite_record(rows: list[dict], target: str | None, base: str, mode: str) -> dict:
-    ran = [r for r in rows if not r.get("skipped")]
+    ran = [r for r in rows if not r.get("skipped") and not r.get("na")]
     return {"ok": bool(ran) and all(r["ok"] or r.get("ignored") for r in ran), "at": int(time.time() * 1000), "target": target, "base": base, "mode": mode,
             "rows": [{"name": r["name"][10:] if str(r["name"]).startswith("scenario: ") else r["name"], "ok": bool(r["ok"]), "detail": str(r["detail"])[:900],
                       "mutates": bool(r.get("mutates")), "skipped": bool(r.get("skipped")), "blocked": bool(r.get("blocked")), "cleanup": r.get("cleanup", ""),
-                      "ignored": bool(r.get("ignored")), "tname": r.get("tname", "")} for r in rows]}
+                      "ignored": bool(r.get("ignored")), "tname": r.get("tname", ""), "group": str(r.get("group") or ""), "na": bool(r.get("na"))} for r in rows]}
 
 
 def record_suite(d: dict, mode: str, rec: dict) -> None:
     """d = the project's deploy meta (changed in place): the last run of the saved tests for each place (this PC / the public site) plus a short history."""
     runs = dict(d.get("suiteRuns") or {})
-    ran = [r for r in rec["rows"] if not r.get("skipped")]
+    ran = [r for r in rec["rows"] if not r.get("skipped") and not r.get("na")]
     hist = list((runs.get(mode) or {}).get("history") or [])[-11:]
     hist.append({"at": rec["at"], "ok": rec["ok"], "passed": sum(1 for r in ran if r["ok"]), "ran": len(ran)})
     runs[mode] = {**rec, "history": hist}

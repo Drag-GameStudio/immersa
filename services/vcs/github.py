@@ -19,6 +19,7 @@ from pathlib import Path
 
 import httpx
 
+from shared.winpath import which
 from shared.config import env_value
 
 KEY = "IMMERSA_GITHUB_TOKEN"
@@ -54,7 +55,7 @@ def _cli_token() -> str:
     global _gh
     if time.time() - _gh[0] < 300:
         return _gh[1]
-    exe, tok = shutil.which("gh"), ""
+    exe, tok = which("gh"), ""
     if exe:
         try:
             r = subprocess.run([exe, "auth", "token", "--hostname", "github.com"], capture_output=True, timeout=10, creationflags=NOWIN)
@@ -95,7 +96,7 @@ def git_env(tok: str) -> dict:
 
 async def net_git(cwd: str | Path, *args: str, tok: str = "", timeout: int = 600) -> tuple[int, str]:
     """A Git command that talks to GitHub. -> (code, clean output)."""
-    exe = shutil.which("git")
+    exe = which("git")
     if not exe:
         raise GitHubError("Git is not installed", 501)
 

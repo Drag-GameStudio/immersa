@@ -1,7 +1,8 @@
 """Hygiene: nothing left over, ever.
 Layer 1 (script, free, runs after every task and at start): finds leftovers.
 Layer 2 (AI, one short tool-less call): decides which findings are real rudiments and which are kept on purpose.
-Safe findings (Immersa's own leftovers) are removed automatically; everything in the user's project is removed only on his click.
+It works by itself after every task. Immersa's own leftovers are removed; what the AI calls a rudiment inside the user's project is MOVED to the project's trash (.immersa_cache/trash, kept
+for 30 days) and can be restored from the chat with one click. Saved secrets are never touched: DevOps -> Secrets only says that nothing uses them.
 """
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ import hashlib
 import json
 import re
 import shutil
+import time
 from pathlib import Path
 
 from . import cleanup as CL
@@ -16,7 +18,7 @@ from . import cleanup as CL
 SKIP_DIRS = {".git", "node_modules", ".immersa_cache", ".immersa", ".venv", "venv", "__pycache__", "dist", "build", ".next", ".idea", ".vscode"}
 TEMP = re.compile(r"(\.(bak|orig|tmp|old|swp|rej)|~)$|^(\.DS_Store|Thumbs\.db|desktop\.ini|npm-debug\.log|yarn-error\.log)$", re.I)
 REMOVED_META = {"addons"}  # settings of features that were removed — always safe to drop
-KNOWN_META = {"logic", "devops", "prompt", "plan", "readonly", "deploy", "summary", "ctx", "imported", "hygiene", "icon", "color"}
+KNOWN_META = {"sessions", "codeTests", "logic", "devops", "prompt", "plan", "readonly", "deploy", "summary", "ctx", "imported", "hygiene", "icon", "color"}
 MAX_FILES = 6000
 MAX_READ = 400_000
 
@@ -95,7 +97,7 @@ def scan_project(p: dict, secret_names: list[str] | None = None, compose_service
         for n in secret_names:
             if n not in blob:
                 out.append(_f("secret", f"Saved secret {n} is not used anywhere", n,
-                              "No code, compose or .env.example mentions it. Remove it only if you are sure.", fix="delete_secret"))
+                              "No code, compose or .env.example mentions it.", fix="none"))
     return out
 
 
@@ -115,7 +117,88 @@ def scan_immersa(project_ids: set[str]) -> list[dict]:
     return out
 
 
-def apply(p: dict | None, f: dict, drop_meta=None, delete_secret=None) -> str:
+AUTO_KINDS = ("temp", "emptydir", "dockerfile")  # what may leave the project without a question: always reversible
+TRASH_DAYS = 30
+
+
+def _trash(root: Path) -> Path:
+    d = root / ".immersa_cache" / "trash"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / ".gitignore").write_text("*\n", encoding="utf-8")
+    return d
+
+
+def to_trash(p: dict, items: list[dict]) -> dict:
+    """Moves files into the trash of the project. -> {"id", "items": [finding], "failed": [...]}; the id restores them. A folder is removed only when it is (still) empty."""
+    root = Path(p["workDir"]).resolve()
+    base = _trash(root)
+    tid = time.strftime("%Y%m%d-%H%M%S")
+    k = 2
+    while (base / tid).exists():
+        tid, k = f"{tid.split('_')[0]}_{k}", k + 1
+    done, failed = [], []
+    for f in items:
+        src = root / f["target"]
+        try:
+            if f["kind"] not in AUTO_KINDS or src.is_symlink() or root not in src.resolve().parents:
+                raise ValueError("outside the project")
+            if src.is_dir():
+                src.rmdir()
+            elif src.is_file():
+                dst = base / tid / "files" / f["target"]
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(src), str(dst))
+            else:
+                continue
+            done.append(f)
+        except (OSError, ValueError) as e:
+            failed.append(f"{f['title']}: {e}")
+    if done:
+        (base / tid).mkdir(exist_ok=True)
+        (base / tid / "items.json").write_text(json.dumps([{k_: x[k_] for k_ in ("id", "kind", "title", "target")} for x in done], ensure_ascii=False), encoding="utf-8")
+    return {"id": tid if done else "", "items": done, "failed": failed}
+
+
+def restore(p: dict, tid: str) -> tuple[list[dict], list[str]]:
+    """Puts everything of one cleaning back. A file that exists again is not overwritten. -> (restored, problems)."""
+    root = Path(p["workDir"]).resolve()
+    if not re.fullmatch(r"\d{8}-\d{6}(_\d+)?", tid or ""):
+        raise ValueError("unknown cleaning")
+    d = root / ".immersa_cache" / "trash" / tid
+    try:
+        items = json.loads((d / "items.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ValueError("it is not in the trash any more (it is kept for 30 days)") from None
+    back, bad = [], []
+    for f in items:
+        dst, src = (root / str(f["target"])), d / "files" / str(f["target"])
+        if root not in dst.resolve().parents:
+            bad.append(f"{f['title']}: outside the project")
+        elif f["kind"] == "emptydir":
+            dst.mkdir(parents=True, exist_ok=True)
+            back.append(f)
+        elif dst.exists():
+            bad.append(f"{f['target']} exists again and was not overwritten")
+        elif src.is_file():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src), str(dst))
+            back.append(f)
+    if not bad:
+        shutil.rmtree(d, ignore_errors=True)
+    return back, bad
+
+
+def empty_trash(p: dict) -> int:
+    """Cleanings older than 30 days are gone for good."""
+    d, n = Path(p["workDir"]) / ".immersa_cache" / "trash", 0
+    for x in d.iterdir() if d.is_dir() else ():
+        if re.fullmatch(r"\d{8}-\d{6}(_\d+)?", x.name) and time.time() - x.stat().st_mtime > TRASH_DAYS * 86400:
+            shutil.rmtree(x, ignore_errors=True)
+            n += 1
+    return n
+
+
+def apply(p: dict | None, f: dict, drop_meta=None) -> str:
     """Do one fix. File paths are checked to stay inside the project (or Immersa's own data/web)."""
     fx, t = f["fix"], f["target"]
     if fx == "delete_abs":
@@ -124,23 +207,8 @@ def apply(p: dict | None, f: dict, drop_meta=None, delete_secret=None) -> str:
             raise ValueError("outside Immersa folders")
         path.unlink(missing_ok=True)
         return "removed"
-    if fx == "delete" and p:
-        root = Path(p["workDir"]).resolve()
-        path = (root / t).resolve()
-        if root not in path.parents:
-            raise ValueError("outside the project")
-        if path.is_dir():
-            if any(path.iterdir()):
-                raise ValueError("folder is not empty any more")
-            path.rmdir()
-        else:
-            path.unlink(missing_ok=True)
-        return "removed"
     if fx == "drop_meta" and drop_meta:
         drop_meta(t)
-        return "removed"
-    if fx == "delete_secret" and delete_secret:
-        delete_secret(t)
         return "removed"
     raise ValueError("unknown fix")
 

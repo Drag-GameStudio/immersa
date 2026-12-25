@@ -39,6 +39,8 @@ from . import secrets_store as SS
 from . import devtool as DT
 from . import quality as QG
 from . import codetests as CT
+from . import ratelimit as RL
+from . import covmap as CV
 from .qaprompt import QA_PROMPT
 from . import catalog as CAT
 from . import servers as SV
@@ -57,7 +59,7 @@ app = make_app("agent")
 
 @app.on_event("startup")
 async def _docker_boot():
-    """Opening Immersa also wakes Docker Desktop up (in the background): the Volumes tab, tests and deploy need it, and it takes a minute to start."""
+    """Opening Immersa also wakes Docker Desktop up (in the background): the data of the app, tests and deploy need it, and it takes a minute to start."""
     if os.environ.get("IMMERSA_NO_DOCKER_BOOT") == "1":
         return
     await asyncio.to_thread(H.boot_docker)
@@ -144,10 +146,13 @@ async def _alerts_once() -> None:
             p = await project(pr["id"])
         except ServiceError:
             continue
-        od = (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {})
-        w = DT.target_of(p, "oracle").w
-        if od.get("ok") and not od.get("deleted") and DT.load(w).get("alerts", True) and pr["id"] not in running:
-            deployed.append(p)
+        if not on_server(p) or pr["id"] in running:
+            continue
+        try:
+            if DT.load(DT.target_of(p, "oracle").w).get("alerts", True):
+                deployed.append(p)
+        except OSError:  # the folder of this project is gone (an old PC): the others are still watched
+            continue
     if not deployed:
         return
     for p in deployed:  # containers
@@ -483,14 +488,14 @@ async def predeploy_gate(run: Run, p: dict, w: Path, say, stopped, on_line, forc
             live("phase", {"text": f"pre-deploy tests: {done[0]}/{n}…"})
         res = await DT.run_suite(base, suite, one, mode="local", settings=ts["local"], exec_fn=DT.exec_in(t), headers=DT.test_headers(w), ignored=DT.ignored_set(w))
     finally:
-        ran = [r for r in res if not r.get("skipped")]
+        ran = [r for r in res if not r.get("skipped") and not r.get("na")]
         await live.end({"ok": bool(res) and all(r["ok"] for r in ran), "counts": {"ok": sum(1 for r in ran if r["ok"]), "fail": sum(1 for r in ran if not r["ok"])}})
         if not was_up:  # leave this PC as it was
             await DT.op(p, "local", ["down"])
     rec = DT.suite_record(res, "local", base, "local")
     await set_suite_run(pid, "local", rec)
-    await set_deploy(pid, "suite", DT.suite_info(w, (p.get("board") or {}).get("endpoints")))  # groups and coverage for the Tests tab
-    ran_ = [r for r in rec["rows"] if not r["skipped"]]
+    await save_suite(run, p, w)  # groups and coverage for the Tests tab
+    ran_ = [r for r in rec["rows"] if not r["skipped"] and not r.get("na")]
     bad = [r for r in rec["rows"] if not r["ok"] and not r.get("ignored")]
     await set_deploy(pid, "preDeploy", {"ok": rec["ok"], "passed": sum(1 for r in ran_ if r["ok"] or r.get("ignored")), "ran": len(ran_), "skipped": len(rec["rows"]) - len(ran_),
                                        "ignored": sum(1 for r in ran_ if r.get("ignored")), "failed": [r.get("tname") or r["name"] for r in bad][:40], "at": int(time.time() * 1000)})
@@ -681,7 +686,7 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
                                              "services": services, "notes": dj.get("notes") or [], "test": rep["ok"]})
             head = f"Running on your server ({O.state().get('shape')}):\n{url}"
         await set_deploy(pid, "lastTest", {**rep, "target": target})
-        await set_deploy(pid, "suite", DT.suite_info(w, (p.get("board") or {}).get("endpoints")))
+        await save_suite(run, p, w)
         test_txt = DT.report_text(rep)
         await message(pid, "assistant", (display + "\n\n" if display else "") + head + "\n\n" + test_txt +
                       "\n\nEverything is documented in .immersa_cache/deploy/DEVOPS.md inside the project.", {"deploy": target}, run)
@@ -742,7 +747,7 @@ async def test_run(run: Run, p: dict, target: str) -> None:
         await live.end(rep)
     DT.write_docs(p, t.w)
     await set_deploy(pid, "lastTest", {**rep, "target": target})
-    await set_deploy(pid, "suite", DT.suite_info(t.w, (p.get("board") or {}).get("endpoints")))
+    await save_suite(run, p, t.w)
     n = rep.get("counts") or {}
     await message(pid, "assistant", f"Test on {where}: {'passed ✓' if rep['ok'] else 'FAILED ✗'} — ✓ {n.get('ok', 0)} · ⚠ {n.get('warn', 0)} · "
                   f"✗ {n.get('fail', 0)}. Full report: DevOps world → Tests, and .immersa_cache/deploy/DEVOPS.md.", {"test": target}, run)
@@ -752,6 +757,8 @@ async def set_suite_run(pid: str, mode: str, rec: dict) -> None:
     p = await project(pid)
     d = dict((p.get("meta") or {}).get("deploy") or {})
     DT.record_suite(d, mode, rec)
+    if mode == "local" and not on_server(p):  # results of a site that was never deployed (written by 1.1 and before) say nothing
+        (d.get("suiteRuns") or {}).pop("public", None)
     await set_meta(pid, "deploy", d)
 
 
@@ -772,6 +779,10 @@ async def suite_run(run: Run, p: dict, target: str | None) -> None:
     base = DT.suite_base(t, t.port if t.port in ports else (ports[0] if ports else None))
     if not base:
         raise ClaudeError(f"The site is not running on {where} (no published port or public address). Deploy it first.")
+    why = await site_answers(base)
+    if why:
+        raise ClaudeError(f"The site does not open ({base}), so the tests were not run: they would all fail for this one reason. "
+                          + (f"Press Deploy, then run the tests again.\n{why}" if target == "oracle" else f"Start it on this PC first (Deploy → This PC).\n{why}"))
     n = len(DT.tests_for(suite, "public" if target == "oracle" else "local"))
     live = LiveTest(pid, target)
     live("phase", {"text": f"saved tests: 0/{n}…", "total": n})
@@ -787,14 +798,14 @@ async def suite_run(run: Run, p: dict, target: str | None) -> None:
     try:
         mode = "public" if target == "oracle" else "local"
         res = await DT.run_suite(base, suite, one, mode=mode, settings=DT.test_settings(t.w)[mode], exec_fn=DT.exec_in(t), headers=DT.test_headers(t.w), ignored=DT.ignored_set(t.w))
-        ran = [r for r in res if not r.get("skipped")]
+        ran = [r for r in res if not r.get("skipped") and not r.get("na")]
         good = sum(1 for r in ran if r["ok"])
         rep = {"ok": bool(ran) and good == len(ran), "counts": {"ok": good, "fail": len(ran) - good, "warn": 0}}
     finally:
         await live.end(rep)
     last = DT.suite_record(res, target, base, mode)
     await set_suite_run(pid, mode, last)
-    await set_deploy(pid, "suite", DT.suite_info(t.w, (p.get("board") or {}).get("endpoints")))
+    await save_suite(run, p, t.w)
     bad = [r for r in last["rows"] if not r["ok"] and not r.get("ignored")]
     await message(pid, "assistant", f"Saved tests on {where} ({'public site' if mode == 'public' else 'this PC'}): {'all passed ✓' if rep['ok'] else 'FAILED ✗'} — "
                   f"{len(ran) - len(bad)}/{len(ran)} passed."
@@ -802,11 +813,89 @@ async def suite_run(run: Run, p: dict, target: str | None) -> None:
 
 
 def deployed_target(p: dict) -> str | None:
+    """Where the site really runs. A port kept on the server or a check that found nothing there is not a deploy: only a finished one counts."""
     w = Path(p["workDir"]) / ".immersa_cache" / "deploy"
     tg = DT.load(w).get("targets") or {}
-    if "oracle" in tg or p["id"] in (O.state().get("ports") or {}):
+    if on_server(p):
         return "oracle"
-    return "local" if "local" in tg else None
+    if "local" in tg or (((p.get("meta") or {}).get("deploy") or {}).get("docker") or {}).get("ok"):
+        return "local"
+    return "oracle" if (tg.get("oracle") or {}).get("url") else None  # deployed by an old version: only its address is known
+
+
+def on_server(p: dict) -> bool:
+    od = ((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}
+    return bool(od.get("ok")) and not od.get("deleted")
+
+
+async def site_answers(base: str, tries: int = 3) -> str:
+    """"" when the site answers anything at all, otherwise why not. Asked before the tests: a site that is not there is ONE problem, not a failure of every test."""
+    import httpx
+    why = ""
+    for i in range(tries):
+        try:
+            async with httpx.AsyncClient(timeout=15, trust_env=False) as c:
+                await c.get(base + "/")
+            return ""
+        except httpx.HTTPError as e:
+            why = str(e)[:160] or e.__class__.__name__
+            if i + 1 < tries:
+                await asyncio.sleep(2)
+    return why
+
+
+async def ensure_test_key(run: Run, p: dict, target: str, seen: int = 0) -> str:
+    """The rule for every server with a rate limiter: it must know the test key. The code is read first (free); Claude is called only when the key is missing or compared unsafely.
+    The project is rebuilt on this PC; a real server is never touched by this: the user deploys. -> a line for the chat, "" when there was nothing to do."""
+    if not p.get("workDir") or not Path(p["workDir"]).is_dir():
+        return ""
+    s = await asyncio.to_thread(RL.scan, p["workDir"])
+    if s["key"] and not s["unsafe"] and not seen or not s["limited"] and not seen:
+        return ""
+    if s["key"] and not s["unsafe"] and target == "oracle":
+        return "⚠ The site answers the tests with 429, although the code knows the test key: the version on the server is older. Press Deploy, then run the tests again."
+    if is_ro(p):
+        return "⚠ The server has a rate limiter without a test key, and the project is read-only: some tests will be answered with 429. Allow editing in the Code world, then I add the key."
+    what = ", ".join(dict.fromkeys(x["what"] for x in s["places"])) or "a rate limiter"
+    await activity(run.pid, run.kind, "info", f"the server limits requests ({what}) and does not know the test key — adding it…")
+    await commit(run.pid, "Before the test key (autosave)")
+    await run_claude(run, p, RL.prompt(header(p), s, TEST_SUPPORT, seen) + "\n" + TOOL_TIPS, "edit", model=FAST, session=False, env={**_chat_env(p), "MAX_THINKING_TOKENS": "4000"}, max_turns=30)
+    s = await asyncio.to_thread(RL.scan, p["workDir"])
+    if not s["key"]:
+        return "⚠ Claude could not add the test key to the rate limiter. Tests that are answered with 429 will be shown as failed; ask in the chat to add it."
+    DT.test_token(DT.target_of(p, target).w)
+    await commit(run.pid, "The rate limiter knows the test key")
+    where = ", ".join(s["keyFiles"][:3])
+    if target == "oracle":
+        return f"🔑 The rate limiter ({what}) now lets the tests through with a secret key ({where}). It works on the site after the next deploy; until then some tests may be answered with 429."
+    h = DT.Holder()
+    run.subs.append(h)
+    try:
+        await activity(run.pid, run.kind, "info", "rebuilding the project on this PC with the test key…")
+        code, out = await DT.op(p, "local", ["up"], h, lambda _l: None)
+    finally:
+        run.subs.remove(h)
+    if run.stopped:
+        raise ClaudeError("Stopped")
+    if code != 0:
+        raise ClaudeError("The test key was added to the rate limiter, but the project does not start any more:\n" + out[-900:] + "\n\nThe version before is in Code → Versions.")
+    return f"🔑 The rate limiter ({what}) now lets the tests through with a secret key ({where}). Everybody else is limited as before."
+
+
+async def save_suite(run: Run | None, p: dict, w: Path, why: str = "") -> dict:
+    """Saves what the tests are now. When they changed since the last time (whoever changed them), also WHAT changed in the coverage: the map in the Tests tab and a card in the chat."""
+    pid = p["id"]
+    eps = (p.get("board") or {}).get("endpoints") or []
+    info = DT.suite_info(w, eps)
+    old = (((await project(pid)).get("meta") or {}).get("deploy") or {}).get("suite") or {}
+    info["map"] = CV.web_map(DT.suite_cfg(w), DT.known_endpoints(w, eps)) if info["count"] else []
+    info["hash"] = CV.fingerprint(DT.suite_cfg(w))
+    up = CV.web_update(old, info, why)
+    info["update"] = up or old.get("update") or (CV.baseline("web", info) if info["count"] else None)
+    await set_deploy(pid, "suite", info)
+    if up:
+        await message(pid, "assistant", CV.text(up), {"coverage": CV.card(up)}, run)
+    return info
 
 
 QUALITY_ROUNDS = 2  # how many times Claude is sent back to work when the saved tests are not good enough
@@ -858,6 +947,7 @@ async def tests_write_run(run: Run, p: dict) -> None:
         raise ClaudeError("Deploy the project first (PC or your server) — tests are written and checked against the running site.")
     t = DT.target_of(p, target)
     await message(pid, "user", "Write scenario tests for the site")
+    key_note = await ensure_test_key(run, p, target)
     eps = "\n".join(f"- {e.get('method')} {e.get('path')}{' (requires sign-in)' if e.get('auth') else ''} — {e.get('desc', '')}"
                     for e in (p.get("board") or {}).get("endpoints") or [])
     eps_ = [f"{str(e.get('method') or 'GET').upper()} {e.get('path')}" for e in (p.get("board") or {}).get("endpoints") or [] if e.get("path")][:40]
@@ -903,8 +993,7 @@ async def tests_write_run(run: Run, p: dict) -> None:
     if DT.suite_cfg(t.w).get("tests"):
         extra_ = await raise_quality(run, p, t, target)
         display = "\n\n".join(x for x in (display, extra_) if x)
-    info = DT.suite_info(t.w, (p.get("board") or {}).get("endpoints"))
-    await set_deploy(pid, "suite", info)
+    info = await save_suite(run, p, t.w, "written")
     if not info["count"]:
         raise ClaudeError("Claude did not write .immersa_cache/deploy/tests.json — try again.")
     await activity(pid, "test", "info", f"{info['count']} tests — running the full test…")
@@ -914,6 +1003,12 @@ async def tests_write_run(run: Run, p: dict) -> None:
         rep = await DT.test(t, public=True, endpoints=(p.get("board") or {}).get("endpoints") or [], progress=live)
     finally:
         await live.end(rep)
+    seen = RL.refused(rep["checks"])
+    if seen:  # a limiter the script did not recognise in the code, or a key that does not work
+        note = await ensure_test_key(run, p, target, seen)
+        key_note = note or key_note
+        if note.startswith("🔑") and target == "local":
+            rep = await DT.test(t, public=True, endpoints=(p.get("board") or {}).get("endpoints") or [])
     flaky = ""
     try:  # the second run that proves "no flakiness / cleanup works" is made by Immersa (no tokens), not by Claude
         rep2 = await DT.test(t, public=True, endpoints=(p.get("board") or {}).get("endpoints") or [])
@@ -927,7 +1022,7 @@ async def tests_write_run(run: Run, p: dict) -> None:
     n = rep.get("counts") or {}
     await message(pid, "assistant", (display + "\n\n" if display else "") +
                   f"{info['count']} tests saved (.immersa_cache/deploy/tests.json). From now on “Run tests” runs them without Claude.\n"
-                  f"Result: {'passed ✓' if rep['ok'] else 'FAILED ✗'} — ✓ {n.get('ok', 0)} · ⚠ {n.get('warn', 0)} · ✗ {n.get('fail', 0)}." + flaky + "\n" + quality_line(info),
+                  f"Result: {'passed ✓' if rep['ok'] else 'FAILED ✗'} — ✓ {n.get('ok', 0)} · ⚠ {n.get('warn', 0)} · ✗ {n.get('fail', 0)}." + flaky + "\n" + quality_line(info) + (f"\n{key_note}" if key_note else ""),
                   {"test": target}, run)
 
 
@@ -953,11 +1048,13 @@ async def moretests_run(run: Run, p: dict) -> None:
     uncovered = (before.get("coverage") or {}).get("uncovered") or []
     changed = await asyncio.to_thread(DT.changed_files, p.get("workDir"), before.get("at"))
     await message(pid, "user", "Add tests for the latest changes")
+    note = await ensure_test_key(run, p, target)
+    if note:
+        await message(pid, "assistant", note, {"test": target}, run)
     bad = QG.todo_text(QG.gate(DT.suite_cfg(t.w), DT.known_endpoints(t.w, eps_all), t.w))
     if bad and not changed:  # nothing new in the code, but the saved tests cover too little or prove nothing: only that is repaired
         text = await raise_quality(run, p, t, target)
-        after = DT.suite_info(t.w, eps_all)
-        await set_deploy(pid, "suite", after)
+        after = await save_suite(run, p, t.w, "improved")
         await message(pid, "assistant", (text + "\n\n" if text else "") + f"{after['count']} tests saved now.\n" + quality_line(after), {"test": target}, run)
         return
     if not uncovered and not changed:
@@ -983,8 +1080,7 @@ async def moretests_run(run: Run, p: dict) -> None:
     display, _, _, _ = extract_blocks(res)
     more_ = await raise_quality(run, p, t, target, 1)
     display = "\n\n".join(x for x in (display, more_) if x)
-    after = DT.suite_info(t.w, eps_all)
-    await set_deploy(pid, "suite", after)
+    after = await save_suite(run, p, t.w, "added")
     added = after["count"] - before["count"]
     left = (after.get("coverage") or {}).get("uncovered") or []
     await message(pid, "assistant", (display + "\n\n" if display else "") +
@@ -1003,7 +1099,8 @@ Deploying to a server or deleting data: do it only when the user clearly asked f
 Answer briefly (max 8 lines), in the user's language.
 @TIPS@"""
 
-TESTS_CHAT = """[Immersa · Tests chat] You maintain the saved HTTP tests of the project “@TITLE@”: the file @DIR@/tests.json. This is the user's conversation about tests: add, change, explain or
+TESTS_CHAT = """[Immersa · Tests chat] An answer 429 means that the server's rate limiter does not know the test key; adding it to the project code is always allowed: the limiter skips a request whose header X-Immersa-Test equals the non-empty env IMMERSA_TEST_TOKEN (constant-time comparison), and only the limiter.
+ You maintain the saved HTTP tests of the project “@TITLE@”: the file @DIR@/tests.json. This is the user's conversation about tests: add, change, explain or
 investigate tests; why one fails; what is not covered. The project code is in ../.. - read it when needed, change it ONLY if the user asks.
 Rules: change single tests with Edit (never rewrite the whole file), keep repetitive tests compact with "each", the routine contract tests (auth gate, unknown id, empty body) are generated automatically
 by Immersa ("auto" tests, not in the file). Immersa sends the X-Immersa-Test header itself. Re-run with `immersa-devops suite --only <text>` (one simple command per Bash call, no pipes, no sleep).
@@ -1062,14 +1159,15 @@ async def chan_chat_run(run: Run, p: dict, b: "RunIn") -> None:
     display, _, _, _ = extract_blocks(res)
     await message(pid, "assistant", display or res or "Done.", None, run)
     if ch == "tests":
-        await set_deploy(pid, "suite", DT.suite_info(t.w, (p.get("board") or {}).get("endpoints")))
+        await save_suite(run, p, t.w)
 
 
 CODE_ROUNDS = 3  # write -> run -> repair: how many times Claude may work on the tests of a project in one go
 
 
-async def codetests_measure(run: Run, p: dict) -> dict:
-    """Runs the project's own tests on this PC (no Claude, no tokens) and saves the result for the Tests tab."""
+async def codetests_measure(run: Run, p: dict, base: dict | None = None, card: bool = True, why: str = "") -> dict:
+    """Runs the project's own tests on this PC (no Claude, no tokens) and saves the result for the Tests tab. When the tests changed, also what changed in the coverage:
+    compared with `base`, or with the last saved result. card=False: a step in the middle of the work, nothing is announced yet."""
     pid, kind = p["id"], p.get("kind") or ""
     h = CT.Holder()
     run.subs.append(h)
@@ -1100,7 +1198,12 @@ async def codetests_measure(run: Run, p: dict) -> dict:
         await live.end({"ok": bool(rec["total"]) and rec["passed"] == rec["total"], "counts": {"ok": rec["passed"], "fail": rec["total"] - rec["passed"]}} if rec else None)
     if run.stopped:
         raise ClaudeError("Stopped")
+    old = ((await project(pid)).get("meta") or {}).get("codeTests") or {}
+    up = CV.code_update(base if base is not None else old, rec, why) if card else None
+    rec["update"] = up or old.get("update") or (CV.baseline("code", rec) if card and rec["total"] else None)
     await set_meta(pid, "codeTests", rec)
+    if up:
+        await message(pid, "assistant", CV.text(up), {"coverage": CV.card(up)}, run)
     return rec
 
 
@@ -1134,7 +1237,7 @@ async def codetests_write(run: Run, p: dict) -> None:
     if not p.get("codeFiles"):
         raise ClaudeError("There is no code in the project yet, so there is nothing to test.")
     await message(pid, "user", "Write the tests and make them good")
-    rec = await codetests_measure(run, p)  # what exists already, free of charge
+    rec = start = await codetests_measure(run, p)  # what exists already, free of charge
     first, display, prev = not rec["total"], "", None
     for n in range(CODE_ROUNDS):
         todo = CT.problems_text(rec)
@@ -1147,7 +1250,13 @@ async def codetests_write(run: Run, p: dict) -> None:
             await commit(pid, "Before the tests (autosave)")
         res = await run_claude(run, p, CT.prompt(header(p), kind, rec, first and n == 0) + "\n" + TOOL_TIPS, "edit", model=FAST, session=False, env={**_chat_env(p), "MAX_THINKING_TOKENS": "6000"}, max_turns=70)
         display = extract_blocks(res)[0] or display
-        rec = await codetests_measure(run, p)
+        rec = await codetests_measure(run, p, card=False)
+    if rec is not start:  # one picture for all rounds: from the state before the first one to the state now
+        up = CV.code_update(start, rec, "written" if first else "improved")
+        if up:
+            rec["update"] = up
+            await set_meta(pid, "codeTests", rec)
+            await message(pid, "assistant", CV.text(up), {"coverage": CV.card(up)}, run)
     await message(pid, "assistant", (display + "\n\n" if display else "") + codetests_line(rec), {"codeTests": True, "codeChanged": True}, run)
     await commit(pid, f"Tests: {rec['passed']} of {rec['total']} pass" + (f", {rec['coverage']['pct']}% of the code covered" if rec["coverage"]["pct"] is not None else ""))
 
@@ -1164,6 +1273,10 @@ async def fixtests_run(run: Run, p: dict, text: str) -> None:
     if not bad:
         raise ClaudeError("There are no failed tests to fix. Run the tests on this PC first.")
     await message(pid, "user", f"Fix {len(bad)} failed test(s)")
+    seen = RL.refused(bad)
+    note = await ensure_test_key(run, p, "local", seen) if seen else ""
+    if note:
+        await message(pid, "assistant", note, {"test": "local"}, run)
     cov = {str(t_.get("name")): t_.get("covers") or [] for t_ in DT.suite_cfg(w).get("tests") or []}
     items = "\n".join(f"- {r.get('tname') or r['name']} [covers: {', '.join(cov.get(r.get('tname') or r['name']) or []) or '-'}]\n    " +
                       "\n    ".join(str(r["detail"]).splitlines()[:6])[:900] for r in bad[:25])
@@ -2012,7 +2125,7 @@ async def tests_ignore(pid: str, b: IgnoreIn):
     if runs.get("local"):
         loc = dict(runs["local"])
         rows = [{**r, "ignored": (r.get("tname") or r["name"]) in cur and not r.get("ok") and not r.get("skipped")} for r in loc.get("rows") or []]
-        ran = [r for r in rows if not r.get("skipped")]
+        ran = [r for r in rows if not r.get("skipped") and not r.get("na")]
         loc.update(rows=rows, ok=all(r["ok"] or r.get("ignored") for r in ran))
         runs["local"] = loc
         await set_deploy(pid, "suiteRuns", runs)
@@ -2853,10 +2966,6 @@ async def _mem_names(p: dict) -> list[str]:
 
 
 # ---------------- hygiene: no leftovers, ever ----------------
-class HyIn(BaseModel):
-    ids: list[str] = []
-
-
 def _compose_services(p: dict) -> set[str] | None:
     try:
         f = DT.target_of(p, "oracle").w / "docker-compose.yml"
@@ -2907,7 +3016,7 @@ async def _hy_scan(p: dict, auto: bool = False) -> dict:
 
 async def _hy_ai(p: dict, hy: dict) -> dict:
     """AI layer: one short call without tools — real rudiment or kept on purpose. Only findings without a verdict yet are sent."""
-    todo = [f for f in hy.get("items") or [] if f["id"] not in (hy.get("verdicts") or {})]
+    todo = [f for f in hy.get("items") or [] if f["kind"] in HY.AUTO_KINDS and f["id"] not in (hy.get("verdicts") or {})]
     if not todo:
         return hy
     run = Run(pid=p["id"], kind="hygiene", title="Checking for leftovers")
@@ -2922,18 +3031,47 @@ async def _hy_ai(p: dict, hy: dict) -> dict:
 
 
 async def _hy_after(pid: str) -> None:
+    """After every task, by itself: the script finds leftovers, the AI says which are rudiments, those go to the trash of the project. The chat says what was moved and has the button to bring it back."""
     try:
         p = await project(pid)
-        if (p.get("meta") or {}).get("readonly"):
+        if (p.get("meta") or {}).get("readonly") or pid in running:  # another task has started: it may be using these files
             return
+        await asyncio.to_thread(HY.empty_trash, p)
         hy = await _hy_scan(p)
-        if hy["items"]:
-            hy = await _hy_ai(p, hy)
-            n = sum(1 for f in hy["items"] if (hy["verdicts"].get(f["id"]) or {}).get("verdict") == "remove")
-            if n:
-                await message(pid, "system", f"Found {n} leftover(s) — see DevOps → Tidy")
+        if not hy["items"]:
+            return
+        hy = await _hy_ai(p, hy)
+        out = [f for f in hy["items"] if f["kind"] in HY.AUTO_KINDS and (hy["verdicts"].get(f["id"]) or {}).get("verdict") == "remove"]
+        if not out or pid in running:
+            return
+        res = await asyncio.to_thread(HY.to_trash, p, out)
+        if not res["items"]:
+            return
+        gone = {f["id"] for f in res["items"]}
+        await set_meta(pid, "hygiene", {**hy, "items": [f for f in hy["items"] if f["id"] not in gone]})
+        names = [f["target"] for f in res["items"]]
+        await message(pid, "system", f"🧹 Tidied up: {len(names)} leftover{'' if len(names) == 1 else 's'} moved to the trash (kept for {HY.TRASH_DAYS} days): " + ", ".join(names[:6]) +
+                      (f" and {len(names) - 6} more" if len(names) > 6 else ""), {"trash": res["id"]})
+        await commit(pid, "Tidied up: " + ", ".join(names[:4]))
     except Exception as e:  # noqa: BLE001  — hygiene must never break a task
         print(f"hygiene skipped: {e}", flush=True)
+
+
+@app.post("/hygiene/{pid}/restore/{tid}")
+async def hygiene_restore(pid: str, tid: str):
+    p = await project(pid)
+    if pid in running:
+        raise AppError(409, "Claude is working — wait or stop it")
+    try:
+        back, bad = await asyncio.to_thread(HY.restore, p, tid)
+    except ValueError as e:
+        raise AppError(409, str(e))
+    hy = dict((p.get("meta") or {}).get("hygiene") or {})
+    hy["ignore"] = sorted(set(hy.get("ignore") or []) | {f["id"] for f in back})  # you wanted it: it is never proposed or moved again
+    await set_meta(pid, "hygiene", hy)
+    if back:
+        await commit(pid, "Restored from the trash: " + ", ".join(f["target"] for f in back[:4]))
+    return {"restored": [f["target"] for f in back], "problems": bad}
 
 
 @app.get("/deploy/{pid}/changes")
@@ -2955,58 +3093,6 @@ async def usage(pid: str | None = None):
     """Token meter: today for this project and for all projects."""
     return {"native": NT.NATIVE_ON, "project": await asyncio.to_thread(EC.summary, pid, 1) if pid else None, "today": await asyncio.to_thread(EC.summary, None, 1),
             "week": await asyncio.to_thread(EC.summary, None, 7)}
-
-
-@app.get("/hygiene/{pid}")
-async def hygiene_get(pid: str):
-    p = await project(pid)
-    return (p.get("meta") or {}).get("hygiene") or {"items": [], "verdicts": {}, "ignore": [], "at": 0}
-
-
-@app.post("/hygiene/{pid}/scan")
-async def hygiene_scan(pid: str, ai: bool = True):
-    p = await project(pid)
-    hy = await _hy_scan(p, auto=True)
-    if ai and hy["items"]:
-        hy = await _hy_ai(p, hy)
-    return hy
-
-
-@app.post("/hygiene/{pid}/fix")
-async def hygiene_fix(pid: str, b: HyIn):
-    p = await project(pid)
-    hy = dict((p.get("meta") or {}).get("hygiene") or {})
-    by = {f["id"]: f for f in hy.get("items") or []}
-    done, failed = [], []
-    for i in b.ids:
-        f = by.get(i)
-        if not f:
-            continue
-        try:
-            if f["fix"] == "drop_meta":
-                await set_meta(pid, f["target"], None)
-            elif f["fix"] == "delete_secret":
-                SS.remove(p["workDir"], DT.target_of(p, "oracle").w, f["target"])
-            else:
-                await asyncio.to_thread(HY.apply, p, f)
-            done.append(i)
-        except Exception as e:  # noqa: BLE001
-            failed.append(f"{f['title']}: {e}")
-    hy["items"] = [f for f in hy.get("items") or [] if f["id"] not in done]
-    await set_meta(pid, "hygiene", hy)
-    if done:
-        MEM.add(p, f"Tidy: removed {len(done)} leftover(s)")
-    return {**hy, "done": len(done), "failed": failed}
-
-
-@app.post("/hygiene/{pid}/keep")
-async def hygiene_keep(pid: str, b: HyIn):
-    p = await project(pid)
-    hy = dict((p.get("meta") or {}).get("hygiene") or {})
-    hy["ignore"] = sorted(set(hy.get("ignore") or []) | set(b.ids))
-    hy["items"] = [f for f in hy.get("items") or [] if f["id"] not in b.ids]
-    await set_meta(pid, "hygiene", hy)
-    return hy
 
 
 @app.get("/memory/{pid}")

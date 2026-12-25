@@ -42,7 +42,8 @@ export const WORLDS = [
   { id: 'tests', icon: 'check', title: 'Tests', step: 4, color: '#30d158', hint: 'The tests of the project: run them, see what they cover, let Claude write them', notWeb: true, pcOnly: true },
   { id: 'devops', icon: '4', title: 'DevOps', step: 4, color: '#30d158', hint: 'Servers, deploy, containers and tests' },
   { id: 'servers', icon: 'S', title: 'Servers', color: '#64d2ff', hint: 'All connected servers and their state', global: true, pcOnly: true },
-  { id: 'optimize', icon: 'bolt', title: 'Optimize', color: '#ffd60a', hint: 'One shared database and cache for all apps on a server', global: true, pcOnly: true },
+  // opened with the button on Servers, not a tab of its own
+  { id: 'optimize', icon: 'bolt', title: 'Optimize', color: '#ffd60a', hint: 'One shared database and cache for all apps on a server', global: true, pcOnly: true, nav: false },
 ];
 // What the code IS. Immersa works on any code; the tabs that only make sense for a web app (DevOps, Servers, Optimize) are shown for web apps
 // and for projects whose kind is not known yet - never for a bot, a script, a library...
@@ -61,6 +62,8 @@ export function setKind(k) { // the person corrects the guess: it is saved in th
 }
 // Which chat belongs to what is on screen: Architecture / Logic / Code -> architecture chat; DevOps -> DevOps chat, its Tests tab -> Tests chat; Servers / Optimize -> DevOps chat.
 export const chatChannel = () => (state.world === 'devops' ? (state.devTab === 'tests' ? 'tests' : 'devops') : state.world === 'servers' || state.world === 'optimize' ? 'devops' : 'arch');
+/** Opens DevOps on one of its tabs from anywhere (a chat card, a toast). */
+export function openDevops(tab) { try { localStorage.setItem('vrsb-devops-tab', tab); } catch { /* private mode */ } setWorld('devops'); emit('devopsTab', tab); }
 export function setDevTab(t) { if (state.devTab !== t) { state.devTab = t; emit('devTab', t); } }
 export function setWorld(w) {
   if (w === state.world) return;
@@ -393,11 +396,8 @@ export const deleteProject = (pid, server = false) => api(`/api/p/${pid}${server
 export const newChat = (ch = 'arch') => api(`/api/p/${state.project.id}/newchat`, { ch });
 export const setFrontend = (pid, url) => api(`/api/p/${pid}/frontend`, { url }, 'PUT').then(r => (reloadProject(), r));
 export const deployChanges = pid => api(`/api/p/${pid}/deploy-changes`);
+export const trashRestore = id => api(`/api/hygiene/${state.current}/restore/${id}`, {});
 export const memoryGet = () => api(`/api/memory/${state.current}`);
-export const hygieneGet = () => api(`/api/hygiene/${state.current}`);
-export const hygieneScan = () => api(`/api/hygiene/${state.current}/scan`, {});
-export const hygieneFix = ids => api(`/api/hygiene/${state.current}/fix`, { ids });
-export const hygieneKeep = ids => api(`/api/hygiene/${state.current}/keep`, { ids });
 // ---------------- Settings → Keys ----------------
 state.keys = null;
 export async function loadKeys() { try { state.keys = (await api('/api/keys')).keys; emit('keys', state.keys); } catch {} return state.keys; }
