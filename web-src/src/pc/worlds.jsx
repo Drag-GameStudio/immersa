@@ -368,6 +368,12 @@ function ImportModal() {
   const [path, setPath] = useState(null);   // the chosen folder
   const [guess, setGuess] = useState(null); // what Immersa thinks it is
   const [kind, setKind] = useState('');     // '' = decide automatically
+  const [url, setUrl] = useState('');       // or: a GitHub repository to download
+  const clone = async e => {
+    e.preventDefault(); setBusy(true);
+    try { const r = await C.githubClone(url.trim()); closeModal(); C.setWorld('arch'); toast('GitHub', `“${r.title}” was downloaded to ${r.path}. Reading the code…`, '#3fb950'); }
+    catch (x) { setBusy(false); toast('GitHub', x.message, '#ff7b72'); }
+  };
   const pick = async p => {
     setPath(p); setGuess(null); setKind('');
     try { setGuess(await C.detectKind(p)); } catch { setGuess({ kind: '', reason: '', title: '' }); }
@@ -388,6 +394,10 @@ function ImportModal() {
         <p className="muted">Pick the project folder. It is linked <b>read-only</b>: Immersa and Claude never change it —
           Claude reads the code and builds the architecture, logic and file map. You can allow edits later in the Code world.</p>
         <FolderPicker onPick={pick} pickLabel="Choose this folder" />
+        <form className="row" style={{ gap: 8, marginTop: 12 }} onSubmit={clone}>
+          <input value={url} onChange={e => setUrl(e.target.value)} placeholder="Or a GitHub repository: https://github.com/owner/name" aria-label="GitHub repository" style={{ flex: 1, minWidth: 0 }} />
+          <button className="ghost-btn" disabled={busy || !url.trim()}>{busy ? 'Downloading…' : 'Download from GitHub'}</button>
+        </form>
       </>}
       {path && <>
         <div className="crumb">{path}</div>

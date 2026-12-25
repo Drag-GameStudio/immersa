@@ -306,6 +306,11 @@ class Service(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await self.save("still saved"))
         self.assertTrue(any("not synced" in x for x in self.log))
 
+    async def test_an_imported_repository_without_a_git_identity(self):
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_COUNT": "0"}):
+            subprocess.run(["git", "init", "-q"], cwd=self.d, check=True)
+            self.assertTrue(await self.save("first"))
+
     async def test_no_architecture_yet_is_explained(self):
         self.p["board"] = normalize_board({})
         await self.save("first")

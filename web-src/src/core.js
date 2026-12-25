@@ -91,7 +91,7 @@ export async function api(path, body, method) {
   const ct = r.headers.get('content-type') || '';
   const data = ct.includes('json') ? await r.json().catch(() => ({})) : await r.text();
   if (r.status === 401) { emit('needPin'); throw new Error('PIN required'); }
-  if (!r.ok) throw new Error(data?.error || data || `HTTP ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(data?.error || data || `HTTP ${r.status}`), { status: r.status });
   return data;
 }
 export async function submitPin(pin) {
@@ -277,6 +277,10 @@ export function loadHistory() {
 export const commitVersion = message => api(`/api/p/${state.project.id}/commit`, { message });
 export const archSyncState = () => api(`/api/p/${state.project.id}/arch-sync`);
 export const archSyncSet = body => api(`/api/p/${state.project.id}/arch-sync`, body);
+export const githubAccount = () => api('/api/github');
+export const githubState = (fetchToo = false) => api(`/api/p/${state.project.id}/github?fetch=${fetchToo}`);
+export const githubDo = (action, body = {}) => api(`/api/p/${state.project.id}/github/${action}`, body);
+export async function githubClone(url, kind) { const r = await api('/api/github/clone', { url, ...(kind ? { kind } : {}) }); await selectProject(r.id, true); return r; }
 export const restoreVersion = hash => api(`/api/p/${state.project.id}/restore`, { hash });
 export const showVersion = hash => api(`/api/p/${state.project.id}/show?hash=${hash}`);
 export const saveSettings = (projectsRoot, moveExisting) => api('/api/settings', { projectsRoot, moveExisting });
