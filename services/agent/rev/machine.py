@@ -44,7 +44,7 @@ class Image:
     def __init__(self, data: bytes):
         self.d, self.touched, self.notes = bytearray(data), [], []
         self.size0 = len(data)
-        self.imports: dict[str, int] = {}  # name -> address of the pointer (Windows) or of the stub (Linux)
+        self.imports: dict[str, int] = {}  # name -> address of the pointer the loader fills in
         self.relocs: list[tuple[int, int, int]] = []  # (address, type, place of the entry in the file)
         if data[:2] == b"MZ":
             self._pe()
@@ -99,6 +99,14 @@ class Image:
         low = self.sections[0][0] - self.sections[0][2]  # behind everything in memory and in the file; in front: room for the table of segments
         self.top = max(max((a + s + 0xFFF) // 0x1000 * 0x1000 for a, s, *_ in self.sections), (low + len(self.d) + 0xFFF) // 0x1000 * 0x1000) + HEAD_ROOM
         self.overlay = None
+        from elftools.elf.relocation import RelocationSection
+        jump = (6, 7)  # GLOB_DAT, JUMP_SLOT: the same numbers for 32 and 64 bits
+        for s in e.iter_sections():
+            if isinstance(s, RelocationSection) and s.header.sh_link:
+                sym = e.get_section(s.header.sh_link)
+                for r in s.iter_relocations():
+                    if r["r_info_type"] in jump and r["r_info_sym"] and sym.get_symbol(r["r_info_sym"])["st_info"]["type"] in ("STT_FUNC", "STT_NOTYPE", "STT_GNU_IFUNC"):
+                        self.imports.setdefault(sym.get_symbol(r["r_info_sym"]).name, r["r_offset"])
 
     def off(self, addr: int) -> int:
         for a, vs, off, size, _x in self.sections:
@@ -372,7 +380,9 @@ def functions(img: Image, files: dict[str, str], sizes, work: Path, extra: list,
             if plain(u) in known or s in known:
                 continue
             if s in img.imports:
-                if img.kind == "pe" and not plain(u).startswith("__imp_") and "__imp_" not in u:
+                if img.bits == 32 and img.kind == "elf" and img.aslr:
+                    raise MachineError(f"{s}: system functions cannot be called from a new function of a 32-bit position-independent program")
+                if "__imp_" not in u:
                     stubs[u] = len(code)
                     v = img.imports[s]
                     code += b"\xff\x25" + (struct.pack("<i", v - (at + len(code) + 6)) if img.bits == 64 else struct.pack("<I", v)) + b"\xcc\xcc"

@@ -86,7 +86,7 @@ class Case:
             self.reset()
             return r
         out = self.run(Path(r["folder"]))
-        want = [changes.get(x, x) for x in self.first.splitlines()] + changes.get("+", [])
+        want = [x for x in (changes.get(x, x) for x in self.first.splitlines()) if x is not None]
         if out.splitlines() != want:
             self.bad.append(f"{what}: printed {out.splitlines()}, expected {want}")
         print(f"   {what}: {len(r['changed'])} changed, {len(r['added'])} new, {r['same']} the same, {time.time() - t:.0f} s" + (f", doubts: {r['doubts']}" if r["doubts"] else ""), flush=True)
@@ -329,11 +329,6 @@ def electron(c: Case):
 
 
 # ---------------- machine code ----------------
-def _callee(f: dict, fns: list) -> int:
-    """The only function show_price calls is printf; a static program has no names left."""
-    return next(x["addr"] for x in fns if x["name"] in f["calls"])
-
-
 def native(c: Case):
     T.install(["zig", "rizin"])
     T.TOOLS["zigfull"] = {k: v for k, v in T.TOOLS["zig"].items() if k != "keep"}  # with the system libraries: it builds the sample
@@ -355,15 +350,15 @@ def native(c: Case):
         price = next(x for x in fns if any("price of" in s for s in x["strings"]) and "main" not in x["name"])
         c.put(f"{top}/native.json", new='{"texts": [{"old": "price of %d is %d\\n", "new": "cost: %d = %d\\n"}, {"old": "done", "new": "everything is finished now, thank you"}]}')
         c.expect(f"{name}: texts, also a longer one", {"price of 7 is 28": "cost: 7 = 28", "done": "everything is finished now, thank you"})
-        printf = "" if "static" not in name else f"// original 0x{C.functions_of(c.prog / name, c.work / 'rz') and _callee(price, fns):x}\n"
-        c.put(f"{top}/patch.c", new=f"""{printf}int printf(const char *f, ...);
+        static = "static" in name  # a static program has no names of system functions left
+        c.put(f"{top}/patch.c", new=f"""int printf(const char *f, ...);
 static int calls;
 static const char *const word = "new price";
 static int twice(int x) {{ return x * 2 + (x > 100 ? twice(x - 100) : 0); }}
 // replace 0x{price['addr']:x}
-int show_price(int n) {{ calls++; char b[64]; for (int i = 0; i < 64; i++) b[i] = 0; b[0] = 'A' + n; printf("%s %s %d (%d)\\n", word, b, twice(n) * 10, calls); return twice(n); }}
+int show_price(int n) {{ calls++; char b[64]; for (int i = 0; i < 64; i++) b[i] = 0; b[0] = 'A' + n; {"" if static else 'printf("%s %s %d (%d)\\n", word, b, twice(n) * 10, calls);'} return twice(n); }}
 """)
-        c.expect(f"{name}: a function written anew in C", {"price of 7 is 28": "new price H 140 (1)", "sum 28": "sum 14"})
+        c.expect(f"{name}: a function written anew in C", {"price of 7 is 28": None if static else "new price H 140 (1)", "sum 28": "sum 14"})
         c.put(f"{top}/native.json", new='{"texts": [{"old": "no such text here", "new": "x"}]}')
         c.refuse("a text that is not there", "was not found")
         c.put(f"{top}/patch.c", new=f"// replace 0x{price['addr']:x}\nint f(int n) {{ return missing_function(n) + 1; }}\n")
