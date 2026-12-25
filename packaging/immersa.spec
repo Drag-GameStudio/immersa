@@ -10,6 +10,8 @@ for pkg in ("services", "shared", "uvicorn", "anyio", "starlette", "fastapi", "h
     except Exception:
         pass
 hidden += ["launcher", "immersa_gui", "webview", "proxy_tools", "bottle", "sqlite3", "ssl", "asyncio", "encodings.idna"]
+# 1.1 reads test reports (xml) and test files (ast). Naming them here also changes the engine id: a 1.0 exe may lack them, so it is offered the full installer and not a files-only update.
+hidden += ["ast", "xml.etree.ElementTree"]
 datas = [
     (str(ROOT / "VERSION"), "."),  # the one place the version number lives
     (str(ROOT / "web"), "web"),

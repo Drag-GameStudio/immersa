@@ -16,7 +16,8 @@ Immersa turns an idea (spoken in VR, or typed on a PC) or an existing project fo
  SQLite,       Claude Code      Git: commit   speech ↔ text
  code map      runner, DevOps,  per step,
                deploy, tests,   history,
-               hygiene, memory  restore
+               hygiene, memory  restore,
+                               GitHub, sync
 ```
 
 | Service | Responsibility | State |
@@ -53,7 +54,25 @@ This takes milliseconds to a fraction of a second ([measurements](BENCHMARK.md))
 - **Structured outputs.** Plans and verdicts are JSON blocks, validated before they are applied.
 - **Automatic versions.** `vcs` commits after every step, so any step can be undone.
 
-## 5. Safety boundaries
+## 5. Tests that can be trusted
+
+Two engines, one rule: the code measures the tests, it does not believe them.
+
+| | Web apps | Every other kind |
+|---|---|---|
+| Tests | HTTP scenarios in `.immersa_cache/deploy/tests.json`, run against the real containers | the project's own tests (pytest, Jest, go test, cargo, JUnit, xUnit…), or any command from `codetests.json` |
+| Runner | `services/agent/devtool.py` | `services/agent/codetests.py` |
+| Coverage | endpoints that a test calls with success (`quality.py`) | lines executed, child processes included |
+| Gate | 80%, no test that proves nothing, a stack like production | 80%, no skipped test, no test that proves nothing |
+
+A skipped test counts as failed. While the gate is not passed, Claude gets the exact list and repairs it, a limited number of rounds; a round that changes nothing ends the loop.
+
+## 6. Versions, architecture and GitHub
+
+- `services/vcs/archsync.py`: every version is compared with the one the architecture was last synced with. Two scans of the code are compared and only the difference is applied, so the user's own cards, texts and positions stay. The result is committed together with the code. Commits made outside Immersa are followed every 15 seconds, read-only for the repository. The sync state lives in `data/archsync/`.
+- `services/vcs/github.py`: publish, push, pull, pull requests, clone. The token is given to Git through the environment of that one process. No force push, no rewritten history.
+
+## 7. Safety boundaries
 
 | Boundary | How it is enforced |
 |---|---|
@@ -62,16 +81,17 @@ This takes milliseconds to a fraction of a second ([measurements](BENCHMARK.md))
 | Secrets | Kept in a per-project store, never committed (`.gitignore`), excluded from the cache mirror; the unused-secret check flags leftovers |
 | User files | Cleanup never deletes anything in the user's project without a click; only Immersa's own leftovers are removed automatically |
 
-## 6. Deployment and DevOps
+## 8. Deployment and DevOps
 
 The user adds a server (IP and login). Immersa checks it, sets it up (Docker and a reverse proxy), builds the project's containers, deploys, attaches a domain and shows the running containers and logs. Updates redeploy the changed services. A load test and a hygiene pass (leftover files, unused secrets, stale Dockerfiles) are part of the same flow. In VR the same data is a curved "DevOps wall".
 
-## 7. Install and packaging
+## 9. Install and packaging
 
 `install.bat` runs `install.ps1`, which installs only what is missing (Python, Git, Node.js, Docker Desktop with WSL 2, OpenSSH, Claude Code). It prefers winget and falls back to downloading signed installers directly, so it also works on machines without winget. A record of what it installed (`.immersa-install.json`) lets `uninstall.ps1` remove only those things. Python dependencies live in a private `.venv`.
 
-## 8. Known limits
+## 10. Known limits
 
 - The instant scan is heuristic: it reads dependency files and common framework patterns, not every framework. Unknown frameworks produce fewer cards and routes, never a crash.
 - Deploying needs the user's own server (or the local Docker engine); Immersa does not host applications itself.
+- Coverage of a language is measured only when its coverage tool is installed (Rust needs `cargo-llvm-cov`, Java the JaCoCo plugin…); without it the gate says “not measured” and does not pass.
 - Code generation quality is bounded by Claude Code and the plan the user approves.
