@@ -65,8 +65,11 @@ def group_names(names: Counter, low: int = 4, high: int = 16) -> dict[str, str]:
         big, c = sizes.most_common(1)[0]
         if c * 2 <= sum(sizes.values()) or big.startswith("("):
             break
-        deep = {n: ".".join(split[n][:big.count(".") + 2]) for n, g in best.items() if g == big}
-        if len(set(deep.values())) < 3:
+        for more in range(2, 6):
+            deep = {n: ".".join(split[n][:big.count(".") + more]) for n, g in best.items() if g == big}
+            if len(set(deep.values())) >= 3:
+                break
+        else:
             break
         best.update(deep)
         sizes = Counter()
