@@ -1,7 +1,7 @@
 name: ci
 on:
   push:
-    branches: [main, nativeUI, exe]
+    branches: [main, nativeUI, exe, GlobalUsage]
   pull_request:
     branches: [main]
 permissions:
@@ -19,7 +19,14 @@ jobs:
         with: { python-version: '3.12' }
       - run: pip install -r requirements.txt
       - name: Unit and smoke tests
-        run: python -m unittest discover tests -v
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest discover tests -v 2>&1 | tee tests.log
+      - name: No test may be skipped (a skipped test checks nothing)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          if grep -E "^OK \(skipped|\.\.\. skipped" tests.log; then echo "Some tests were skipped"; exit 1; fi
       - name: Benchmark harness runs (scans this repository)
         run: python tools/bench_scan.py .
 
