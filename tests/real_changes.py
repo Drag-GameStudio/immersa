@@ -336,7 +336,7 @@ def native(c: Case):
     for target, name in ((("x86_64-windows-gnu", "calc64.exe"), ("x86-windows-gnu", "calc32.exe")) if WIN else (("-no-pie", "calc64"), ("-pie", "calcpie"), ("x86_64-linux-musl", "calcstatic"))):
         for f in c.prog.iterdir():
             f.unlink()
-        sh(*(["gcc", target, "-fPIE" if target == "-pie" else "-fno-pie"] if target.startswith("-") else [T.path("zigfull"), "cc", "-target", target, "-fno-sanitize=all"]), "-O1", "-fno-inline", "-s", SAMPLES / "calc.c", "-o", c.prog / name)
+        sh(*(["gcc", target, "-fPIE" if target == "-pie" else "-fno-pie"] if target.startswith("-") else [T.path("zigfull"), "cc", "-target", target, "-fno-sanitize=all"]), "-O1", "-fno-inline", "-U_FORTIFY_SOURCE", "-s", SAMPLES / "calc.c", "-o", c.prog / name)
         for f in list(c.prog.iterdir()):
             if f.name != name:
                 f.unlink()
