@@ -195,6 +195,10 @@ class Oracle(Target):
         return await O.ssh(holder, cmd + " 2>&1", timeout=timeout, on_line=on_line, keep=keep)
 
     async def sync(self, holder):
+        """The whole project replaces its copy on the server. That copy can be the last one there is (a new PC, a lost folder), so an empty project never replaces it."""
+        from services.projects.codemap import count_code
+        if not await asyncio.to_thread(count_code, self.p["workDir"]):
+            raise O.OracleError(f"The project folder has no code in it: {self.p['workDir']}. Nothing was sent, so the copy on the server stays as it is. Bring the code back first.")
         H.fill_secrets(self.w)
         await O.upload(holder, Path(self.p["workDir"]), self.pid)
 
@@ -591,8 +595,10 @@ async def op(p: dict, target: str, args: list[str], holder=None, on_line=None) -
                    f"last test: {'passed' if ((s.get('targets') or {}).get(t.name) or {}).get('lastTest', {}).get('ok') else 'none/failed'}")
     if cmd == "config":
         H.fill_secrets(t.w)
-        if t.name == "oracle":
-            await t.sync(holder)
+        if not (t.w / "docker-compose.yml").is_file():
+            return 1, f"there is no docker-compose.yml in {t.w}"
+        if t.name == "oracle":  # a check must not replace the project on the server: only the deploy files go there
+            await O.upload_dir(holder, t.w, f"{O.home()}/apps/{t.pid}/.immersa_cache/deploy")
         code, out = await t.compose(holder, "config", "--quiet", timeout=120)
         return code, "docker-compose.yml is valid" if code == 0 else out
     if cmd == "up":
