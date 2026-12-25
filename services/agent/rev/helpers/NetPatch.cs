@@ -498,10 +498,13 @@ class Merger {
         if (t.Namespace == "System" && t.DeclaringType == null && Basic(t.Name) is { } basic) return basic; // int, string… have codes of their own in signatures
         var key = asm.Name + ":" + t.FullName;
         if (outer.TryGetValue(key, out var r)) return r;
-        r = t.DeclaringType != null ? new TypeReference("", t.Name, o, null, t.IsValueType) { DeclaringType = Map(t.DeclaringType) } : new TypeReference(t.Namespace, t.Name, o, Scope(asm), t.IsValueType);
+        bool val = t.IsValueType || Struct(t); // a reference alone does not always know it, and the signature must say it right
+        r = t.DeclaringType != null ? new TypeReference("", t.Name, o, null, val) { DeclaringType = Map(t.DeclaringType) } : new TypeReference(t.Namespace, t.Name, o, Scope(asm), val);
         foreach (var _ in t.GenericParameters) r.GenericParameters.Add(new GenericParameter(r));
         return outer[key] = r;
     }
+
+    static bool Struct(TypeReference t) { try { return t.Resolve()?.IsValueType ?? false; } catch (AssemblyResolutionException) { return false; } }
 
     TypeDefinition Type(TypeDefinition t) {
         if (types.TryGetValue(t, out var to)) return to;
