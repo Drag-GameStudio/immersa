@@ -312,7 +312,6 @@ public class JavaPatch {
                         }
                         case InnerClassesAttribute ic -> {}
                         case NestMembersAttribute nm -> {}
-                        case BootstrapMethodsAttribute bm -> {}
                         default -> cb.with(e);
                     }
                     for (var x : mine) if (!have.contains(x.methodName().stringValue() + x.methodType().stringValue()) || synth.containsKey(n + "." + x.methodName().stringValue() + x.methodType().stringValue())) { if (!by.containsKey("") ) add(cb, n, x, have, remap); }
@@ -402,7 +401,6 @@ public class JavaPatch {
                 case InnerClassesAttribute ic -> cb.with(InnerClassesAttribute.of(ic.classes().stream().map(i -> InnerClassInfo.of(map(i.innerClass().asSymbol()), i.outerClass().map(o -> map(o.asSymbol())), i.innerName().map(u -> u.stringValue()), i.flagsMask())).toList()));
                 case NestMembersAttribute nm -> cb.with(NestMembersAttribute.of(nm.nestMembers().stream().map(x -> cb.constantPool().classEntry(map(x.asSymbol()))).toList()));
                 case NestHostAttribute nh -> cb.with(NestHostAttribute.of(cb.constantPool().classEntry(map(nh.nestHost().asSymbol()))));
-                case BootstrapMethodsAttribute bm -> {}
                 default -> cb.with(e);
             }
         };
