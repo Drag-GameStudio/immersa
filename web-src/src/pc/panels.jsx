@@ -230,8 +230,8 @@ function ModelPick() {
   useEffect(() => { if (!state.models) C.loadModels(); }, []);
   if (!state.models) return null;
   return (
-    <select className="model-pick" aria-label="Claude model" title="Which Claude model works. It applies from the next message" value={state.models.chosen.main}
-      onChange={e => C.setModels({ main: e.target.value }).catch(x => toast('Models', x.message, '#ff7b72'))}><ModelOptions auto="Auto" /></select>
+    <label className="model-pick">Model <select aria-label="Claude model" title="Which Claude model works. It applies from the next message" value={state.models.chosen.main}
+      onChange={e => C.setModels({ main: e.target.value }).catch(x => toast('Models', x.message, '#ff7b72'))}><ModelOptions auto="Auto" /></select></label>
   );
 }
 
@@ -248,12 +248,12 @@ function Sheet({ title, footer, bodyRef, children, term, drop, fresh }) {
       <div className="sh-head">
         <div className="sh-title">{title}</div>
         <CtxMeter />
-        <ModelPick />
         {busy && <StopBtn small />}
         {fresh && !busy && <button className="ghost nc" title="New chat — clean context, saves tokens" onClick={fresh}>＋ New chat</button>}
         <button className="ghost" title="Continue in terminal" onClick={term}><Terminal /></button>
         <button className="ghost" title="Close" onClick={() => C.setChatOpen(false)}>✕</button>
       </div>
+      <ModelPick />
       <div className="pbody" ref={bodyRef}>{children}</div>
       {(busy || live) && last && (
         <div className={'live-strip' + (live ? ' open' : '')}>

@@ -507,6 +507,14 @@ class WithClaude(Folder):
         self.assertEqual(len(boards), 1)
         self.assertIn("script stays", said[-1])
 
+    def test_every_saved_section_is_accepted(self):
+        # the agent's meta keys must be known to the projects service, or a run ends with "Unknown section"
+        import re
+        from services.projects import app as P
+        used = {k for f in (ROOT / "services").rglob("*.py") for k in re.findall(r'set_meta\([^,\n]+, "(\w+)"', f.read_text(encoding="utf-8"))}
+        self.assertIn("compiled", used)
+        self.assertEqual(used - P.META_KEYS, set())
+
     def test_a_program_that_is_gone(self):
         p = {"id": "p1", "title": "W", "workDir": str(self.root), "board": {"cards": []}, "meta": {"compiled": {"program": str(self.root / "gone")}}}
         with self.assertRaisesRegex(A.ClaudeError, "not there any more"):

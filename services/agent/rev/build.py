@@ -564,7 +564,7 @@ def board(f: dict) -> dict:
     for n in f["notes"][:4]:
         warn.append({"severity": "low", "type": "architecture", "title": "Incomplete" if "hidden" in n or "missing" in n or "could not" in n else "Note", "detail": n[:300], "fix": "", "cards": ["program"]})
     units = sum(len(p["units"]) for p in f["parts"])
-    return {"title": f["name"], "kind": kind_of(f), "summary": f"“{f['name']}”{' by ' + f['company'] if f['company'] else ''}, taken apart without its source code: {f['engine'] or f['tech']}, {len(f['binaries'])} compiled files, {units} own parts, {len(real)} libraries.",
+    return {"title": f["name"], "kind": kind_of(f), "summary": f"“{f['name']}”{' by ' + f['company'] if f['company'] else ''}, taken apart without its source code: {f['engine'] or f['tech']}, {len(f['binaries'])} compiled file{'s' if len(f['binaries']) != 1 else ''}, {units} own parts, {len(real)} libraries.",
             "cards": cards, "links": links, "endpoints": [], "setups": [], "warnings": warn[:8]}
 
 
