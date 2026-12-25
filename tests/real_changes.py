@@ -293,10 +293,44 @@ def python(c: Case):
 
 
 # ---------------- Electron ----------------
+def electronapp(c: Case):
+    """A small app in a real Electron: it is started, prints and closes itself."""
+    ver, os_ = "33.4.11", "win32" if WIN else "linux"
+    z = c.work / "e.zip"
+    urllib.request.urlretrieve(f"{GH}electron/electron/releases/download/v{ver}/electron-v{ver}-{os_}-x64.zip", z)
+    with zipfile.ZipFile(z) as f:
+        f.extractall(c.prog)
+    exe = "electron.exe" if WIN else "electron"
+    (c.prog / exe).chmod(0o755)
+    if not WIN:
+        for x in ("chrome_crashpad_handler", "chrome-sandbox"):
+            (c.prog / x).chmod(0o755)
+    (c.prog / "resources" / "default_app.asar").unlink()
+    src = c.work / "app"
+    (src / "lib").mkdir(parents=True)
+    (src / "package.json").write_text('{"name": "notes", "version": "1.0.0", "main": "main.js"}')
+    (src / "main.js").write_text("const { app } = require('electron');\nconst greet = require('./lib/greet');\napp.whenReady().then(() => { console.log(greet('bob')); console.log('files', require('fs').readdirSync(__dirname).length); app.quit(); });\n")
+    (src / "lib" / "greet.js").write_text("module.exports = name => 'hello ' + name;\n")
+    npx = shutil.which("npx")
+    sh(npx, "--yes", "@electron/asar@3", "pack", src, c.prog / "resources" / "app.asar")
+    start = [] if WIN else ["xvfb-run", "-a"]
+    c.run = lambda d: "\n".join(x for x in sh(*start, d / exe, "--no-sandbox", "--disable-gpu").splitlines() if x.startswith(("hello", "HELLO", "files")))
+    c.analyze()
+    if len(c.first.splitlines()) != 2:
+        raise RuntimeError(f"the sample does not run here: {c.first}")
+    c.put("app/lib/greet.js", ("'hello ' + name", "require('./loud')('hello ' + name)"))
+    c.put("app/lib/loud.js", new="module.exports = t => t.toUpperCase() + '!';\n")
+    c.expect("a changed and a new file", {"hello bob": "HELLO BOB!"})
+    c.put("app/lib/greet.js", ("'hello ' + name", "('hello ' + name"))
+    c.refuse("wrong syntax", "greet.js(")
+    c.put("app/package.json", ('"main"', "main"))
+    c.refuse("wrong JSON", "package.json")
+
+
 def electron(c: Case):
     """A real Electron program (draw.io). It has no window here, so the changed archive is checked by reading it back."""
     z = c.work / "e.zip"
-    urllib.request.urlretrieve(GH + "jgraph/drawio-desktop/releases/download/v24.7.17/draw.io-24.7.17-windows.zip", z)
+    urllib.request.urlretrieve(GH + "jgraph/drawio-desktop/releases/download/v33.0.9/draw.io-33.0.9-windows.zip", z)
     with zipfile.ZipFile(z) as f:
         f.extractall(c.prog)
     c.run = lambda d: ""
@@ -407,7 +441,7 @@ def android(c: Case):
     c.refuse("wrong smali", ".smali")
 
 
-CASES = {"net8": net8, "java": java, "python": python, "native": native, "android": android, "electron": electron, "nuget": nuget, **({"net48": net48} if WIN else {}), **({"onefile": onefile} if shutil.which("dotnet") else {})}
+CASES = {"net8": net8, "java": java, "python": python, "native": native, "android": android, "electron": electron, **({"electronapp": electronapp} if shutil.which("npx") and (WIN or shutil.which("xvfb-run")) else {}), "nuget": nuget, **({"net48": net48} if WIN else {}), **({"onefile": onefile} if shutil.which("dotnet") else {})}
 
 
 def main(names: list[str]) -> int:
