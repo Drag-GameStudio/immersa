@@ -146,6 +146,14 @@ class Installer(unittest.TestCase):
         self.assertNotIn("msec.exe", t)                              # regression: typo for msiexec.exe
         self.assertIn("msiexec.exe", t)
 
+    def test_a_folder_moved_from_another_pc_gets_a_new_environment(self):
+        """.venv remembers the path of the Python it was made with; the file exists but does not start ("No Python at C:\\Users\\old...")."""
+        for n in ("install.ps1", "start.ps1"):
+            t = (ROOT / n).read_text(encoding="utf-8-sig")
+            self.assertIn("if (-not (Test-Venv))", t)
+            self.assertNotIn("if (-not (Test-Path '.venv\\Scripts\\python.exe')) {\n", t.replace("\r\n", "\n"))
+        self.assertIn("-m venv --clear .venv", (ROOT / "install.ps1").read_text(encoding="utf-8-sig"))
+
     def test_uninstall_removes_only_recorded(self):
         t = (ROOT / "uninstall.ps1").read_text(encoding="utf-8-sig")
         self.assertIn(".immersa-install.json", t)
