@@ -22,6 +22,8 @@ function Refresh-Path {
     $env:Path = "$m;$u;$env:USERPROFILE\.local\bin;$env:APPDATA\npm"
 }
 function Has($cmd) { [bool](Get-Command $cmd -ErrorAction SilentlyContinue) }
+# The private environment remembers the full path of the Python it was made with: after the folder was moved to another PC (or that Python was removed) the file is there but does not start.
+function Test-Venv { if (-not (Test-Path '.venv\Scripts\python.exe')) { return $false }; & .venv\Scripts\python.exe -c 'import sys' *> $null; return ($LASTEXITCODE -eq 0) }
 
 # ---- record of what this installer adds (for uninstall.bat) ----
 # -Exe: called by the Windows installer (Immersa-Setup.exe). The program has its own Python inside, so Python and pip are skipped;
@@ -241,8 +243,11 @@ if (-not $pyCmd -and (Has 'python')) { $pyCmd = @('python') }
 if ($pyCmd) {
     $pyArgs = @($pyCmd | Select-Object -Skip 1)
     # Packages go ONLY into the private environment .venv inside the Immersa folder - never into the system Python.
-    if (-not (Test-Path '.venv\Scripts\python.exe')) { & $pyCmd[0] @pyArgs -m venv .venv }
-    if (-not (Test-Path '.venv\Scripts\python.exe')) { Bad 'Could not create the private Python environment (.venv). Nothing was installed into your system Python.' }
+    if (-not (Test-Venv)) {
+        if (Test-Path '.venv') { Say '  The private Python environment belongs to another PC or to a removed Python - making a new one' 'Gray' }
+        & $pyCmd[0] @pyArgs -m venv --clear .venv
+    }
+    if (-not (Test-Venv)) { Bad 'Could not create the private Python environment (.venv). Nothing was installed into your system Python.' }
     else {
         $env:PIP_REQUIRE_VIRTUALENV = '1'   # pip refuses to install anywhere except a virtual environment
         & .venv\Scripts\python.exe -m pip install -q --disable-pip-version-check --upgrade pip

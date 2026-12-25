@@ -220,6 +220,15 @@ class Plans(unittest.TestCase):
         self.assertIn(str(d / "requirements.txt"), p.prepare[1])
         self.assertIn("testrun", p.cmd[0])  # nothing is installed into the user's own Python
 
+    def test_an_environment_from_another_pc_is_not_used(self):
+        d = mk({"a.py": "", "tests/test_a.py": ""})
+        for rel in ("Scripts/python.exe", "bin/python"):
+            for v in (".venv", ".immersa_cache/testrun/env"):
+                (d / v / rel).parent.mkdir(parents=True, exist_ok=True)
+                (d / v / rel).write_text("No Python at 'C:/Users/old/python.exe'", encoding="utf-8")
+        self.assertIsNone(CT._venv_python(d / ".venv"))
+        self.assertIn("--clear", CT.plans(d)[0].prepare[0])  # a new private one is made, the project's own folder is not touched
+
     def test_inside_the_exe_immersa_never_starts_itself_as_python(self):
         with mock.patch.object(sys, "frozen", True, create=True), mock.patch.object(CT, "_exe", lambda n: "C:/WindowsApps/python3.exe" if n == "python3" else ""):
             self.assertEqual(CT.system_python(), "")

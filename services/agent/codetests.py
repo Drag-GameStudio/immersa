@@ -113,8 +113,9 @@ def _quiet(cmd: list[str], cwd: Path, timeout: int = 40) -> tuple[int, str]:
 
 
 def _venv_python(d: Path) -> Path | None:
+    """The Python of an environment, when it really starts: an environment copied from another PC still has the file, but it points to a Python that is not there."""
     for rel in ("Scripts/python.exe", "bin/python"):
-        if (d / rel).is_file():
+        if (d / rel).is_file() and _quiet([str(d / rel), "-c", "import sys"], d)[0] == 0:
             return d / rel
     return None
 
@@ -140,7 +141,7 @@ def _python_plan(root: Path, out: Path, prepare: bool) -> Plan:
             base = system_python()
             if not base:
                 raise TestError("Python is not installed on this PC, so the Python tests cannot run. Install it from python.org and try again.")
-            prep.append([base, "-m", "venv", str(env)])
+            prep.append([base, "-m", "venv", "--clear", str(env)])
             py = env / ("Scripts/python.exe" if IS_WIN else "bin/python")
         marks = [f for f in ("requirements.txt", "requirements-dev.txt", "requirements-test.txt", "dev-requirements.txt", "pyproject.toml", "setup.py", "setup.cfg") if (root / f).is_file()]
         stamp = "|".join(f"{f}:{(root / f).stat().st_mtime_ns}" for f in marks)
