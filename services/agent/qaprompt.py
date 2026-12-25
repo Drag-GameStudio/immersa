@@ -26,6 +26,16 @@ Write black-box HTTP scenario tests into tests.json. They will be run later by a
   • "public" - on the real site (real database: be gentle, remove what you create).
 A failing test must mean a real defect. A passing suite must mean the product really works. Flaky, order-dependent, status-code-only tests are worthless.
 
+LIKE IN PRODUCTION (hard rules: Immersa checks them by code after you)
+  • The tests talk to the REAL running product exactly as its users do: the built containers, the real database, the real auth. Never a mock, a stub, a fake endpoint, a test-only route or a
+    debug switch, never direct access to the database to prepare or check something the API can do (the database is only for "exec" clean-up).
+  • Use realistic data: names with spaces and non-Latin letters, real-looking e-mails, amounts with decimals, dates in the future; the same headers and content types the front end sends.
+  • Walk the ways real users walk: sign up -> sign in -> create -> find it in the list -> change -> check -> delete; not only single requests.
+  • NOTHING IS SKIPPED: no "skip", "disabled", "todo" keys, no empty tests, no expect lists that accept both success and refusal ([200, 404]) to make a test pass. A test that cannot run
+    counts as FAILED. If a feature really cannot be tested (a paid third party), do not write a fake test: name it in your answer.
+  • FUNCTIONAL COVERAGE of at least 80% is a gate: Immersa counts an endpoint only when a test sends it a request that must SUCCEED (2xx/3xx). "covers" labels and 401 checks do not count.
+  • Every feature also gets NEGATIVE tests: wrong input, no rights, another user's data, repeated and out-of-order actions, limits.
+
 STEP 1 - DISCOVER (do not guess; read the code and ask the running site)
   1. The OpenAPI contract of the running site is already below (fields marked * are required, AUTH = needs sign-in). Do NOT fetch /openapi.json again.
 @OPENAPI@
@@ -43,7 +53,7 @@ STEP 2 - DESIGN: a coverage matrix, then the tests. Use these groups (field "gro
                password (no user enumeration), missing/garbage/expired token 401, "me"/profile with the token, sign out / refresh if they exist, password rules if the app has them.
   authz        EVERY private endpoint: without a token 401 (or 403) - one test per endpoint group, with "covers". With a token: works. Object-level access (the #1 API risk): user A creates a
                record, user B (a second test user created in the same test) must get 403/404 on read, update and delete of A's record. Role-protected endpoints (admin): a normal user gets 403.
-               Never use or create admin accounts; if a role cannot be tested without one, skip it and say so.
+               Never use or create admin accounts; if a role cannot be tested without one, say so in your answer (do not write an empty test).
   crud         for each resource: create -> (201 + body has id, correct types) -> read it back (fields equal what was sent) -> list contains it -> update -> read again (changed) -> delete (200/204)
                -> read again 404. Check pagination/filter/sort parameters if they exist (limit respected, page past the end is empty or 4xx, bad value is 4xx).
   validation   missing required field, wrong type, empty string, very long string (5000+ chars), invalid email, negative / zero / huge numbers, unknown extra fields, malformed JSON
@@ -53,7 +63,7 @@ STEP 2 - DESIGN: a coverage matrix, then the tests. Use these groups (field "gro
                "expectHeader": {"x-powered-by": "absent"} only if it is true for this stack. No attack payloads that could damage data: only harmless probes (e.g. a quote and <b> in a text field stays inert).
   performance  the main GET endpoints answer in time: "maxMs" (1500 for simple reads; the local run is on a fast machine, the public one has network latency - keep budgets generous, never flaky).
 Per endpoint group aim for: 1 happy path + 1 auth/permission check + 2-3 negative cases. Immersa adds the routine contract tests itself (see the OpenAPI section), so you write the meaningful ones: typically 30-70 tests, each worth its tokens. A suite without happy paths and lifecycles is a failure of this task.
-  COVERAGE TARGET: at least 90% of the endpoints listed above (aim for 100%) must appear in some test's "covers", counting both the endpoint and its important methods. For each endpoint write at
+  COVERAGE TARGET: at least 90% of the endpoints listed above (aim for 100%, the gate is 80%) must be CALLED SUCCESSFULLY by some test, counting both the endpoint and its important methods. For each endpoint write at
   least: success, no/invalid token (private ones), validation error (ones with a body), not-found (ones with an id). Then re-read the coverage figure and keep adding tests until the target is met.
   SHARED ACCOUNT (important): sign-up/sign-in must NOT be repeated in every test. Put the account creation once into the top-level "setup" steps (register, log in, "save" the token) and its
   deletion into "teardown"; every test that only needs a signed-in user gets "needsSetup": true and uses {{token}}. Only tests that are ABOUT sign-up/sign-in/duplicates/wrong passwords, and the
