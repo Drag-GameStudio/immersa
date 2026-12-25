@@ -23,7 +23,7 @@ function Refresh-Path {
 }
 function Has($cmd) { [bool](Get-Command $cmd -ErrorAction SilentlyContinue) }
 # The private environment remembers the full path of the Python it was made with: after the folder was moved to another PC (or that Python was removed) the file is there but does not start.
-function Test-Venv { if (-not (Test-Path '.venv\Scripts\python.exe')) { return $false }; & .venv\Scripts\python.exe -c 'import sys' *> $null; return ($LASTEXITCODE -eq 0) }
+function Test-Venv { if (-not (Test-Path '.venv\Scripts\python.exe')) { return $false }; $ErrorActionPreference = 'Continue'; & .venv\Scripts\python.exe -c 'import sys' *> $null; return ($LASTEXITCODE -eq 0) }
 
 # ---- record of what this installer adds (for uninstall.bat) ----
 # -Exe: called by the Windows installer (Immersa-Setup.exe). The program has its own Python inside, so Python and pip are skipped;
