@@ -348,7 +348,7 @@ function Settings({ first }) {
   const [cur, setCur] = useState(info.rootChosen ? info.projectsRoot : info.suggestedRoot);
   const [list, setList] = useState(null);
   const [pending, setPending] = useState(false);
-  const [move, setMove] = useState(!info.rootChosen);
+  const [move, setMove] = useState(!info.rootChosen && !info.rootMissing);
   const [newName, setNewName] = useState('');
   const [busy, setBusy] = useState(false);
   const join = (a, n) => a.replace(/[\\/]$/, '') + (a.includes('\\') ? '\\' : '/') + n;
@@ -371,7 +371,7 @@ function Settings({ first }) {
   return (
     <>
       <h3 style={{ marginTop: 0 }}>Projects folder</h3>
-      <p className="muted">{first ? 'Choose where projects live. ' : ''}Each project is its own folder inside, with its own version history (Git).</p>
+      <p className="muted">{info.rootMissing ? <b>The old folder ({info.projectsRoot}) is not on this PC. Choose where your projects are now; the ones found there are linked again. </b> : first ? 'Choose where projects live. ' : ''}Each project is its own folder inside, with its own version history (Git).</p>
       <div className="crumb">{cur}{pending ? '  (will be created)' : ''}</div>
       <div className="row" style={{ marginTop: 8 }}>
         <button disabled={!list?.parent || pending} onClick={() => go(list.parent)}><Ico n="up" size={13} /> Up</button>

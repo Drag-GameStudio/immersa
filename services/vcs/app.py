@@ -733,7 +733,10 @@ async def github_clone(b: CloneIn):
         repo = GH.parse_repo(b.url)
     except GH.GitHubError as e:
         raise _app_error(e)
-    root = Path((await call("projects", "GET", "/settings"))["projectsRoot"])
+    st = await call("projects", "GET", "/settings")
+    if st.get("rootMissing"):
+        raise AppError(409, "The projects folder is not on this PC. Choose another one in ⚙ first.")
+    root = Path(st["projectsRoot"])
     root.mkdir(parents=True, exist_ok=True)
     name = repo.split("/")[1]
     d, k = root / name, 2

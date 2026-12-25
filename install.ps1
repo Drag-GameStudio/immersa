@@ -23,6 +23,8 @@ function Refresh-Path {
 }
 function Has($cmd) { [bool](Get-Command $cmd -ErrorAction SilentlyContinue) }
 # The private environment remembers the full path of the Python it was made with: after the folder was moved to another PC (or that Python was removed) the file is there but does not start.
+# Docker Desktop is installed for all users (Program Files) or for one user (AppData\Local\Programs\DockerDesktop).
+function Docker-Desktop { foreach ($p in "$env:ProgramFiles\Docker\Docker\Docker Desktop.exe", "$env:LOCALAPPDATA\Programs\DockerDesktop\Docker Desktop.exe", "$env:LOCALAPPDATA\Programs\Docker\Docker\Docker Desktop.exe") { if (Test-Path $p) { return $p } } }
 function Test-Venv { if (-not (Test-Path '.venv\Scripts\python.exe')) { return $false }; $ErrorActionPreference = 'Continue'; & .venv\Scripts\python.exe -c 'import sys' *> $null; return ($LASTEXITCODE -eq 0) }
 
 # ---- record of what this installer adds (for uninstall.bat) ----
@@ -203,13 +205,12 @@ if ($LASTEXITCODE -ne 0) {
         else { Bad 'WSL 2 cannot be turned on here: virtualization is off in the BIOS (Intel VT-x / AMD-V / SVM), or this is a virtual machine or Windows Sandbox. Docker was skipped; Immersa itself still works, but building and testing containers on this PC needs Docker.' }
     } else { $wslOk = $false; Bad 'WSL 2 needs admin rights - run install.bat again and click Yes' }
 }
-$dockerExe = "$env:ProgramFiles\Docker\Docker\Docker Desktop.exe"
-if ((Has 'docker') -or (Test-Path $dockerExe)) { Ok 'Docker Desktop' }
+if ((Has 'docker') -or (Docker-Desktop)) { Ok 'Docker Desktop' }
 elseif (-not $wslOk) { Bad 'Docker Desktop skipped (it needs WSL 2)' }
 else {
     Winget-Install 'Docker.DockerDesktop' 'Docker Desktop' | Out-Null
-    if (-not ((Has 'docker') -or (Test-Path $dockerExe))) { if (Direct-Install 'docker') { Rec-Add 'direct' 'docker' } } else { Rec-Add 'winget' 'Docker.DockerDesktop' }
-    if ((Has 'docker') -or (Test-Path $dockerExe)) { Ok 'Docker Desktop'; $reboot = $true } else { Bad 'Docker Desktop was not installed: https://www.docker.com/products/docker-desktop/' }
+    if (-not ((Has 'docker') -or (Docker-Desktop))) { if (Direct-Install 'docker') { Rec-Add 'direct' 'docker' } } else { Rec-Add 'winget' 'Docker.DockerDesktop' }
+    if ((Has 'docker') -or (Docker-Desktop)) { Ok 'Docker Desktop'; $reboot = $true } else { Bad 'Docker Desktop was not installed: https://www.docker.com/products/docker-desktop/' }
 }
 
 Say '4. Claude Code'

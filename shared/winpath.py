@@ -9,6 +9,25 @@ from pathlib import Path
 _cache: dict[str, str] = {}
 
 
+def which(cmd: str, path: str | None = None) -> str | None:
+    """shutil.which, but on Windows only what Windows can start. Docker Desktop, npm and Claude Code put a shell script WITHOUT an extension (for WSL / Git Bash) next to the
+    real docker.exe / npm.cmd; Python may return that script, and starting it ends with "[WinError 193] not a valid Win32 application"."""
+    found = shutil.which(cmd, path=path) if path is not None else shutil.which(cmd)
+    if os.name != "nt" or not found:
+        return found
+    exts = [e.lower() for e in (os.environ.get("PATHEXT") or ".COM;.EXE;.BAT;.CMD").split(";") if e]
+    if os.path.splitext(found)[1].lower() in exts:
+        return found
+    for e in exts:  # the real program next to the script
+        if os.path.isfile(found + e):
+            return found + e
+    for e in exts:  # or in another folder of PATH
+        f = shutil.which(cmd + e, path=path) if path is not None else shutil.which(cmd + e)
+        if f and os.path.splitext(f)[1].lower() in exts:
+            return f
+    return None
+
+
 def _registry_path() -> list[str]:
     if os.name != "nt":
         return []
@@ -42,10 +61,10 @@ def claude_exe(cmd: str = "claude") -> str:
         return _cache[cmd]
     if os.path.isabs(cmd) and Path(cmd).exists():
         return cmd
-    found = shutil.which(cmd)
+    found = which(cmd)
     if not found:
         path = os.pathsep.join(dict.fromkeys([*os.environ.get("PATH", "").split(os.pathsep), *_registry_path(), *_known_dirs()]))
-        found = shutil.which(cmd, path=path)
+        found = which(cmd, path=path)
     if found:
         _cache[cmd] = found
         return found

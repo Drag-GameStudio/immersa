@@ -16,6 +16,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from shared.winpath import which
 from shared.config import DATA, IS_WIN
 
 WORK_ROOT = DATA / "deploy"
@@ -67,7 +68,7 @@ CLOUD_TOOLS = tools_for(CLOUD_BASH, web=True)
 
 def _exe(t: dict) -> str | None:
     for e in t["exe"]:
-        p = shutil.which(e)
+        p = which(e)
         if p:
             return p
     return None
@@ -265,7 +266,7 @@ NOT_LOGGED = re.compile(r"not (logged|authenticated|signed)|unauthori[sz]ed|logi
 
 
 def logged_in(pv: dict) -> tuple[bool, str]:
-    exe = shutil.which(pv["cli"])
+    exe = which(pv["cli"])
     if not exe or not pv["whoami"]:
         return (bool(exe) and not pv["whoami"]), ""
     try:
@@ -279,13 +280,13 @@ def logged_in(pv: dict) -> tuple[bool, str]:
 
 async def ensure_provider(pv: dict, say, stopped) -> str:
     """Установить CLI, если его нет, и дождаться входа. say(text) — сообщение пользователю; stopped() — нажали «Стоп»."""
-    if not shutil.which(pv["cli"]):
+    if not which(pv["cli"]):
         if not pv["install"]:
             raise RuntimeError(f"{pv['title']}: нет программы {pv['cli']}, и не знаю безопасной команды установки")
         await say(f"Ставлю {pv['title']}: {pv['install']}")
         code, out = await asyncio.to_thread(_run, pv["install"], 900)
         refresh_path()
-        if not shutil.which(pv["cli"]):
+        if not which(pv["cli"]):
             raise RuntimeError(f"{pv['title']}: установка не удалась — {out.strip()[-300:]}")
     ok, acc = await asyncio.to_thread(logged_in, pv)
     if ok:
@@ -294,7 +295,7 @@ async def ensure_provider(pv: dict, say, stopped) -> str:
         raise RuntimeError(f"{pv['title']}: не знаю, как войти — войди вручную ({pv['loginUrl'] or pv['cli']})")
     if pv["loginUrl"] and IS_WIN:
         subprocess.Popen(f'start "" "{pv["loginUrl"]}"', shell=True)
-    _console(pv["login"].replace(pv["login"].split()[0], subprocess.list2cmdline([shutil.which(pv["cli"])]), 1), f"Вход: {pv['title']}")
+    _console(pv["login"].replace(pv["login"].split()[0], subprocess.list2cmdline([which(pv["cli"])]), 1), f"Вход: {pv['title']}")
     await say(f"Подтверди вход в {pv['title']} — на компьютере открылось окно входа и браузер.")
     t0 = time.time()
     while time.time() - t0 < 900:
@@ -336,7 +337,7 @@ def plan_text(display: str, providers: list[dict]) -> str:
     for pv in providers:
         cost = "бесплатно" if pv["priceUsd"] == 0 else f"${pv['priceUsd']}/мес" if pv["priceUsd"] is not None else ""
         L.append(f"• {pv['title']} — {', '.join(pv['services']) or '—'}{f' · {pv['plan']}' if pv['plan'] else ''}{f' · {cost}' if cost else ''}")
-        if not shutil.which(pv["cli"]):
+        if not which(pv["cli"]):
             L.append(f"   установлю: {pv['install'] or '— (нет безопасной команды, понадобится ручная установка)'}")
     L += ["", "Сам установлю нужные программы и открою вход — тебе останется один раз подтвердить вход в браузере.",
           "Потом создам приложения и базы, задам секреты, разверну и проверю адреса. Регистрацию и оплату не делаю."]

@@ -19,6 +19,7 @@ import threading
 import time
 from pathlib import Path
 
+from shared.winpath import which
 from shared.config import DATA, IS_WIN
 
 from .hosting import NOWIN, project_name, sh
@@ -110,7 +111,7 @@ HOME = Path.home()
 
 # ---------------- SSH ----------------
 def ssh_base() -> list[str]:
-    exe = shutil.which("ssh")
+    exe = which("ssh")
     if not exe:
         raise OracleError("ssh not found. On Windows: Settings → System → Optional features → “OpenSSH Client”.")
     s = state()

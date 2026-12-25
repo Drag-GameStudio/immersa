@@ -218,7 +218,7 @@ def banner() -> None:
         f"On PC:     http://localhost:{i['httpPort']}/pc",
         *[f"Headset:   https://{ip}:{i.get('httpsPort', 8443)}  (accept the certificate warning once)" for ip in i.get("ips", [])],
         f"Headset PIN: {i.get('pin')}",
-        f"Projects:  {i.get('projectsRoot')}{'' if i.get('rootChosen') else '  (not chosen — pick it in ⚙ on the PC)'}",
+        f"Projects:  {i.get('projectsRoot')}{'' if i.get('rootChosen') else '  (!) not on this PC — choose the folder in ⚙' if i.get('rootMissing') else '  (not chosen — pick it in ⚙ on the PC)'}",
         "",
     ]
     for l in lines:

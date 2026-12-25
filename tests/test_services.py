@@ -59,6 +59,21 @@ class Services(unittest.TestCase):
         left = PA.load(p["id"])["meta"].get("sessions")
         self.assertEqual(left, {"tests": "t1"})
 
+    def test_projects_folder_of_another_pc_is_asked_again(self):
+        PA = importlib.import_module("services.projects.app")
+        import asyncio
+        old, good = PA.get_setting("projectsRoot"), Path(tempfile.mkdtemp())
+        try:
+            PA.set_setting("projectsRoot", str(good / "Users" / "old-name" / "projects"))
+            s = asyncio.run(PA.get_settings())
+            self.assertEqual((s["rootChosen"], s["rootMissing"]), (False, True))
+            with self.assertRaisesRegex(PA.AppError, "not on this PC"):
+                asyncio.run(PA.create_project(PA.CreateIn(title="x")))
+            PA.set_setting("projectsRoot", str(good / "new"))  # not made yet, but it can be
+            self.assertTrue(PA.root_ok())
+        finally:
+            PA.set_setting("projectsRoot", old)
+
     @unittest.skipIf(TestClient is None, "httpx not installed")
     def test_gateway_version(self):
         g = load("gateway")
