@@ -286,6 +286,16 @@ class Service(unittest.IsolatedAsyncioTestCase):
         m = self.p["meta"]["logic"]["modules"][0]
         self.assertEqual((m["files"], m["functions"][0]["purpose"]), (["src/main.py"], "is it alive"))
 
+    async def test_a_moved_file_with_windows_line_ends(self):
+        self.p["meta"]["logic"]["modules"][0]["functions"] = [{"name": "health", "signature": "health()", "purpose": "is it alive"}]
+        (self.d / "main.py").write_bytes(b"from fastapi import FastAPI\r\napp = FastAPI()\r\n\r\n\r\n@app.get('/health')\r\ndef health():\r\n    return 1\r\n")
+        await self.save("first")
+        (self.d / "src").mkdir()
+        (self.d / "main.py").rename(self.d / "src/main.py")
+        await self.save("moved")
+        m = self.p["meta"]["logic"]["modules"][0]
+        self.assertEqual((m["files"], m["functions"][0]["purpose"]), (["src/main.py"], "is it alive"))
+
     async def test_rewritten_history_does_not_break_it(self):
         await self.save("first")
         V.save_sync(self.pid, {**V.load_sync(self.pid), "commit": "deadbeef" * 5})

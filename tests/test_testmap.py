@@ -357,7 +357,7 @@ class Robust(unittest.TestCase):
 def node_tree(map_: dict, tid: str) -> dict:
     js = ("import {tree} from %s;\nconst [m, id] = JSON.parse(process.argv[1]);\nconst t = tree(m, id);\n"
           "console.log(JSON.stringify({nodes: t.nodes.map(n => [n.id, n.col, n.row]), edges: t.edges.length, steps: t.steps, truncated: t.truncated}));" % json.dumps((SRC / "testgraph.js").as_uri()))
-    out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([map_, tid])], capture_output=True, text=True, timeout=60)
+    out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([map_, tid])], capture_output=True, encoding="utf-8", timeout=60)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 
@@ -433,7 +433,7 @@ class PrestartGraph(unittest.TestCase):
 def node_script(map_: dict, tid: str) -> list:
     js = ("import {tree, script} from %s;\nconst [m, id] = JSON.parse(process.argv[1]);\nconst t = tree(m, id);\n"
           "console.log(JSON.stringify(script(m, t)));" % json.dumps((SRC / "testgraph.js").as_uri()))
-    out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([map_, tid])], capture_output=True, text=True, timeout=60)
+    out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([map_, tid])], capture_output=True, encoding="utf-8", timeout=60)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 
@@ -469,7 +469,7 @@ class StepsChain(unittest.TestCase):
         d = T.analyze(mk(files))
         js = ("import {tree, chainView} from %s;\nconst [m, id, per, fold, scope] = JSON.parse(process.argv[1]);\nconst c = chainView(m, tree(m, id, true), per, t => fold.includes(t), scope);\n"
               "console.log(JSON.stringify({heads: c.sections.map(x => [x.title, x.collapsed, x.count]), active: [...Array(60).keys()].map(i => c.activeFor(i)), sections: c.sections.map(x => [x.num, x.title]), edges: c.edges.length, nodes: c.nodes.map(n => ({i: n.i, drill: n.drill, sec: n.sec, label: n.label, sub: n.sub, kind: n.kind, fn: n.fn, file: n.file, line: n.line, acts: n.nActs, inner: n.inner.map(x => x.label), y: n.y, parent: n.parent}))}));" % json.dumps((SRC / "testgraph.js").as_uri()))
-        out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([d, tid, per, list(fold), scope])], capture_output=True, text=True, timeout=60)
+        out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([d, tid, per, list(fold), scope])], capture_output=True, encoding="utf-8", timeout=60)
         assert out.returncode == 0, out.stderr
         return json.loads(out.stdout)
 
@@ -570,7 +570,7 @@ class StepsChain(unittest.TestCase):
                  ("driver.get('https://bank/login')", "selenium"), ("log.info('loaded')", "logging"), ("expect(page.locator('#t')).to_have_text('Done')", "playwright"),
                  ("page.get_by_role('textbox', name='Account').fill(num)", "playwright")]
         js = ("import {describe, labelOf} from %s;\nconst cs = JSON.parse(process.argv[1]);\nconsole.log(JSON.stringify(cs.map(([s, e]) => {const d = describe(s, true, e); return [labelOf(d), d.known];})));" % json.dumps((SRC / "testgraph.js").as_uri()))
-        out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps(cases)], capture_output=True, text=True, timeout=60)
+        out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps(cases)], capture_output=True, encoding="utf-8", timeout=60)
         assert out.returncode == 0, out.stderr
         got = json.loads(out.stdout)
         self.assertEqual([g[0] for g in got], ["Open page «/accounts/new» in browser", "Click button «Save»", "Click «#acc»", "Fill field «#name» with «Ann»", "Check that «Saved» is visible", "Send POST «/api/pay»",
@@ -584,7 +584,7 @@ class StepsChain(unittest.TestCase):
         files["tests/test_l.py"] = files["tests/test_l.py"] % ", ".join("f%d" % i for i in range(n))
         d = T.analyze(mk(files))
         js = ("import {tree} from %s;\nconst [m, id] = JSON.parse(process.argv[1]);\nconsole.log(JSON.stringify([tree(m, id).truncated, tree(m, id, true).truncated, tree(m, id, true).steps.length]));" % json.dumps((SRC / "testgraph.js").as_uri()))
-        out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([d, "tests/test_l.py::test_l"])], capture_output=True, text=True, timeout=60)
+        out = subprocess.run(["node", "--input-type=module", "-e", js, json.dumps([d, "tests/test_l.py::test_l"])], capture_output=True, encoding="utf-8", timeout=60)
         assert out.returncode == 0, out.stderr
         got = json.loads(out.stdout)
         self.assertEqual(got[:2], [True, False])
