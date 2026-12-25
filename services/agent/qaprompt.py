@@ -17,8 +17,9 @@ HOW TO WORK (this session is unattended: nobody can approve a command, so every 
 
 RATE LIMITS
   Immersa sends the header X-Immersa-Test: <secret> with EVERY test request, and the project reads the same secret from the env variable IMMERSA_TEST_TOKEN to skip its rate limiter.
-  You do not add the header yourself. If you still get 429, the project has a rate limiter without that switch: do NOT sleep, do NOT retry later, do NOT change project code. Write all tests as usual,
-  mark the affected ones by name, and end your answer with the line: ASK IN THE CHAT: “Add the test switch: the rate limiter must skip requests with header X-Immersa-Test equal to env IMMERSA_TEST_TOKEN” .
+  You do not add the header yourself. Immersa has already checked the code and had this key added if there is a rate limiter. If you still get 429: do NOT sleep, do NOT retry later, do NOT make a test
+  accept 429. Write all tests as usual; Immersa sees the 429 answers after you and has the key repaired.
+  The limiter itself is a feature: nothing in these tests can check it (every request carries the key), so do not write a test for it; say it in your answer.
 
 GOAL
 Write black-box HTTP scenario tests into tests.json. They will be run later by a button WITHOUT you, in two places:

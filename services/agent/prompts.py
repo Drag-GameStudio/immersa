@@ -183,7 +183,9 @@ Slash commands are Claude Code's own. When something changes on the board, end t
 
 def native_rules(p: dict) -> str:
     """Said once, in the first message of a new conversation (the conversation itself keeps it afterwards)."""
-    return f"{header(p)}\n\n{NATIVE_RULES}\n\n{blocks_help()}"
+    from shared.kinds import is_web
+    rate = f"\n{RATE_RULE}" if is_web(p.get("kind")) and not is_ro(p) else ""
+    return f"{header(p)}\n\n{NATIVE_RULES}{rate}\n\n{blocks_help()}"
 
 
 def plan_prompt(p: dict, text: str, card_id: str | None) -> str:
@@ -193,7 +195,9 @@ def plan_prompt(p: dict, text: str, card_id: str | None) -> str:
 
 
 def exec_prompt(p: dict, plan: dict) -> str:
-    return (f"{header(p)}\n\nThe user APPROVED the plan — carry it out completely. If it changes what the code does, the same work includes automated tests of it: the real code, real data, "
+    from shared.kinds import is_web
+    rate = f"{RATE_RULE}\n" if is_web(p.get("kind")) and not is_ro(p) else ""
+    return (f"{header(p)}\n\n{rate}The user APPROVED the plan — carry it out completely. If it changes what the code does, the same work includes automated tests of it: the real code, real data, "
             f"negative cases, nothing mocked, nothing skipped.\nOriginal request: {plan.get('request', '')}\n"
             f"Plan:\n{plan.get('plan', '')}\n\n{blocks_help()}\n\n{world_ctx(p)}")
 
@@ -296,6 +300,10 @@ Do not create or touch .immersa_cache — Immersa maintains it.
            "ml": "one command per stage (prepare, train, evaluate, predict); a fixed seed; paths and parameters from a config; the model is saved together with what is needed to use it",
            "app": "the logic is separate from the window so it can be tested without a screen; settings and saves live in the user's data folder; it closes cleanly"}.get(kind, "one command starts it; settings come from arguments or environment variables; errors are clear")
     return f"HOW IT MUST RUN: {how}. It is not a web app: no Dockerfile, no server, no /health unless the plan asks for them. Do not create or touch .immersa_cache — Immersa maintains it (only codetests.json there is yours)."
+
+
+RATE_RULE = ("RATE LIMIT RULE: whenever the server has or gets a rate limiter / throttling / brute-force protection, it must know the test key: a request whose header X-Immersa-Test equals the non-empty environment "
+             "variable IMMERSA_TEST_TOKEN skips the limiter (constant-time comparison), and ONLY the limiter - never sign-in, permissions or validation.")
 
 
 def implement_prompt(p: dict, plan: dict, spec: str) -> str:
