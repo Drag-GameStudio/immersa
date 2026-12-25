@@ -231,7 +231,7 @@ class ClaudeLookup(unittest.TestCase):
 
     def test_found_in_a_known_folder_when_path_is_short(self):
         d = tmp()
-        exe = d / "claude"
+        exe = d / ("claude.exe" if os.name == "nt" else "claude")  # Windows starts only files with a known extension
         exe.write_text("x")
         exe.chmod(0o755)
         real = __import__("shutil").which
@@ -241,7 +241,7 @@ class ClaudeLookup(unittest.TestCase):
 
         with mock.patch("shutil.which", side_effect=fake), mock.patch.object(winpath, "_known_dirs", return_value=[str(d)]), \
                 mock.patch.object(winpath, "_registry_path", return_value=[]), mock.patch.dict(os.environ, {"PATH": ""}):
-            self.assertEqual(Path(winpath.claude_exe("claude")), exe)
+            self.assertTrue(os.path.samefile(winpath.claude_exe("claude"), exe))
 
     def test_nothing_found_returns_the_plain_name(self):
         with mock.patch("shutil.which", return_value=None), mock.patch.object(winpath, "_known_dirs", return_value=[]), \

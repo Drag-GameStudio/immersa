@@ -131,7 +131,7 @@ async def changed_since(cwd: str, base: str) -> tuple[list[tuple[str, str, str]]
     for st, path, before in ch:
         src = before or path
         if st != "A" and lang_of(src) in ("py", "js", "ts"):
-            texts[src] = (await git(cwd, "show", f"{base}:{src}"))[1][:300_000]
+            texts[src] = (await git(cwd, "show", f"{base}:{src}"))[1].replace("\r\n", "\n")[:300_000]  # Git gives the bytes as they are, a file read as text has \n: on Windows they would never be equal
     read, res, gone = _new_text(cwd), [], {x[1]: texts.get(x[1], "") for x in ch if x[0] == "D"}
     moved: dict[str, str] = {}
     for st, path, _b in ch:  # a file that was moved but not committed yet looks like "deleted" + "new"
