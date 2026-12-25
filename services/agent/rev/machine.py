@@ -190,6 +190,8 @@ class Image:
         """The program is loaded where it was linked to: needed when the new code contains absolute addresses."""
         if self.kind == "elf" and self.aslr:
             raise MachineError("the new code contains tables of addresses, which this program cannot load. Write it without arrays of texts or of functions.")
+        if self.kind == "pe" and struct.unpack_from("<H", self.d, self.pe_off + 22)[0] & 0x2000:
+            raise MachineError("a new function with absolute addresses cannot go into a library (.dll): Windows may load it at another place. " + ("In a 32-bit library only texts and bytes can be changed" if self.bits == 32 else "Write it without arrays of texts or of functions"))
         if self.kind == "pe" and self.aslr:
             at = self.pe_off + 24 + 70
             self.put(at, struct.pack("<H", struct.unpack_from("<H", self.d, at)[0] & ~0x60))
