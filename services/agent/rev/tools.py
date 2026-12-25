@@ -19,6 +19,7 @@ DIR = DATA / "re-tools"
 WIN = sys.platform == "win32"
 EXE = ".exe" if WIN else ""
 _GH = "https://github.com"
+_NUGET = "https://api.nuget.org/v3-flatcontainer/{0}/{1}/{0}.{1}.nupkg"
 _JDK = _GH + "/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_{}_hotspot_25.0.5.1_2.{}"  # Ghidra 12.2 needs Java 25
 
 # strip: folders of the archive to drop; keep: only these paths are unpacked (a regular expression over the path after strip); skip: never unpacked
@@ -40,8 +41,54 @@ TOOLS: dict[str, dict] = {
     "ghidra": {"title": "Ghidra", "version": "12.2", "about": "machine code back to C-like pseudo-code", "license": "Apache-2.0", "home": "https://ghidra-sre.org", "check": "Ghidra/Framework/Utility/lib/Utility.jar", "strip": 1, "mb": 543, "needs": "jdk",
                "any": (_GH + "/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip", "2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67"),
                "skip": r"(^docs/|-src\.zip$|^Extensions/|/help/|^server/|/data/languages/old/|^GPL/DMG)"},
+    # ---- the tools that put changes back
+    "roslyn": {"title": "C# compiler (Roslyn)", "version": "5.13.0", "about": "compiles changed C# code", "license": "MIT", "home": "https://github.com/dotnet/roslyn", "check": "csc.dll", "strip": 3, "mb": 22, "needs": "dotnet", "for": "change",
+               "any": (_NUGET.format("microsoft.net.compilers.toolset", "5.13.0"), "972d6829f790377de74906976fccb1b4bc360c14ea450c0eff8c72d4e0398a6c"), "only": "tasks/netcore/bincore/", "keep": r"[^/]+$"},
+    "apktool": {"title": "Apktool", "version": "3.0.3", "about": "opens and builds Android programs", "license": "Apache-2.0", "home": "https://apktool.org", "check": "apktool.jar", "strip": 0, "mb": 15, "needs": "jdk", "for": "change",
+                "any": (_GH + "/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar", "dbf930b076c6b9be08d57c449cacefc3bdd6b71ebd59b3066fc0e1f5b14f9423"), "single": True},
+    "apksigner": {"title": "Uber APK Signer", "version": "1.3.0", "about": "signs Android programs", "license": "Apache-2.0", "home": "https://github.com/patrickfav/uber-apk-signer", "check": "signer.jar", "strip": 0, "mb": 3, "needs": "jdk", "for": "change",
+                  "any": (_GH + "/patrickfav/uber-apk-signer/releases/download/v1.3.0/uber-apk-signer-1.3.0.jar", "e1299fd6fcf4da527dd53735b56127e8ea922a321128123b9c32d619bba1d835"), "single": True},
+    "zig": {"title": "C compiler (Zig)", "version": "0.17.1", "about": "compiles new functions for machine code", "license": "MIT", "home": "https://ziglang.org", "check": f"zig{EXE}", "strip": 1, "mb": 96, "for": "change",
+            "win": ("https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip", "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e"),
+            "linux": ("https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz", "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"), "skip": r"(^doc/|^lib/libc/(?!include/(any|generic)))"},
 }
-ORDER = ("rizin", "dotnet", "ilspy", "jdk", "jadx", "ghidra")
+ORDER = ("rizin", "dotnet", "ilspy", "jdk", "jadx", "ghidra", "roslyn", "apktool", "apksigner", "zig")
+
+# ---- brought only when a program needs them: the interpreter whose byte code the program has, and the reference assemblies of its .NET version
+_PBS = _GH + "/astral-sh/python-build-standalone/releases/download/{0}/cpython-{1}%2B{0}-x86_64-{2}-install_only_stripped.tar.gz"
+_PY = {  # minor version: (release, full version, SHA-256 for Windows, for Linux)
+    8: ("20241002", "3.8.20", "ec2f723dcfbf09581578a716c05cc67823a43d77111e6dd9e0d1557ccc6dcbf3", "a3a75094545912d4e9413673441b3f0d2e58ce9b264477f910800148801ccf11"),
+    9: ("20251031", "3.9.25", "6898722ab4242e304daf1490e2545bee7e7befacef82a9362f9496c0ee616ece", "fe04e8b27bd69ca2144fc542428f8b9b5287b6a2e45516a4acfe2c2bc3102773"),
+    10: ("20260901", "3.10.21", "423464e7b3951317c7888fb890a9fa5f6a9d4e0ff71eb1b865b316eaaf63717d", "a85d82bf451beea4605cecf0ad3e6cfdab833f146da8f1f82c7b7786f3ff3e3a"),
+    11: ("20261215", "3.11.18", "6d08094757f2f7a0dc7bd6f64bdbd4cab2210c4ba203344cd496b1d506c0379e", "5f30d27b1b62ad31d6a229d8da25a8d331fecde5ee64f8aef0ed53be0dadd0a3"),
+    12: ("20261215", "3.12.16", "51ce1061f62891598a63d3adefd55d4e6381ac82f2d2dbc7fe352511789831da", "482ab7e324d42b0701f9ae88a8a86e9591b84a9a89d69e91d760796474609aad"),
+    13: ("20261215", "3.13.18", "8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932", "ff74eb4cbfedf13968cb04545b4626bbcd1c05bf976f7dbaa625cb5143ef44b7"),
+    14: ("20261215", "3.14.11", "2f672c11688b2da2978d8cdad544ae6b8260e015a913f0890b57855da0d7a69d", "af8720bd1e0d71d84f3da6cbf0d8ac93fc1bc381e868f173c880a3f134bd0b19"),
+}
+for _m, (_r, _v, _w, _l) in _PY.items():
+    TOOLS[f"python3{_m}"] = {"title": f"Python {_v}", "version": _v, "about": f"compiles changed code of a Python 3.{_m} program", "license": "PSF-2.0", "home": "https://github.com/astral-sh/python-build-standalone", "check": "python.exe" if WIN else f"bin/python3.{_m}", "strip": 1, "mb": 30, "for": "demand",
+                              "win": (_PBS.format(_r, _v, "pc-windows-msvc"), _w), "linux": (_PBS.format(_r, _v, "unknown-linux-gnu"), _l), "skip": r"(^share/|/test/|/idlelib/|/tkinter/|^tcl/|^include/|^libs/)"}
+_REFS = {  # .NET version: (NETCore, WindowsDesktop, AspNetCore), each (version, SHA-256)
+    "3.1": (("3.1.0", "9ee02f1f0989dacdce6f5a8d0c7d7eb95ddac0e65a5a5695dc57a74e63d45b23"), ("3.1.0", "1212898d020577de460d6ebdf8c388c0cf07c2ade286315db74a468a816bc44f"), ("3.1.10", "e750f55e4a8530f1c9cce9add4743405fd67f4ad1abb0132c5326ea80ffcc476")),
+    "5.0": (("5.0.0", "910f30a51e1cad6a2acbf8ebb246addf863736bde76f1a12a443cc9f1c9cc2dc"), ("5.0.0", "5d0cd43ce4783347951e0e476b8f33fb94ef6693bbd3a72f259bc148eda93183"), ("5.0.0", "cf6d990e57682250d461e17d4637b46953e560018a229763e700f39f5096fa34")),
+    "6.0": (("6.0.36", "f4b66056820517ca8dc94bbc91d26b6062eeb4c17f70bd8af361cddb2c30971f"), ("6.0.36", "2bc97651082b10e26deb0dd0e09cbb749957008d601baa3ed8d1018261bc746e"), ("6.0.36", "f630e459b8f0fe777ccaa7735536a00aeaabea8c09fc350c8b80655194f88565")),
+    "7.0": (("7.0.20", "5bd454ddb8dae0140b01bb1a22100d40f24987a0f270388147e599de62ba66bb"), ("7.0.20", "5b00a010bebf0542d0d2cfd3079ca3ccf3f71b38ff39d9761a7141acdf06cdac"), ("7.0.20", "3840d75e34351c344f880e18d733ebd7151e1fac25cd3089a6db3e0d92fad702")),
+    "8.0": (("8.0.34", "accb7df24a176a7f0489ecaaa000bd8c70d535401d6d1af226212792875ec74a"), ("8.0.34", "5989566e437b7f1b1d9bb3c3ff4118a6b7306de6e58edff6d342afa9bfe032c0"), ("8.0.34", "2deadd234f1a00ed1aaa16c50a10b96484d86f524b1c150015ff1b86b310f965")),
+    "9.0": (("9.0.23", "3c0154c2b9f39e94d4735474b48e574485db325fa9160d052ba163a782763e57"), ("9.0.23", "dc7e82e2e22de62a15194bd347dc26fc0d4f8c791717a4558e139a1053f11cbc"), ("9.0.23", "a0b462512a220baa0030e121cba1a2bef04548a5d049729f1ede95ca129ded81")),
+    "10.0": (("10.0.16", "a77bf9e3cd00f9872931e4bc510edf7130a9cbb9c1975cfadcd83c66c3d95819"), ("10.0.16", "7601700b5f0201328a4f33d572607ae70c1a041a75d618cbd7344031780175ec"), ("10.0.16", "c362c367dec550214adb7303e0a1fc687af0016efd732a6a60c22a57e2647cc5")),
+}
+
+
+def _refs(name: str, title: str, package: str, version: str, sha: str, only: str, check: str) -> None:
+    TOOLS[name] = {"title": title, "version": version, "about": "describes the system libraries to the C# compiler", "license": "MIT", "home": "https://www.nuget.org/packages/" + package, "check": check, "strip": only.count("/"), "mb": 21 if "NETFramework" in package else 7, "for": "demand",
+                   "any": (_NUGET.format(package.lower(), version), sha), "only": only, "keep": r"(?!.*\.xml$)"}
+
+
+for _v, _packs in _REFS.items():
+    for _k, _p, (_n, _s), _c in zip(("", "desktop", "web"), ("Microsoft.NETCore.App.Ref", "Microsoft.WindowsDesktop.App.Ref", "Microsoft.AspNetCore.App.Ref"), _packs, ("System.Runtime.dll", "WindowsBase.dll", "Microsoft.AspNetCore.dll")):
+        _refs(f"net{_v}{_k}", f".NET {_v} reference {_k}".strip(), _p, _n, _s, f"ref/{'netcoreapp' if _v == '3.1' else 'net'}{_v}/", _c)
+_refs("net48", ".NET Framework 4.8 reference", "Microsoft.NETFramework.ReferenceAssemblies.net48", "1.0.3", "8a7e348538e7eb91351696911689f49e3d4f63f8bab517432bbe159b8b1104a2", "build/.NETFramework/v4.8/", "mscorlib.dll")
+_refs("netstandard", ".NET Standard 2.1 reference", "NETStandard.Library.Ref", "2.1.0", "46ea2fcbd10a817685b85af7ce0c397d12944bdc81209e272de1e05efd33c78a", "ref/netstandard2.1/", "netstandard.dll")
 _lock = threading.Lock()
 
 
@@ -134,6 +181,10 @@ def _unpack(name: str, arc: Path, out: Path) -> None:
     strip = t.get("strip_linux", t["strip"]) if not WIN else t["strip"]
     keep, skip = (re.compile(t[k]) if t.get(k) else None for k in ("keep", "skip"))
     base = _long(out)
+    if t.get("single"):  # the download is the tool itself
+        os.makedirs(base, exist_ok=True)
+        shutil.copyfile(arc, os.path.join(base, t["check"]))
+        return
 
     def target(member: str) -> str | None:
         parts = [x for x in member.replace("\\", "/").split("/") if x not in ("", ".")]
