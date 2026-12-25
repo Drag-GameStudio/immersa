@@ -177,7 +177,10 @@ async def projects():
 @app.post("/api/projects")
 async def create_project(request: Request):
     b = await request.json()
-    p = await call("projects", "POST", "/projects", json={"title": b.get("title") or "New project"})
+    title = " ".join(str(b.get("title") or "").split())
+    if not title:
+        raise AppError(400, "Give the project a name")
+    p = await call("projects", "POST", "/projects", json={"title": title})
     await _safe(call("vcs", "POST", f"/repos/{p['id']}/ensure", timeout=120))
     return {"id": p["id"]}
 
@@ -205,7 +208,11 @@ async def import_project(request: Request):
     b = await request.json()
     if not is_local(request) and not FULL_ACCESS:
         raise AppError(403, "Import is only available on the PC itself")
-    p = await call("projects", "POST", "/projects/import", json={"path": b.get("path") or "", "title": b.get("title"), "kind": b.get("kind") or None})
+    p = await call("projects", "POST", "/projects/import", json={"path": b.get("path") or "", "title": b.get("title"), "kind": b.get("kind") or None, "compiled": bool(b.get("compiled"))})
+    if p.get("compiled"):
+        if p.get("created") or not p.get("cards"):
+            await _safe(call("agent", "POST", "/runs", json={"pid": p["id"], "kind": "compiled"}))
+        return p
     if b.get("analyze", True) and not p.get("restored") and (p.get("created") or not p.get("cards")):
         await _safe(call("agent", "POST", "/runs", json={"pid": p["id"], "kind": "analyze"}))
     return p
@@ -217,6 +224,21 @@ async def import_detect(request: Request, path: str):
     if not is_local(request) and not FULL_ACCESS:
         raise AppError(403, "Import is only available on the PC itself")
     return await call("projects", "GET", "/detect-kind", params={"path": path})
+
+
+@app.get("/api/re/tools")
+async def re_tools():
+    return await call("agent", "GET", "/re/tools")
+
+
+@app.get("/api/models")
+async def models_get():
+    return await call("agent", "GET", "/models")
+
+
+@app.put("/api/models")
+async def models_put(request: Request):
+    return await call("agent", "PUT", "/models", json=await request.json())
 
 
 @app.get("/api/deploy/tools")
@@ -512,7 +534,7 @@ async def reject(pid: str):
 
 @app.post("/api/p/{pid}/run/{kind}")
 async def run_kind(pid: str, kind: str):
-    if kind not in ("analyze", "analyze_ai", "logic", "devops", "deploy", "docker", "cloud", "oracle", "tests", "local", "moretests", "codetests", "codetests_write"):
+    if kind not in ("compiled", "rebuild", "analyze", "analyze_ai", "logic", "devops", "deploy", "docker", "cloud", "oracle", "tests", "local", "moretests", "codetests", "codetests_write"):
         raise AppError(400, "Unknown task")
     return await call("agent", "POST", "/runs", json={"pid": pid, "kind": kind})
 
@@ -535,6 +557,22 @@ async def testmap(pid: str, force: bool = False):
 @app.get("/api/p/{pid}/file")
 async def project_file(pid: str, path: str):
     return await call("projects", "GET", f"/projects/{pid}/file", params={"path": path})
+
+
+@app.get("/api/p/{pid}/program")
+async def program_state(pid: str):
+    """A compiled program: what is changed and whether the changed copy is up to date."""
+    return await call("agent", "GET", f"/program/{pid}")
+
+
+@app.post("/api/p/{pid}/program/{action}")
+async def program_action(pid: str, action: str, request: Request):
+    if action not in ("start", "undo", "open"):
+        raise AppError(404, "Unknown action")
+    if not is_local(request):
+        raise AppError(403, "The changed program can be started and opened only on the PC itself")
+    b = await request.json() if action == "undo" else {}
+    return await call("agent", "POST", f"/program/{pid}/{action}", json=b if isinstance(b, dict) else {}, timeout=200)  # Windows may ask for administrator rights: the answer takes time
 
 
 @app.put("/api/p/{pid}/readonly")

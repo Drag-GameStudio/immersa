@@ -109,7 +109,7 @@ class Counting(unittest.TestCase):
         u = {"model": "sonnet"}
         EC.count_turn(u, {"output_tokens": 5}, "m")
         EC.count_turn(u, {"output_tokens": 500}, "m")
-        self.assertAlmostEqual(u["est"], 500 * 15 / 1e6)
+        self.assertAlmostEqual(u["est"], 500 * 10 / 1e6)
 
     def test_a_message_reports_its_own_calls_not_the_conversation_totals(self):
         u = {"model": "sonnet"}
@@ -121,13 +121,13 @@ class Counting(unittest.TestCase):
         self.assertIsNone(EC.own_totals({}))
 
     def test_cache_writes_are_priced_by_their_lifetime(self):
-        w5 = EC.turn_cost("sonnet", {"cache_creation_input_tokens": 100_000, "cache_creation": {"ephemeral_5m_input_tokens": 100_000}})
-        w1h = EC.turn_cost("sonnet", {"cache_creation_input_tokens": 100_000, "cache_creation": {"ephemeral_1h_input_tokens": 100_000}})
-        plain = EC.turn_cost("sonnet", {"cache_creation_input_tokens": 100_000})
+        w5 = EC.turn_cost("claude-sonnet-4-6", {"cache_creation_input_tokens": 100_000, "cache_creation": {"ephemeral_5m_input_tokens": 100_000}})
+        w1h = EC.turn_cost("claude-sonnet-4-6", {"cache_creation_input_tokens": 100_000, "cache_creation": {"ephemeral_1h_input_tokens": 100_000}})
+        plain = EC.turn_cost("claude-sonnet-4-6", {"cache_creation_input_tokens": 100_000})
         self.assertAlmostEqual(w5, 0.375)   # 1.25x of $3/M
         self.assertAlmostEqual(w1h, 0.6)    # 2x
         self.assertAlmostEqual(plain, w5)   # unknown lifetime: the 5-minute price
-        self.assertAlmostEqual(EC.turn_cost("sonnet", {"cache_read_input_tokens": 1_000_000}), 0.3)  # a read is 0.1x
+        self.assertAlmostEqual(EC.turn_cost("claude-sonnet-4-6", {"cache_read_input_tokens": 1_000_000}), 0.3)  # a read is 0.1x
 
 
 class Prices(unittest.TestCase):
@@ -138,11 +138,11 @@ class Prices(unittest.TestCase):
         self.assertEqual(EC.family(""), "sonnet")
 
     def test_cached_input_is_cheap_and_output_is_dear(self):
-        fresh = EC.turn_cost("sonnet", {"input_tokens": 100_000})
-        cached = EC.turn_cost("sonnet", {"cache_read_input_tokens": 100_000})
+        fresh = EC.turn_cost("claude-sonnet-4-6", {"input_tokens": 100_000})
+        cached = EC.turn_cost("claude-sonnet-4-6", {"cache_read_input_tokens": 100_000})
         self.assertAlmostEqual(cached * 10, fresh)
-        self.assertGreater(EC.turn_cost("sonnet", {"output_tokens": 1000}), EC.turn_cost("sonnet", {"input_tokens": 1000}))
-        self.assertLess(EC.turn_cost("haiku", {"input_tokens": 1000}), EC.turn_cost("sonnet", {"input_tokens": 1000}))
+        self.assertGreater(EC.turn_cost("claude-sonnet-4-6", {"output_tokens": 1000}), EC.turn_cost("claude-sonnet-4-6", {"input_tokens": 1000}))
+        self.assertLess(EC.turn_cost("claude-haiku-4-5", {"input_tokens": 1000}), EC.turn_cost("claude-sonnet-4-6", {"input_tokens": 1000}))
 
 
 class Report(unittest.TestCase):

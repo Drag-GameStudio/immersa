@@ -87,6 +87,9 @@ def is_ro(p: dict) -> bool:
 
 
 def access_line(p: dict) -> str:
+    if (p.get("meta") or {}).get("compiled"):
+        from .rev.claude import rules
+        return rules(p)
     if is_ro(p):
         return ("The project was imported READ-ONLY: read and analyze files as much as you need, but do not modify, create or delete "
                 "anything in the project folder and do not run commands that change it.")

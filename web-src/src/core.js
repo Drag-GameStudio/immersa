@@ -53,7 +53,8 @@ const WEB_ONLY = ['devops', 'servers', 'optimize'];
 export const projectKind = () => state.project?.kind || '';
 export const isTests = () => projectKind() === 'tests';
 export const isWeb = () => { const k = projectKind(); return !k || k === 'web'; };
-export const visibleWorlds = () => WORLDS.filter(w => (isWeb() || !WEB_ONLY.includes(w.id)) && (!w.testsOnly || isTests()) && (!w.notWeb || !isWeb()));
+export const isCompiled = () => !!state.project?.meta?.compiled; // a finished program taken apart: nothing to deploy, no tests of ours
+export const visibleWorlds = () => WORLDS.filter(w => (!isCompiled() || !['tests', 'testrun', 'devops'].includes(w.id)) && (isWeb() || !WEB_ONLY.includes(w.id)) && (!w.testsOnly || isTests()) && (!w.notWeb || !isWeb()));
 export function setKind(k) { // the person corrects the guess: it is saved in the board and wins over any later guess
   if (!state.project || !(k in KINDS)) return;
   state.project.board.kind = k; state.project.board.kindBy = 'user'; state.project.kind = k; state.project.kindSource = 'board';
@@ -141,6 +142,8 @@ function connect() {
           if (m.msg.codeChanged) { reloadProject(); if (state.world === 'code') loadCodemap(true); }
         }
         break;
+      case 'models': loadModels(); break;
+      case 'program': if (m.pid === cur) { loadProgram().catch(() => {}); if (state.world === 'code') loadCodemap(true); } break;
       case 'busy':
         if (m.pid === cur) { busySeq++; state.busy = m.busy; emit('busy', m.busy); }
         refreshProjects();
@@ -292,6 +295,10 @@ export const ago = ts => { const s = (Date.now() - ts) / 1000; return s < 60 ? '
 
 // ---------------- план, миры, импорт ----------------
 export const plan = () => state.project?.meta?.plan || null;
+// Which Claude model works: data/models.json on the PC; “auto” = Immersa picks by the size of the task
+export async function loadModels() { try { state.models = await api('/api/models'); emit('models', state.models); } catch { /* the agent is starting */ } return state.models; }
+export async function setModels(patch) { state.models = await api('/api/models', patch, 'PUT'); emit('models', state.models); return state.models; }
+export const modelName = id => (id === 'auto' ? 'Auto' : state.models?.models.find(m => m.id === id)?.name || state.models?.aliases.find(a => a.id === id)?.name || id);
 export const approvePlan = (strong = false) => api(`/api/p/${state.project.id}/approve`, { planId: plan()?.id, strong });
 export const usage = () => api('/api/usage' + (state.current ? `?pid=${state.current}` : ''));
 export const rejectPlan = () => api(`/api/p/${state.project.id}/reject`, {});
@@ -302,8 +309,11 @@ export const loadFile = path => api(`/api/p/${state.project.id}/file?path=${enco
 export const logic = () => state.project?.meta?.logic?.modules || [];
 export const devops = () => state.project?.meta?.devops || null;
 export const detectKind = path => api('/api/import/detect?path=' + encodeURIComponent(path));
-export async function importProject(path, title, kind) {
-  const r = await api('/api/import', { path, title, ...(kind ? { kind } : {}) });
+export const reTools = () => api('/api/re/tools');
+export async function loadProgram() { const pid = state.project?.id; if (!pid || !isCompiled()) return null; const r = await api(`/api/p/${pid}/program`); if (state.project?.id === pid) { state.program = { pid, ...r }; emit('program'); } return r; }
+export const programAction = (what, body) => api(`/api/p/${state.project.id}/program/${what}`, body || {});
+export async function importProject(path, title, kind, compiled) {
+  const r = await api('/api/import', { path, title, ...(kind ? { kind } : {}), ...(compiled ? { compiled } : {}) });
   await selectProject(r.id, true);
   return r;
 }
@@ -565,7 +575,7 @@ export async function speak(text) {
 export const makeSpec = () => api(`/api/p/${state.project.id}/spec`, {});
 export const implement = () => api(`/api/p/${state.project.id}/implement`, {});
 export const stopClaude = () => api(`/api/p/${state.project.id}/stop`, {});
-export async function newProject(title = 'New project') {
+export async function newProject(title) {
   const r = await api('/api/projects', { title });
   await refreshProjects();
   await selectProject(r.id, true);

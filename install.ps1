@@ -259,13 +259,22 @@ if ($pyCmd) {
 if ((-not (Test-Path '.env')) -and (Test-Path '.env.example')) { Copy-Item .env.example .env }
 }
 
-Say '6. Headset access (Windows firewall, ports 8080 and 8443)'
+Say '6. Tools to look inside compiled programs and to change them (free, open source, about 1.1 GB)'
+# Rizin, Ghidra, ILSpy, jadx, what they need (.NET runtime, Java), and the compilers for changes (C#, C, Android). They stay in data\re-tools inside Immersa's own folder: nothing is added to the PATH or to Windows, and deleting Immersa deletes them.
+$reExe = if ($Exe) { Join-Path $PSScriptRoot 'Immersa-cli.exe' } else { Join-Path $PSScriptRoot '.venv\Scripts\python.exe' }
+$reTool = if ($Exe) { Join-Path $PSScriptRoot '_internal\tools\immersa_re.py' } else { Join-Path $PSScriptRoot 'tools\immersa_re.py' }
+if ((Test-Path $reExe) -and (Test-Path $reTool)) {
+    & $reExe $reTool setup | ForEach-Object { if ($_ -notmatch ' of \d+ MB') { Write-Host $_ -ForegroundColor Gray } }
+    if ($LASTEXITCODE -eq 0) { Ok 'Rizin, Ghidra, ILSpy, jadx, Roslyn, Zig, Apktool' } else { Say '  Not all tools were downloaded. Immersa works without them and downloads what is missing when you take a program apart.' 'Yellow' }
+} else { Say '  Skipped: they are downloaded when you take a program apart for the first time.' 'Gray' }
+
+Say '7. Headset access (Windows firewall, ports 8080 and 8443)'
 netsh advfirewall firewall show rule name=Immersa *> $null
 if ($LASTEXITCODE -eq 0) { Ok 'Firewall rule' }
 elseif ($isAdmin) { netsh advfirewall firewall add rule name=Immersa dir=in action=allow protocol=TCP localport=8080,8443 profile=any | Out-Null; $rec.firewall = $true; Ok 'Firewall rule' }
 else { Bad 'Firewall rule needs admin rights - the headset may not connect' }
 
-Say '7. Sign-ins'
+Say '8. Sign-ins'
 if ((Has 'claude') -and -not (Test-Path "$env:USERPROFILE\.claude\.credentials.json")) {
     Say '  A window with Claude Code opens: sign in with your Claude account (type /login if it does not ask), then close it.' 'Gray'
     Start-Process -FilePath 'cmd.exe' -ArgumentList '/k', 'title Claude Code sign-in && claude' | Out-Null

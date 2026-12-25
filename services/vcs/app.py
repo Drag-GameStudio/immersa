@@ -48,7 +48,7 @@ async def project(pid: str) -> dict:
 async def ensure(p: dict) -> str:
     if not GIT:
         raise AppError(501, "Git is not installed")
-    if (p.get("meta") or {}).get("readonly"):
+    if (p.get("meta") or {}).get("readonly") and not (p.get("meta") or {}).get("compiled"):  # of a compiled program the folder is ours: its changes have versions
         raise AppError(409, "The project is read-only — Immersa does not write to its Git")
     cwd = p["workDir"]
     if not Path(cwd).exists():
@@ -169,6 +169,8 @@ async def sync_arch(p: dict, force: bool = False) -> tuple[dict, list[str], dict
     cwd, meta = p["workDir"], p.get("meta") or {}
     st = load_sync(p["id"])
     if st.get("auto") is False and not force:
+        return p, [], None
+    if meta.get("compiled"):  # its architecture comes from the program, not from the files of the project folder
         return p, [], None
     if not (p.get("board") or {}).get("cards"):
         return p, [], None
@@ -557,6 +559,8 @@ async def github_action(pid: str, action: str, b: GhIn):
         raise AppError(404, "Unknown action")
     async with lock(pid):
         p = await project(pid)
+        if (p.get("meta") or {}).get("compiled"):
+            raise AppError(409, "This project holds code restored from a compiled program. It stays on this PC and is not published on GitHub.")
         await ensure(p)
         try:
             res = await fn(p, b)

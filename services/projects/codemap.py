@@ -100,6 +100,8 @@ def scan(root: str) -> dict:
     routes: list[dict] = []
     calls: list[dict] = []
 
+    texts: dict[int, str] = {}
+
     def resolve_js(src: str, spec: str) -> int | None:
         if spec.startswith("@/"):
             cand = "src/" + spec[2:]
@@ -133,7 +135,8 @@ def scan(root: str) -> dict:
             roots = [str(basep) if str(basep) != "." else ""]
         else:
             tops = {f["p"].split("/")[0] for f in files if "/" in f["p"]}
-            roots = ["", *sorted(tops), "src", "app", "backend"]
+            near = [str(x) for x in PurePosixPath(src).parents if str(x) != "."]  # a program started from its own folder
+            roots = list(dict.fromkeys(["", *sorted(tops), "src", "app", "backend", *near]))
         mpath = mod.replace(".", "/")
         for r in roots:
             pre = f"{r}/" if r else ""
@@ -160,6 +163,8 @@ def scan(root: str) -> dict:
             continue
         f["n"] = text.count("\n") + 1
         lg = f["l"]
+        if lg in ("cs", "java", "kt"):
+            texts[i] = text
         if lg in ("js", "ts", "vue", "svelte", "html"):
             for m in RE_JS_IMP.finditer(text):
                 j = resolve_js(f["p"], m.group(1))
@@ -211,6 +216,7 @@ def scan(root: str) -> dict:
                 method = (mm.group(1) if mm else ("POST" if ".post(" in m.group(0) else "GET")).upper()
                 line = text.count("\n", 0, m.start()) + 1
                 calls.append({"f": i, "method": method, "path": m.group(1), "line": line})
+    edges |= _typed_edges(files, texts)
     # связываем вызовы с маршрутами
     rsegs = [norm_path(r["path"]) for r in routes]
     http_edges = []
@@ -226,6 +232,22 @@ def scan(root: str) -> dict:
     dirs = sorted({str(PurePosixPath(f["p"]).parent) for f in files if "/" in f["p"]})
     return {"root": root, "files": files, "dirs": dirs, "edges": sorted(map(list, edges)), "routes": routes, "calls": calls[:2000],
             "http": http_edges, "truncated": truncated, "scannedAt": int(time.time() * 1000), "ms": int((time.time() - t0) * 1000)}
+
+
+RE_TYPE = re.compile(r"\b(?:class|struct|interface|enum|record|object)\s+([A-Z]\w+)")
+
+
+def _typed_edges(files: list[dict], texts: dict[int, str], most: int = 40) -> set[tuple[int, int]]:
+    """C#, Java and Kotlin do not import files: a file is linked to the files whose types it names. A type name that several files declare says nothing and is left out."""
+    owner: dict[str, int] = {}
+    for i, t in texts.items():
+        for n in set(RE_TYPE.findall(re.sub(r"//.*|/\*.*?\*/", "", t))):
+            owner[n] = -1 if n in owner and owner[n] != i else i
+    out: set[tuple[int, int]] = set()
+    for i, t in texts.items():
+        hits = sorted({owner[w] for w in set(re.findall(r"\b[A-Z]\w+", t)) if w in owner} - {-1, i})
+        out |= {(i, j) for j in hits[:most]}
+    return out
 
 
 def get_map(root: str, force: bool = False) -> dict:

@@ -30,6 +30,54 @@ jobs:
       - name: Benchmark harness runs (scans this repository)
         run: python tools/bench_scan.py .
 
+  real-programs:
+    name: real programs
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -r requirements.txt
+      - name: Install the tools the way install.ps1 does (step 6 of the installer)
+        shell: powershell
+        run: |
+          $m = [regex]::Match((Get-Content install.ps1 -Raw), "(?s)Say '6\. Tools.*?(?=Say '7\. )")
+          if (-not $m.Success) { throw 'the step was not found' }
+          $f = "$PWD\step6.ps1"
+          "param([switch]`$Exe)`nfunction Say(`$t, `$c) { Write-Host `$t }`nfunction Ok(`$t) { Write-Host `"OK `$t`" }`n" + $m.Value | Set-Content $f -Encoding UTF8
+          python -m venv .venv; .venv\Scripts\python.exe -m pip install -q -r requirements.txt
+          & $f
+          python tools/immersa_re.py tools
+          if ((python tools/immersa_re.py tools | Select-String '^missing')) { throw 'a tool is missing' }
+          Remove-Item $f
+      - name: Take real .exe files apart (C++, .NET, Rust, Go, Python, Java)
+        env: { IMMERSA_HOME: '${{ github.workspace }}' }
+        run: python tests/real_programs.py
+
+  real-changes:
+    name: real changes
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '8.0.x' }
+      - run: pip install -r requirements.txt
+      - name: What the real Claude Code lets Claude do in a compiled program (no account, the model is a local stand-in)
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          python tests/real_permissions.py
+      - name: Change compiled programs, build them again and run them
+        env: { IMMERSA_HOME: '${{ github.workspace }}' }
+        run: python tests/real_changes.py
+
   powershell-syntax:
     runs-on: windows-latest
     steps:

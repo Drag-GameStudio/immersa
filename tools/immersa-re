@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# immersa-re — looks inside a compiled program (Git Bash on Windows)
+exec "${IMMERSA_PY:-python}" "$(dirname "$0")/immersa_re.py" "$@"

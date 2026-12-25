@@ -14,6 +14,7 @@ import re
 import time
 from pathlib import Path
 
+from shared import models as MD
 from shared.config import DATA
 
 USAGE = DATA / "usage.jsonl"
@@ -103,7 +104,8 @@ def files_hint(files: list[str]) -> str:
 
 # ---------------- usage meter ----------------
 # $ per million tokens: (fresh input, cache read, cache write, output). An ESTIMATE for the run-time cost cap; the real cost comes from Claude Code's result.
-PRICES = {"haiku": (1.0, 0.10, 1.25, 5.0), "sonnet": (3.0, 0.30, 3.75, 15.0), "opus": (15.0, 1.50, 18.75, 75.0)}
+# Known models: shared/models.py. A model that is not in the list is priced as the newest of its family.
+HAIKU_LONG = 100_000  # Haiku 5.5: a request with a longer prompt costs 5x
 # Optional per-run cost cap in $ (a stuck or looping run is stopped). OFF by default: on a subscription the $ figure is only an estimate at API prices and does not match
 # the plan's real limit. IMMERSA_RUN_BUDGET_SCALE=1 turns the caps on, 2 doubles every cap.
 BUDGETS = {"tests": 3.0, "moretests": 2.0, "fixtests": 2.0, "codetests_write": 4.0, "approve": 5.0, "implement": 3.0, "chat": 2.0, "tools": 2.0, "oracle": 2.0, "docker": 2.0, "deploy": 2.0,
@@ -113,12 +115,15 @@ DEFAULT_BUDGET = 2.0
 
 def family(model: str | None) -> str:
     m = (model or "").lower()
-    return "haiku" if "haiku" in m else "opus" if ("opus" in m or "fable" in m or "mythos" in m) else "sonnet"
+    return "haiku" if "haiku" in m else "fable" if ("fable" in m or "mythos" in m) else "opus" if "opus" in m else "sonnet"
 
 
 def turn_cost(model: str | None, mu: dict) -> float:
     """Estimated $ of ONE API call from its usage block: fresh input, cache reads (0.1x), cache writes (1.25x for the 5-minute cache, 2x for the 1-hour one), output."""
-    pi, pr, pw, po = PRICES[family(model)]
+    row = MD.find(model) or MD.NEWEST[family(model)]
+    pi, pr, pw, po = row["price"]
+    if row["id"] == "claude-haiku-5-5" and sum(int(mu.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")) > HAIKU_LONG:
+        pi, pr, pw, po = (x * 5 for x in (pi, pr, pw, po))
     cc = mu.get("cache_creation") or {}
     w1h, w5m = int(cc.get("ephemeral_1h_input_tokens") or 0), int(cc.get("ephemeral_5m_input_tokens") or 0)
     writes = w5m * pw + w1h * pi * 2 if (w1h or w5m) else int(mu.get("cache_creation_input_tokens") or 0) * pw

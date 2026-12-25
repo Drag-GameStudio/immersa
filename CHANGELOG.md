@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+**Changing a finished program**
+- Write in the chat of a program taken apart what should be different. Claude changes the restored code in `changes/`, Immersa builds a changed copy in `build/`. The original program is never touched.
+- Works for C# (also programs in one file, and the texts of windows), Java, Python (PyInstaller), Electron, Android and machine code (texts, single instructions, functions written anew in C).
+- Only the changed methods are compiled. All others keep the code of their makers, and every build checks that.
+- Mistakes of the decompiler are found: the restored code of a changed method is compared with the original, and differences are shown.
+- Code → Build, Start, Open folder; every changed file can be taken back. Changes are saved in the versions of the project and stay after “Take apart again”.
+
+**The architecture of a finished program**
+- Home → Take a program apart: choose the folder of a program without its source code (.exe, .dll, .jar, .apk, Electron, Unity) and get its inner architecture, logic, a file map and a report.
+- C#, Java and Electron apps come back as source code, Python programs as outlines, machine code (C, C++, Rust, Go, Delphi) as parts with pseudo-code of their key functions.
+- The free tools it needs (Rizin, Ghidra, ILSpy, jadx) are installed with Immersa, with fixed versions and checked checksums. Claude uses them through one read-only command, `immersa-re`.
+- The program is only read: never started, never changed. The result lives in a project folder of its own.
+
+**Models**
+- Every Claude model can be chosen: Opus, Sonnet, Haiku and Fable, all versions that still work. One for all work (in the chat or in Settings → Models), or another one for everyday work, big tasks and simple checks.
+- Run costs are counted with the current price of each model.
+
+**Projects**
+- A new project asks for its name. In the headset you say it.
+
 **Tests**
 - The coverage map: every time the tests change, the Tests tab and the chat show the coverage before and after, and what is newly covered, covered before, lost, or still without a test. By endpoint for web apps, by file for everything else.
 - A server with a rate limiter gets a test key. Immersa finds the limiter in the code and Claude adds the key before he writes the tests, and again when tests are answered with 429. The key opens the limiter only, never the sign-in.

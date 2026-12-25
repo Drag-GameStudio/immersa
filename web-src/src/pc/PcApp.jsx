@@ -193,10 +193,10 @@ function RebuildArch() {
   const { toast } = useUi();
   useCoreEvents('busy', 'project');
   const st = C.state;
-  if (!st.project || !st.project.codeFiles) return null;
+  if (!st.project || !(st.project.codeFiles || C.isCompiled())) return null;
   const go = () => {
-    if (!confirm('Rebuild the architecture from the code?\n\nThe script rescans the project and Claude re-describes it. The current cards, their positions and descriptions will be replaced.')) return;
-    C.runTask('analyze').catch(e => toast('Error', e.message, '#ff7b72'));
+    if (!confirm('Rebuild the architecture?\n\nEverything is read again and Claude describes it anew. The current cards, their positions and descriptions will be replaced.')) return;
+    C.runTask(C.isCompiled() ? 'compiled' : 'analyze').catch(e => toast('Error', e.message, '#ff7b72'));
   };
   return <button className="ghost-btn rb-arch" disabled={!!st.busy} onClick={go} title="Read the code again and rebuild the architecture">↻ Rebuild architecture</button>;
 }

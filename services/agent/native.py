@@ -18,6 +18,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+from shared import models as MD
 from shared.client import activity, call
 from shared.config import CLAUDE_CMD, CLAUDE_EXTRA, HOME, LOGS
 from shared.util import stamp
@@ -41,6 +42,7 @@ class Live:
     mode: str
     sid: str = ""
     model: str = ""
+    asked: str | None = None  # the model it was started with
     last: float = field(default_factory=time.time)
     log: object = None
 
@@ -178,9 +180,15 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
     mode = "read" if arch and (p.get("meta") or {}).get("readonly") else "edit"
     saved = saved_sid(p, chan)
     reap()
+    if arch and (p.get("meta") or {}).get("compiled"):  # a compiled program: reading plus the immersa-re command
+        from .rev import claude as RC
+        env = {**RC.env(p), **(env or {})}
+        if mode == "read" and tools is None:
+            tools, add_dirs = RC.CHANGE_TOOLS, RC.dirs(p)  # he may write in changes/ only
+    model = MD.pick(model)
     lv = SESSIONS.get(key)
-    if lv and (not lv.alive() or lv.mode != mode or (lv.sid and saved != lv.sid)):
-        close(key)  # the process died, the access changed, or the chat was reset ("New chat" / compacted): a new conversation
+    if lv and (not lv.alive() or lv.mode != mode or lv.asked != model or (lv.sid and saved != lv.sid)):
+        close(key)  # the process died, the access or the model changed, or the chat was reset ("New chat" / compacted): a new conversation
         lv = None
     fresh = lv is None and not saved
     resumed = lv is None and bool(saved)  # a conversation continued in a new process: Claude's memory of which files it read is gone
@@ -190,6 +198,7 @@ async def ask(run: R.Run, p: dict, text: str, *, rules: str, world: str, recent:
         except OSError as e:
             await activity(pid, run.kind, "error", f"Could not start Claude Code: {e}. Is it installed? Run `claude --version` in a terminal.")
             raise R.ClaudeError("Claude Code did not start: " + str(e))
+        lv.asked = model
         SESSIONS[key] = lv
         await activity(pid, run.kind, "info", "native chat: " + ("continuing the saved conversation" if saved else "a new conversation") + " · no cost limit")
     run.proc = lv.proc

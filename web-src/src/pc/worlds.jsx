@@ -88,7 +88,7 @@ export function WorldStage({ world, children, className = '' }) {
 export function BuildBar() {
   useCoreEvents('project', 'busy');
   const { toast, setModal } = useUi();
-  const p = state.project; if (!p) return null;
+  const p = state.project; if (!p || C.isCompiled()) return null; // a finished program: there is nothing to build step by step
   const m = p.meta || {}, busy = !!state.busy;
   const steps = [
     ['arch', 'Architecture', p.board.cards.length > 0],
@@ -177,7 +177,7 @@ export function PlanActions({ planId }) {
     <div className="plan-actions">
       <button className="pri glow" disabled={!!state.busy} onClick={() => C.approvePlan().catch(fail(toast))}>Run plan</button>
       <button onClick={() => C.rejectPlan().catch(fail(toast))}>Cancel</button>
-      <button className="ghost-btn" disabled={!!state.busy} title="Immersa picks the model by task size: Sonnet for small and medium tasks, the strongest model for big or risky ones. Press this to always use the strongest model for this plan."
+      <button className="ghost-btn" disabled={!!state.busy} title="Uses the model for big and risky tasks (Settings → Models), whatever the size of this plan."
         onClick={() => C.approvePlan(true).catch(fail(toast))}>Run with strongest model</button>
       <span className="muted">or tell Claude in the chat what to change</span>
     </div>
@@ -194,7 +194,7 @@ export function HubView() {
   // First launch: show the tour once any first-run dialog (folder choice, PIN) is closed.
   useEffect(() => { if (!tour && !modal && !tourDone()) { const t = setTimeout(() => setTour(true), 500); return () => clearTimeout(t); } }, [modal]); // eslint-disable-line react-hooks/exhaustive-deps
   const open = async id => { C.sim.running = false; if (id !== state.current) await C.selectProject(id); C.setWorld('arch'); };
-  const create = async () => { await C.newProject('New project'); C.setWorld('arch'); toast('New project', 'Describe your idea in the chat — Claude will show a plan first.', '#5ee7ff'); };
+  const create = () => setModal(<NewProject />);
   const cur = state.projects.find(p => p.id === state.current);
   return (
     <div className="hub">
@@ -208,6 +208,7 @@ export function HubView() {
             {cur && <button className="primary-btn" onClick={() => open(cur.id)}>Continue “{cur.title}”</button>}
             <button className="ghost-btn" onClick={create}>New project</button>
             <button className="ghost-btn" onClick={() => setModal(<ImportModal />, 'wide')}>Import</button>
+            <button className="ghost-btn" title="Build the inner architecture of a finished program: .exe, .dll, .jar, .apk" onClick={() => setModal(<ImportModal program />, 'wide')}>Take a program apart</button>
           </div>
         </div>
       </div>
@@ -217,6 +218,31 @@ export function HubView() {
       </div>
       {tour && <Tour onClose={() => setTour(false)} onNew={create} onImport={() => setModal(<ImportModal />, 'wide')} />}
     </div>
+  );
+}
+
+/** The name comes first: it is also the name of the folder, and the folder is not renamed later. */
+function NewProject() {
+  const { closeModal, toast } = useUi();
+  const [name, setName] = useState(''), [wait, setWait] = useState(false);
+  const clean = name.replace(/\s+/g, ' ').trim();
+  const same = state.projects.some(p => p.title.toLowerCase() === clean.toLowerCase());
+  const go = async e => {
+    e.preventDefault(); if (!clean || wait) return; setWait(true);
+    try { await C.newProject(clean); closeModal(); C.setWorld('arch'); toast(clean, 'Describe your idea in the chat — Claude will show a plan first.', '#5ee7ff'); }
+    catch (x) { setWait(false); toast('New project', x.message, '#ff7b72'); }
+  };
+  return (
+    <form onSubmit={go}>
+      <h3 style={{ marginTop: 0 }}>New project</h3>
+      <label className="muted" htmlFor="np-name">What is it called?</label>
+      <input id="np-name" autoFocus maxLength={60} value={name} onChange={e => setName(e.target.value)} placeholder="For example: Coffee shop bot" style={{ width: '100%', boxSizing: 'border-box', marginTop: 6 }} />
+      <p className="muted small" style={{ minHeight: 18 }}>{same ? 'You already have a project with this name. The new one gets its own folder.' : 'The project folder gets this name too.'}</p>
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <button type="button" onClick={closeModal}>Cancel</button>
+        <button className="primary-btn" disabled={!clean || wait}>{wait ? 'Creating…' : 'Create'}</button>
+      </div>
+    </form>
   );
 }
 
@@ -325,13 +351,25 @@ function FolderPicker({ onPick, pickLabel }) {
   );
 }
 
-function ImportModal() {
+/** What will be brought before the first analysis. The tools are free and open source; they stay in Immersa's own data folder. */
+function ReTools() {
+  const [t, setT] = useState(null);
+  useEffect(() => { C.reTools().then(setT).catch(() => {}); }, []);
+  if (!t) return null;
+  const need = t.tools.filter(x => !x.ready), mb = need.reduce((n, x) => n + x.mb, 0);
+  return <p className="muted small">{t.problem || (need.length ? `Tools used: ${t.tools.map(x => x.title).join(', ')} (free, open source). Missing ones are downloaded when the program needs them, up to ${mb} MB, once.` : 'All tools are ready.')}</p>;
+}
+
+function ImportModal({ program = false }) {
   const { closeModal, toast } = useUi();
   const [busy, setBusy] = useState(false);
   const [path, setPath] = useState(null);   // the chosen folder
   const [guess, setGuess] = useState(null); // what Immersa thinks it is
   const [kind, setKind] = useState('');     // '' = decide automatically
   const [url, setUrl] = useState('');       // or: a GitHub repository to download
+  const [name, setName] = useState('');     // of a compiled program
+  const [typed, setTyped] = useState('');   // a pasted path: a folder or one file
+  const comp = guess?.compiled?.compiled;
   const clone = async e => {
     e.preventDefault(); setBusy(true);
     try { const r = await C.githubClone(url.trim()); closeModal(); C.setWorld('arch'); toast('GitHub', `“${r.title}” was downloaded to ${r.path}. Reading the code…`, '#3fb950'); }
@@ -339,44 +377,63 @@ function ImportModal() {
   };
   const pick = async p => {
     setPath(p); setGuess(null); setKind('');
-    try { setGuess(await C.detectKind(p)); } catch { setGuess({ kind: '', reason: '', title: '' }); }
+    try {
+      const g = await C.detectKind(p); setGuess(g);
+      if (g.compiled?.compiled) { setKind(program || !g.codeFiles ? 'compiled' : ''); setName(p.replace(/[\\/]+$/, '').split(/[\\/]/).pop().replace(/\.(exe|dll|jar|apk)$/i, '')); }
+      else if (program) { setPath(null); toast('No program here', 'There is no .exe, .jar or .apk in this folder. Choose the folder the program is installed in.', '#ff7b72'); }
+    } catch (e) { setPath(null); toast('Import', e.message, '#ff7b72'); }
   };
   const go = async () => {
     setBusy(true);
     try {
-      const r = await C.importProject(path, undefined, kind || undefined);
+      const prog = kind === 'compiled';
+      const r = await C.importProject(path, prog ? name.trim() || undefined : undefined, prog ? undefined : kind || undefined, prog);
       closeModal(); C.setWorld('arch');
+      if (prog) { toast(r.title, r.created ? 'Taking the program apart. It takes from one to twenty minutes; the steps are shown in the chat.' : 'This program was already taken apart — opened it.', '#5ee7ff'); return; }
       toast('Import', r.created ? `“${r.title}” is linked read-only. Claude is reading the code and mapping its architecture and logic…` : `“${r.title}” was already imported — opened it.`, '#5ee7ff');
     } catch (e) { setBusy(false); toast('Import', e.message, '#ff7b72'); }
   };
   const auto = guess?.kind ? `Automatically: looks like ${guess.title.toLowerCase()} (${guess.reason})` : 'Automatically: Claude decides when it reads the code';
   return (
     <>
-      <h3 style={{ marginTop: 0 }}>Import an existing project</h3>
+      <h3 style={{ marginTop: 0 }}>{program ? 'Take a program apart' : 'Import an existing project'}</h3>
       {!path && <>
-        <p className="muted">Pick the project folder. It is linked <b>read-only</b>: Immersa and Claude never change it —
-          Claude reads the code and builds the architecture, logic and file map. You can allow edits later in the Code world.</p>
+        {program ? <p className="muted">Pick the folder of an installed program, without its source code: Windows (.exe, .dll), Java, Android, Electron, Unity. Immersa restores what it can and builds the inner architecture.
+          The program is <b>only read</b>: it is not started and not changed. Use it for your own programs and for those you may study.</p> : <p className="muted">Pick the project folder. It is linked <b>read-only</b>: Immersa and Claude never change it —
+          Claude reads the code and builds the architecture, logic and file map. You can allow edits later in the Code world.</p>}
+        <form className="row" style={{ gap: 8, marginBottom: 8 }} onSubmit={e => { e.preventDefault(); const v = typed.trim().replace(/^"|"$/g, ''); if (v) pick(v); }}>
+          <input value={typed} onChange={e => setTyped(e.target.value)} placeholder={program ? 'Paste a path: C:\\Program Files\\App or C:\\App\\app.exe' : 'Paste a path, or choose below'} aria-label="Path" style={{ flex: 1, minWidth: 0 }} />
+          <button className="ghost-btn" disabled={!typed.trim()}>Open</button>
+        </form>
         <FolderPicker onPick={pick} pickLabel="Choose this folder" />
-        <form className="row" style={{ gap: 8, marginTop: 12 }} onSubmit={clone}>
+        {!program && <form className="row" style={{ gap: 8, marginTop: 12 }} onSubmit={clone}>
           <input value={url} onChange={e => setUrl(e.target.value)} placeholder="Or a GitHub repository: https://github.com/owner/name" aria-label="GitHub repository" style={{ flex: 1, minWidth: 0 }} />
           <button className="ghost-btn" disabled={busy || !url.trim()}>{busy ? 'Downloading…' : 'Download from GitHub'}</button>
-        </form>
+        </form>}
       </>}
       {path && <>
         <div className="crumb">{path}</div>
-        <p className="muted" style={{ margin: '10px 0 6px' }}>What is it? Immersa works on any code. The choice decides which tabs and panels the project gets.</p>
-        <div className="kind-pick" role="radiogroup" aria-label="What is it">
+        {kind === 'compiled' && <>
+          <label className="muted" htmlFor="prog-name" style={{ display: 'block', marginTop: 10 }}>Name of the project</label>
+          <input id="prog-name" value={name} maxLength={60} onChange={e => setName(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', marginTop: 4 }} />
+          <p className="muted small">Found: {guess.compiled.reason}. The result goes into a new project folder, nothing is written next to the program.</p>
+          <ReTools />
+        </>}
+        {!program && <p className="muted" style={{ margin: '10px 0 6px' }}>What is it? Immersa works on any code. The choice decides which tabs and panels the project gets.</p>}
+        {!program && <div className="kind-pick" role="radiogroup" aria-label="What is it">
           <label className={'kp' + (kind === '' ? ' on' : '')}><input type="radio" name="kind" checked={kind === ''} onChange={() => setKind('')} />
             <span><b>Detect automatically</b><small>{guess ? auto : 'Looking at the folder…'}</small></span></label>
+          {comp && <label className={'kp' + (kind === 'compiled' ? ' on' : '')}><input type="radio" name="kind" checked={kind === 'compiled'} onChange={() => setKind('compiled')} />
+            <span><b>Compiled program</b><small>No source code: take the .exe apart and build its architecture</small></span></label>}
           {Object.entries(C.KINDS).map(([id, title]) => (
             <label key={id} className={'kp' + (kind === id ? ' on' : '')}><input type="radio" name="kind" checked={kind === id} onChange={() => setKind(id)} />
               <span><b>{title}</b><small>{KIND_NOTE[id]}</small></span></label>
           ))}
-        </div>
+        </div>}
       </>}
       <div className="row" style={{ marginTop: 12, justifyContent: 'flex-end' }}>
         <button onClick={path && !busy ? () => setPath(null) : closeModal}>{path ? 'Back' : 'Cancel'}</button>
-        {path && <button className="primary-btn" disabled={busy} onClick={go}>{busy ? 'Linking…' : 'Import'}</button>}
+        {path && <button className="primary-btn" disabled={busy || !guess} onClick={go}>{busy ? 'Linking…' : kind === 'compiled' ? 'Take apart' : 'Import'}</button>}
       </div>
     </>
   );
@@ -394,6 +451,45 @@ const KIND_NOTE = {
   other: 'Anything else',
 };
 
+/** Options of a model list: automatic, the newest of a family, then every version. */
+export function ModelOptions({ auto }) {
+  const m = state.models; if (!m) return <option value="auto">Auto</option>;
+  return (
+    <>
+      <option value="auto">{auto}</option>
+      <optgroup label="Always the newest">{m.aliases.map(a => <option key={a.id} value={a.id}>{a.name.replace(', always the newest', '')} (now {a.now.replace(/^\S+ /, '')})</option>)}</optgroup>
+      {['opus', 'sonnet', 'haiku', 'fable'].map(f => (
+        <optgroup key={f} label={f[0].toUpperCase() + f.slice(1)}>
+          {m.models.filter(x => x.family === f).map(x => <option key={x.id} value={x.id} disabled={x.old}>{x.name}{x.old ? ` — needs Claude Code ${x.needs}` : x.note ? ` — ${x.note}` : ''}</option>)}
+        </optgroup>))}
+    </>
+  );
+}
+
+/** Settings → Models: one model for everything, or another one per role. */
+function ModelsPanel() {
+  useCoreEvents('models');
+  const { toast } = useUi();
+  useEffect(() => { C.loadModels(); }, []);
+  const m = state.models; if (!m) return <Loader small text="Loading models" />;
+  const set = (k, v) => C.setModels({ [k]: v }).catch(e => toast('Models', e.message, '#ff7b72'));
+  const one = m.chosen.main !== 'auto', row = m.models.find(x => x.id === m.chosen.main) || m.models.find(x => x.family === m.chosen.main);
+  return (
+    <>
+      <label className="set-row"><span><b>Model for all work</b><br /><small className="muted">{one ? `Chats, plans, code, deploy and tests use it.${row ? ` $${row.price[0]} in / $${row.price[3]} out per million tokens.` : ''}` : 'Auto: Immersa picks by the size of the task, as set below.'}</small></span>
+        <select value={m.chosen.main} onChange={e => set('main', e.target.value)}><ModelOptions auto="Auto (recommended)" /></select></label>
+      {Object.entries(m.roles).map(([id, name]) => {
+        const note = { everyday: 'Chats, plans, analysis, tests, small and medium changes', hard: 'Big changes, and “Run with strongest model”', simple: 'Sizing a task and tidying up. A cheap model is enough' }[id];
+        const now = m.chosen[id] !== 'auto' ? '' : one && id !== 'simple' ? C.modelName(m.chosen.main) : m.defaults[id];
+        return <label key={id} className="set-row"><span><b>{name}</b><br /><small className="muted">{note}</small></span>
+          <select value={m.chosen[id]} onChange={e => set(id, e.target.value)}><ModelOptions auto={`Auto (${now || m.defaults[id]})`} /></select></label>;
+      })}
+      {m.models.some(x => x.old) && <p className="muted small">Your Claude Code is {m.claude}. Run <code>claude update</code> in a terminal and restart Immersa to use the newest models.</p>}
+      <p className="muted small">If your plan does not include a model, Immersa says so in the activity line and uses Claude Code’s default for that task.</p>
+    </>
+  );
+}
+
 export function AppSettings({ onRoot, tab: tab0 = 'general', focus = null, why = '' }) {
   useCoreEvents('settings');
   const { closeModal, setModal } = useUi();
@@ -403,9 +499,9 @@ export function AppSettings({ onRoot, tab: tab0 = 'general', focus = null, why =
     <>
       <h3 style={{ marginTop: 0 }}>Settings</h3>
       <div className="set-tabs">
-        {[['general', 'General'], ['keys', 'Keys'], ['backup', 'Backup']].map(([id, n]) => <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{n}{id === 'keys' && (state.keys || []).some(k => !k.set) ? <span className="tab-dot" /> : null}</button>)}
+        {[['general', 'General'], ['models', 'Models'], ['keys', 'Keys'], ['backup', 'Backup']].map(([id, n]) => <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{n}{id === 'keys' && (state.keys || []).some(k => !k.set) ? <span className="tab-dot" /> : null}</button>)}
       </div>
-      {tab === 'backup' ? <BackupPanel /> : tab === 'keys' ? <KeysPanel focus={focus} why={why} /> : <>
+      {tab === 'backup' ? <BackupPanel /> : tab === 'models' ? <ModelsPanel /> : tab === 'keys' ? <KeysPanel focus={focus} why={why} /> : <>
       <label className="switch-row">
         <span><b>Read Claude’s short replies aloud</b><br /><small className="muted">Short replies (up to ~2–3 sentences) and new plans are spoken. Set separately on PC and headset.</small></span>
         <Switch on={s.voice} set={v => C.setSetting('voice', v)} />
@@ -789,12 +885,14 @@ export function CodeView() {
         <span className="muted">{cm ? `${cm.files.length}${cm.truncated ? '+' : ''} files · ${cm.edges.length} imports · ${cm.routes.length} routes · ${cm.http.length} API calls` : 'scanning…'}</span>
         <span style={{ flex: 1 }} />
         <div className="seg mini"><button className={tab === 'files' ? 'on' : ''} onClick={() => setTab('files')}>Files</button><button className={tab === 'versions' ? 'on' : ''} onClick={() => setTab('versions')}>Versions</button></div>
-        <label className="switch-row inline" title="Allow Claude to change the project files">
+        {!C.isCompiled() && <label className="switch-row inline" title="Allow Claude to change the project files">
           <span>{ro ? 'Read-only' : 'Editing allowed'}</span>
           <Switch on={!ro} set={v => C.setReadonly(!v).catch(fail(toast))} />
-        </label>
-        <button className="primary-btn" disabled={busy || ro || !C.board().cards.length} onClick={write}>Write the code</button>
+        </label>}
+        {C.isCompiled() ? <button className="ghost-btn" disabled={busy} title="Read the program again and rebuild the architecture" onClick={() => C.runTask('compiled').catch(e => toast('Error', e.message, '#ff7b72'))}>Take apart again</button>
+          : <button className="primary-btn" disabled={busy || ro || !C.board().cards.length} onClick={write}>Write the code</button>}
       </div>
+      {tab === 'files' && C.isCompiled() && <ProgramChanges busy={busy} />}
       {tab === 'versions' && <div className="versions-wrap"><Bare><HistoryPanel /></Bare></div>}
       {tab === 'files' && langs.length > 0 && <div className="langbar">{langs.map(([l, k]) => <i key={l} style={{ flex: k, background: C.LANG_COLORS[l] || C.LANG_COLORS.other }} title={`${l} ${Math.round(k * 100)}%`}><span>{k > 0.06 ? l : ''}</span></i>)}</div>}
       {tab !== 'files' ? null : !cm ? <Empty icon="" text="Scanning project files (read-only)…" /> : !cm.files.length ? <Empty icon="" text="No files yet. After “Write the code” you’ll see the full tree and every connection here." /> : (
@@ -814,6 +912,45 @@ export function CodeView() {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** A compiled program: what is changed, building the changed copy and starting it. The original program is never touched. */
+function ProgramChanges({ busy }) {
+  useCoreEvents('program');
+  const { toast } = useUi();
+  const [wait, setWait] = useState(''), [open, setOpen] = useState(false), [said, setSaid] = useState(null);
+  const pid = state.project?.id;
+  useEffect(() => { if (!busy) C.loadProgram().catch(() => {}); }, [pid, busy]);
+  const s = state.program?.pid === pid ? state.program : null;
+  if (!s) return null;
+  const n = s.files.length, r = s.last, fine = s.fresh;
+  const act = (what, body) => async () => {
+    setWait(what); setSaid(null);
+    try { const x = await C.programAction(what, body); if (what === 'start') setSaid(x); if (what === 'undo') { await C.loadProgram(); C.loadCodemap(true); } }
+    catch (e) { if (what === 'start') setSaid({ ok: false, text: e.message }); else toast('Program', e.message, '#ff7b72'); }
+    setWait('');
+  };
+  const build = () => C.runTask('rebuild').then(() => C.setChatOpen(true)).catch(e => toast('Build', e.message, '#ff7b72'));
+  const L = (title, items, cls) => items?.length ? <div className={'pc-list ' + (cls || '')}><b>{title}</b>{items.slice(0, 12).map((x, i) => <div key={i}>{x}</div>)}{items.length > 12 && <div className="muted">and {items.length - 12} more</div>}</div> : null;
+  return (
+    <div className={'prog-changes' + (!n ? '' : r && !r.ok && !fine ? ' bad' : fine ? ' good' : '')}>
+      <div className="pc-row">
+        <span>{!n ? <>Nothing is changed. <span className="muted">Write in the chat what should be different: Claude changes a copy, the original stays as it is.</span></>
+          : <><b>{n} file{n !== 1 ? 's' : ''} changed.</b> {fine ? 'The changed program is built and checked.' : r && !r.ok ? 'The last build found errors.' : 'Not built yet.'}</>}</span>
+        <span style={{ flex: 1 }} />
+        {n > 0 && <button className="ghost-btn" onClick={() => setOpen(o => !o)}>{open ? 'Hide' : 'Details'}</button>}
+        {n > 0 && <button className={fine ? 'ghost-btn' : 'primary-btn'} disabled={busy || !!wait} onClick={build}>{fine ? 'Build again' : 'Build'}</button>}
+        {s.built && <button className="ghost-btn" disabled={busy || !!wait} onClick={act('open')}>Open folder</button>}
+        {s.built && <button className={fine ? 'primary-btn' : 'ghost-btn'} disabled={busy || !!wait} title={fine ? 'Start the changed copy' : 'Starts the last copy that was built'} onClick={act('start')}>{wait === 'start' ? 'Starting…' : 'Start'}</button>}
+      </div>
+      {said && <pre className={'pc-said' + (said.ok ? '' : ' bad')}>{said.text}</pre>}
+      {open && n > 0 && <div className="pc-more">
+        <div className="pc-list"><b>Files</b>{s.files.map(f => <div key={f} className="pc-file"><span className="link" onClick={() => C.emit('openFile', 'changes/' + f)}>{f}</span><button className="ghost" disabled={busy || !!wait} title="Take this change back" onClick={act('undo', { path: f })}>✕</button></div>)}</div>
+        {r && <>{L('Errors', r.errors, 'bad')}{L('Changed', r.changed)}{L('New', r.added)}{L('Check these: the restored code differs from the original', r.doubts, 'warn')}{L('Notes', r.warnings)}
+          {r.ok && r.same > 0 && <p className="muted small">Compared with the original: {r.same.toLocaleString('en')} other parts are the same.</p>}</>}
+      </div>}
     </div>
   );
 }
