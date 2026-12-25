@@ -19,6 +19,8 @@ class MachineError(RuntimeError):
     pass
 
 
+HEAD_ROOM = 0x1000
+
 NOTE = re.compile(r"^\s*//\s*(replace|original)\s+(0x[0-9a-fA-F]+)\s*$")
 HEAD = """/* added by Immersa in front of your code */
 typedef signed char int8_t; typedef unsigned char uint8_t; typedef short int16_t; typedef unsigned short uint16_t; typedef int int32_t; typedef unsigned int uint32_t; typedef long long int64_t; typedef unsigned long long uint64_t;
@@ -93,9 +95,9 @@ class Image:
         self.aslr = e.header.e_type == "ET_DYN"
         seg = [s for s in e.iter_segments() if s.header.p_type == "PT_LOAD"]
         self.sections = [(s.header.p_vaddr, s.header.p_memsz, s.header.p_offset, s.header.p_filesz, bool(s.header.p_flags & 1)) for s in seg]
-        self.notes_at = [e.header.e_phoff + i * e.header.e_phentsize for i, s in enumerate(e.iter_segments()) if s.header.p_type == "PT_NOTE"]
         self.align, self.file_align = 0x1000, 0x1000
-        self.top = max(a + (s + 0xFFF) // 0x1000 * 0x1000 for a, s, *_ in self.sections)
+        low = self.sections[0][0] - self.sections[0][2]  # behind everything in memory and in the file; in front: room for the table of segments
+        self.top = max(max((a + s + 0xFFF) // 0x1000 * 0x1000 for a, s, *_ in self.sections), (low + len(self.d) + 0xFFF) // 0x1000 * 0x1000) + HEAD_ROOM
         self.overlay = None
 
     def off(self, addr: int) -> int:
@@ -125,15 +127,7 @@ class Image:
         """Two new sections: code and texts (read, run) and variables (read, write)."""
         parts = [(at, code, True)] + ([(data_at, data, False)] if data else [])
         if self.kind == "elf":
-            if len(self.notes_at) < len(parts):
-                raise MachineError("there is no room for " + ("a new section" if not self.notes_at else "new variables; write the function without static and global variables") + " in this file")
-            for (addr, body, run), ph in zip(parts, self.notes_at):
-                self.d += b"\0" * (-len(self.d) % 0x1000)
-                off = len(self.d)
-                self.d += body
-                flags = 5 if run else 6
-                self.put(ph, struct.pack("<IIQQQQQQ", 1, flags, off, addr, addr, len(body), len(body), 0x1000) if self.bits == 64 else struct.pack("<IIIIIIII", 1, off, addr, addr, len(body), len(body), flags, 0x1000))
-            return
+            return self._segments(parts)
         p = self.pe_off
         n = struct.unpack_from("<H", self.d, p + 6)[0]
         opt = p + 24
@@ -152,6 +146,37 @@ class Image:
         self.put(p + 6, struct.pack("<H", n + len(parts)))
         last, body, _ = parts[-1]
         self.put(opt + 56, struct.pack("<I", (last - self.base + len(body) + self.align - 1) // self.align * self.align))
+
+    def _segments(self, parts: list) -> None:
+        """Linux: the table of segments has no free rows, so a longer copy of it goes to the front of the new code."""
+        big = self.bits == 64
+        row = 56 if big else 32
+        at, num = struct.unpack_from("<Q" if big else "<I", self.d, 0x20 if big else 0x1C)[0], struct.unpack_from("<H", self.d, 0x38 if big else 0x2C)[0]
+        rows = [bytearray(self.d[at + i * row:at + (i + 1) * row]) for i in range(num)]
+        loads = [i for i, r in enumerate(rows) if struct.unpack_from("<I", r)[0] == 1]
+        a0, _s, o0, *_ = self.sections[0]
+        need = (num + len(parts)) * row
+        if need > HEAD_ROOM:
+            raise MachineError("there is no room for a new section in this file")
+        # the place in the file and the address must have the same distance as in the first segment: the system finds the table that way
+        first = parts[0][0] - HEAD_ROOM - a0 + o0
+        if first - len(self.d) > 256 << 20:
+            raise MachineError("this program reserves too much memory for a new section")
+        self.d += b"\0" * max(0, first - len(self.d))
+        new = []
+        for k, (addr, body, run) in enumerate(parts):
+            addr, body = (addr - HEAD_ROOM, bytes(HEAD_ROOM) + body) if k == 0 else (addr, body)
+            off = addr - a0 + o0
+            self.d += b"\0" * (off - len(self.d)) + body
+            flags = 5 if run else 6
+            new.append(bytearray(struct.pack("<IIQQQQQQ", 1, flags, off, addr, addr, len(body), len(body), 0x1000) if big else struct.pack("<IIIIIIII", 1, off, addr, addr, len(body), len(body), flags, 0x1000)))
+        for r in rows:
+            if struct.unpack_from("<I", r)[0] == 6:  # the table describes itself
+                r[:] = struct.pack("<IIQQQQQQ", 6, 4, first, parts[0][0] - HEAD_ROOM, parts[0][0] - HEAD_ROOM, need, need, 8) if big else struct.pack("<IIIIIIII", 6, first, parts[0][0] - HEAD_ROOM, parts[0][0] - HEAD_ROOM, need, need, 4, 4)
+        rows[loads[-1] + 1:loads[-1] + 1] = new
+        self.put(first, b"".join(rows))
+        self.put(0x20 if big else 0x1C, struct.pack("<Q" if big else "<I", first))
+        self.put(0x38 if big else 0x2C, struct.pack("<H", len(rows)))
 
     def fixed(self) -> None:
         """The program is loaded where it was linked to: needed when the new code contains absolute addresses."""

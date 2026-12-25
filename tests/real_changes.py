@@ -329,14 +329,19 @@ def electron(c: Case):
 
 
 # ---------------- machine code ----------------
+def _callee(f: dict, fns: list) -> int:
+    """The only function show_price calls is printf; a static program has no names left."""
+    return next(x["addr"] for x in fns if x["name"] in f["calls"])
+
+
 def native(c: Case):
     T.install(["zig", "rizin"])
     T.TOOLS["zigfull"] = {k: v for k, v in T.TOOLS["zig"].items() if k != "keep"}  # with the system libraries: it builds the sample
     T.install(["zigfull"])
-    for target, name in ((("x86_64-windows-gnu", "calc64.exe"), ("x86-windows-gnu", "calc32.exe")) if WIN else (("x86_64-linux-musl", "calc64"), ("gcc", "calcpie"))):
+    for target, name in ((("x86_64-windows-gnu", "calc64.exe"), ("x86-windows-gnu", "calc32.exe")) if WIN else (("-no-pie", "calc64"), ("-pie", "calcpie"), ("x86_64-linux-musl", "calcstatic"))):
         for f in c.prog.iterdir():
             f.unlink()
-        sh(*(["gcc", "-pie", "-fPIE"] if target == "gcc" else [T.path("zigfull"), "cc", "-target", target, "-fno-sanitize=all"]), "-O1", "-fno-inline", "-s", SAMPLES / "calc.c", "-o", c.prog / name)
+        sh(*(["gcc", target, "-fPIE" if target == "-pie" else "-fno-pie"] if target.startswith("-") else [T.path("zigfull"), "cc", "-target", target, "-fno-sanitize=all"]), "-O1", "-fno-inline", "-s", SAMPLES / "calc.c", "-o", c.prog / name)
         for f in list(c.prog.iterdir()):
             if f.name != name:
                 f.unlink()
@@ -350,7 +355,8 @@ def native(c: Case):
         price = next(x for x in fns if any("price of" in s for s in x["strings"]) and "main" not in x["name"])
         c.put(f"{top}/native.json", new='{"texts": [{"old": "price of %d is %d\\n", "new": "cost: %d = %d\\n"}, {"old": "done", "new": "everything is finished now, thank you"}]}')
         c.expect(f"{name}: texts, also a longer one", {"price of 7 is 28": "cost: 7 = 28", "done": "everything is finished now, thank you"})
-        c.put(f"{top}/patch.c", new=f"""int printf(const char *f, ...);
+        printf = "" if "static" not in name else f"// original 0x{C.functions_of(c.prog / name, c.work / 'rz') and _callee(price, fns):x}\n"
+        c.put(f"{top}/patch.c", new=f"""{printf}int printf(const char *f, ...);
 static int calls;
 static const char *const word = "new price";
 static int twice(int x) {{ return x * 2 + (x > 100 ? twice(x - 100) : 0); }}
