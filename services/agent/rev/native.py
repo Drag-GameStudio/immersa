@@ -166,13 +166,13 @@ def go_info(data: bytes) -> dict:
     return {"path": m.group(1).decode("utf-8", "replace"), "module": (m.group(2) or m.group(1)).decode("utf-8", "replace"), "version": (m.group(3) or b"").decode("utf-8", "replace"), "deps": deps}
 
 
-def analyze(binary: Path, info: dict, work: Path, hold=None, say=None) -> dict:
+def analyze(binary: Path, info: dict, work: Path, hold=None, say=None, top: int = 60) -> dict:
     """The parts of a native program. -> {"units": [...], "edges": {(a, b): calls}, "libs": {name: version}, "stats"}"""
     rz = rizin(binary, work, hold=hold)
-    return classify(rz, binary, info, say)
+    return classify(rz, binary, info, say, top)
 
 
-def classify(rz: dict, binary: Path, info: dict, say=None) -> dict:
+def classify(rz: dict, binary: Path, info: dict, say=None, top: int = 60) -> dict:
     mem = Memory(binary, rz["sections"], int(info.get("bits") or 64))
     go = go_info(mem.d) if "Go" in (info.get("traces") or []) else {}
     real = _go_names(mem.d, go.get("module", "")) if go else {}
@@ -283,7 +283,7 @@ def classify(rz: dict, binary: Path, info: dict, say=None) -> dict:
     for u in units.values():
         fns = sorted(u["fns"], key=lambda f: -(min(f["in"], 60) * (3 if f["size"] > 60 else 1) + len(f["calls"]) + len(f["api"]) * 4 + min(f["size"], 6000) / 60))
         out.append({"name": u["name"], "lib": u["lib"], "count": len(fns), "size": u["size"], "about": ABOUT.get(u["name"], ""), "api": [a for a, _ in u["api"].most_common(25)],
-                    "strings": _telling(fns), "functions": [_fn(f, F) for f in fns[:60]]})
+                    "strings": _telling(fns), "functions": [_fn(f, F) for f in fns[:top]]})
     out.sort(key=lambda u: (u["lib"], -u["size"]))
     return {"units": out, "edges": dict(edges), "libs": libs, "go": go, "stats": {"functions": len(F), "named": sum(1 for f in F.values() if not f["name"].startswith("fn_")), "level": rz.get("level", "")}}
 

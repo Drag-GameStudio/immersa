@@ -84,6 +84,18 @@ def _refs(name: str, title: str, package: str, version: str, sha: str, only: str
                    "any": (_NUGET.format(package.lower(), version), sha), "only": only, "keep": r"(?!.*\.xml$)"}
 
 
+# ---- the compilers of a port to another language (rev/port.py)
+_RUST = "https://static.rust-lang.org/dist/2026-12-24/{}-1.101.0-x86_64-{}.tar.xz"
+TOOLS["cpp"] = {**{k: v for k, v in TOOLS["zig"].items() if k != "keep"}, "title": "C++ compiler (Zig, with the system libraries)", "about": "compiles a program ported to C++", "for": "demand", "skip": r"^(doc|lib/(docs|init|libtsan|build-web|fuzzer))"}
+TOOLS["pyport"] = {**{k: v for k, v in TOOLS["python312"].items() if k != "skip"}, "title": "Python 3.12", "about": "runs a program ported to Python", "skip": r"(^share/|/test/|/idlelib/|^include/|^libs/)"}
+TOOLS["rust"] = {
+    "title": "Rust", "version": "1.101.0", "about": "compiles a program ported to Rust", "license": "MIT or Apache-2.0", "home": "https://www.rust-lang.org", "check": f"bin/rustc{EXE}", "strip": 2, "mb": 200, "for": "demand", "skip": r"(^share/|^manifest\.in$|^etc/)",
+    "win": (_RUST.format("rustc", "pc-windows-gnu"), "c6014908d7ac053a3255c2dc84b2e5ca610f025e2e2fde61ee355d207847a790"),
+    "linux": (_RUST.format("rustc", "unknown-linux-gnu"), "e4b015cbd2cc8abd44ab79e97f813e9f6053069ef1cb3093829d2f25e1a6baed"),
+    "more_win": [(_RUST.format("cargo", "pc-windows-gnu"), "df31a4240697a3b3adb281080b880a2077d35de599e3f8810130a07efcae01e3"), (_RUST.format("rust-std", "pc-windows-gnu"), "5ea6ae34ad54afa4a0c1a754777b1158672b4dba4e6f903f50c8e4d4616b306d"), (_RUST.format("rust-mingw", "pc-windows-gnu"), "e7c3d3faa0fe5a80b1b8014e9b27ec1a91af83793c10e0320833164939bd989a")],
+    "more_linux": [(_RUST.format("cargo", "unknown-linux-gnu"), "3e345d27736d3fd84da125f6d9023c493bceaa3a8a6d5007cb3988a28fbca20e"), (_RUST.format("rust-std", "unknown-linux-gnu"), "6114df92459b012144a6cdefd7779549344a115cb145d55541a51cba7719b3b4")],
+}
+
 for _v, _packs in _REFS.items():
     for _k, _p, (_n, _s), _c in zip(("", "desktop", "web"), ("Microsoft.NETCore.App.Ref", "Microsoft.WindowsDesktop.App.Ref", "Microsoft.AspNetCore.App.Ref"), _packs, ("System.Runtime.dll", "WindowsBase.dll", "Microsoft.AspNetCore.dll")):
         _refs(f"net{_v}{_k}", f".NET {_v} reference {_k}".strip(), _p, _n, _s, f"ref/{'netcoreapp' if _v == '3.1' else 'net'}{_v}/", _c)
@@ -243,6 +255,9 @@ def install(names=None, say=None, stop=None) -> list[str]:
                 if say:
                     say(f"{t['title']}: unpacking…")
                 _unpack(n, arc, part)
+                for url, sha in t.get("more_win" if WIN else "more_linux") or []:  # a tool that comes in several archives
+                    _download(url, sha, arc, (lambda x, t=t: say(f"{t['title']}: {x}")) if say else None, stop)
+                    _unpack(n, arc, part)
                 if not (part / t["check"]).exists():
                     raise ToolError(f"{t['title']}: the archive does not contain {t['check']}")
                 (part / ".ok").write_text(t["version"], encoding="utf-8")

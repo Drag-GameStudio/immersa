@@ -21,9 +21,31 @@ HELP = """immersa-re — look inside the compiled program of this project (the o
   changes                         which files are changed, and is the built copy up to date
   undo <changes/file>             take a changed file back
   build                           compile the changes, check them and make the changed copy of the program
+  port-check <cpp|python|rust>    compile the port to another language, run its tests, say what is missing
   tools                           which open-source tools are installed
   setup [name...]                 install the missing tools
 <file> is a path from `files`. Restored source code is in the project folder under recovered/ : read it with your normal tools."""
+
+
+def port_check(a: list[str]) -> int:
+    from services.agent.rev import port as PO
+    proj = Path(os.environ.get("IMMERSA_PROJECT", ""))
+    if not os.environ.get("IMMERSA_PROJECT") or not proj.is_dir() or len(a) != 1 or a[0] not in PO.LANGS:
+        print("Say which port: immersa-re port-check cpp|python|rust")
+        return 2
+    try:
+        r = PO.check(proj, a[0], lambda s: None if " of " in s else print("  " + s, flush=True))
+        print(PO.report(r, a[0]))
+        c = PO.coverage(proj, a[0])
+        st = PO.load(proj, a[0])
+        begun = {k for k, s in enumerate(st["steps"]) if s["status"] != "open"} | {c["step"][i] for i in c["step"] if i not in c["missing"]}
+        left = [i for i in c["missing"] if c["step"][i] in begun]  # of steps nobody has begun yet nothing can be missing
+        if left:
+            print("Missing in the steps that were begun: " + ", ".join(left[:300]))
+        return 0 if r["ok"] else 1
+    except PO.PortError as e:
+        print(e)
+        return 1
 
 
 def changes(cmd: str, a: list[str]) -> int:
@@ -130,6 +152,8 @@ def main(a: list[str]) -> int:
             return 1
         print("  Installed: " + ", ".join(got) if got else "  Everything is already installed.")
         return 0
+    if cmd == "port-check":
+        return port_check(a)
     if cmd in ("edit", "changes", "undo", "build"):
         return changes(cmd, a)
     if cmd not in ("files", "info", "strings", "functions", "function", "decompile", "code"):

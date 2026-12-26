@@ -259,6 +259,9 @@ def main(a):
     if a[0] == "show":
         with open(a[1], "rb") as f:
             c = marshal.loads(f.read())
+        if len(a) > 2 and a[2] == "*":  # the module with everything in it
+            dis.dis(c)
+            return 0
         for n in a[2].split(".") if len(a) > 2 else []:
             c = next((k for _, k in nested(c) if k.co_name == n), None)
             if c is None:

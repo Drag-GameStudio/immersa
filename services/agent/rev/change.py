@@ -640,12 +640,12 @@ def report(r: dict) -> str:
 
 
 # ---------------- starting the changed copy ----------------
-def show(project: Path) -> bool:
-    """Opens the folder of the changed copy."""
-    st = state(project)
-    if not st["built"]:
+def show(project: Path, d: str = "") -> bool:
+    """Opens the folder of the changed copy (or the one that is given)."""
+    st = state(project) if not d else {}
+    if not d and not st["built"]:
         raise ChangeError("The changed program is not built yet.")
-    d = st["last"]["folder"]
+    d = d or st["last"]["folder"]
     try:
         if T.WIN:
             os.startfile(d)  # noqa: S606 - a folder of ours
@@ -707,21 +707,26 @@ def start(project: Path, seconds: float = 6) -> dict:
         raise ChangeError(f"{main.name} is a library: it is used by another program.")
     if ext == ".exe" and not T.WIN:
         raise ChangeError("This is a Windows program: it can be started on Windows only.")
+    return launch(cmd, main.parent, S.info(main).get("gui") is False, seconds, "The changed program")
+
+
+def launch(cmd: list[str], folder: Path, console: bool, seconds: float, what: str) -> dict:
+    """Starts a program and looks whether it stays alive for some seconds. -> {"ok", "text"}"""
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("IMMERSA_", "ANTHROPIC", "CLAUDE", "GEMINI"))}
     log = tempfile.TemporaryFile()
     try:
-        p = subprocess.Popen(cmd, cwd=main.parent, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, **({"creationflags": 0x00000010} if T.WIN and S.info(main).get("gui") is False else {}), **({} if T.WIN else {"start_new_session": True}))
+        p = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, **({"creationflags": 0x00000010} if T.WIN and console else {}), **({} if T.WIN else {"start_new_session": True}))
     except OSError as e:
         if getattr(e, "winerror", 0) == 740:  # the program asks for administrator rights itself (drivers, installers)
-            return _as_admin(main, "", main.parent, seconds)
+            return _as_admin(Path(cmd[0]), subprocess.list2cmdline(cmd[1:]), folder, seconds)
         return {"ok": False, "text": f"The program did not start: {e}"}
     end = time.time() + seconds
     while time.time() < end and p.poll() is None:
         time.sleep(0.2)
     if p.poll() is None:
-        return {"ok": True, "text": "The changed program is running."}
+        return {"ok": True, "text": f"{what} is running."}
     log.seek(0)
     out = S.hide(log.read()[-3000:].decode("utf-8", "replace").strip())
     if p.returncode == 0:
-        return {"ok": True, "text": "The changed program ran and ended without an error." + (f"\n{out[-1500:]}" if out else "")}
-    return {"ok": False, "text": f"The changed program ended with code {p.returncode}." + (f"\n{out[-2500:]}" if out else "")}
+        return {"ok": True, "text": f"{what} ran and ended without an error." + (f"\n{out[-1500:]}" if out else "")}
+    return {"ok": False, "text": f"{what} ended with code {p.returncode}." + (f"\n{out[-2500:]}" if out else "")}

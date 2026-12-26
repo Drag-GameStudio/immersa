@@ -247,7 +247,7 @@ def need_tools(inv: dict) -> list[str]:
     return list(dict.fromkeys(want))
 
 
-def analyze(program: Path, project: Path, *, say=None, stop=None, hold=None, deep: bool = True, max_own: int = 12) -> dict:
+def analyze(program: Path, project: Path, *, say=None, stop=None, hold=None, deep: bool = True, max_own: int = 12, full: bool = False) -> dict:
     """Reads the program, writes the recovered code into <project>/recovered and returns the facts. Problems with one file never stop the rest: they are listed in facts["notes"]."""
     say = say or (lambda s: None)
     stop = stop or (lambda: False)
@@ -262,12 +262,14 @@ def analyze(program: Path, project: Path, *, say=None, stop=None, hold=None, dee
     (root / OUT).mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="immersa-re-"))  # not inside the project: Ghidra refuses folders whose name starts with a dot
     try:
-        return _analyze(inv, base, root, work, say, stop, hold, deep, max_own, t0)
+        return _analyze(inv, base, root, work, say, stop, hold, deep, max_own, t0, full)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _analyze(inv: dict, base: Path, root: Path, work: Path, say, stop, hold, deep: bool, max_own: int, t0: float) -> dict:
+def _analyze(inv: dict, base: Path, root: Path, work: Path, say, stop, hold, deep: bool, max_own: int, t0: float, full: bool = False) -> dict:
+    """full: everything that can be restored, for a port to another language: all functions of machine code, the byte code of Python."""
+    max_own = 200 if full else max_own
     main = next(b for b in inv["binaries"] if b["role"] == "main")
     notes: list[str] = []
     inst = next((t for t in main.get("traces", []) if t.startswith("installer")), "")
@@ -376,6 +378,8 @@ def _analyze(inv: dict, base: Path, root: Path, work: Path, say, stop, hold, dee
                     if arc["encrypted"]:
                         raise BuildError("the Python code inside is encrypted")
                     r = U.write_python(arc, o)
+                    if full:
+                        listing(f, o, work, hold)
                     hosts.update(r["hosts"])
                     add(b, {**file_units(root, o, r["libs"]), "python": ".".join(map(str, arc["python"]))}, "outline of the Python code (names and arguments, without the bodies)")
                 step(b, py)
@@ -387,17 +391,18 @@ def _analyze(inv: dict, base: Path, root: Path, work: Path, say, stop, hold, dee
                 o = folder(b["path"], "native")
 
                 def nat(b=b, f=f, o=o, first=natives == 1):
-                    res = N.analyze(f, b, work / "rz", hold)
+                    res = N.analyze(f, b, work / "rz", hold, top=20000 if full else 60)
                     say(f"{b['path']}: {res['stats']['functions']} functions in {sum(not u['lib'] for u in res['units'])} parts")
                     code = {}
                     if deep and T.ready("ghidra") and T.ready("jdk") and not stop():
-                        say(f"{b['path']}: turning the most important functions into pseudo-code…")
+                        say(f"{b['path']}: turning {'all' if full else 'the most important'} functions into pseudo-code…" + (" A big program takes a while." if full else ""))
                         try:
-                            code = N.ghidra(f, N.worth(res, most=140 if first else 40), work / "gh", 900 if first else 400, hold)
+                            code = N.ghidra(f, [x["addr"] for u in res["units"] if not u["lib"] for x in u["functions"]] if full else N.worth(res, most=140 if first else 40), work / "gh", 7200 if full else 900 if first else 400, hold)
                         except (N.NativeError, OSError) as e:
                             notes.append(f"{b['path']}: no pseudo-code. {str(e)[:250]}")
                     names = N.write(res, b["path"], o, code)
                     for u in res["units"]:
+                        u["functions"] = u["functions"][:60]
                         if u["name"] in names:
                             u["files"] = [(o / names[u["name"]]).relative_to(root).as_posix()]
                     add(b, {**res, "decompiled": len(code)}, "machine code" + (f", {len(code)} functions as pseudo-code by Ghidra" if code else ""))
@@ -414,9 +419,33 @@ def _analyze(inv: dict, base: Path, root: Path, work: Path, say, stop, hold, dee
         _source_hints(root / OUT, hints)
     facts = _facts(inv, main, parts, hints, notes)
     facts["where"] = {k: v for k, v in where.items() if (root / OUT / k).is_dir()}
+    facts["full"] = full
     facts["seconds"] = round(time.time() - t0)
     (root / FACTS).write_text(json.dumps(facts, ensure_ascii=False, indent=1), encoding="utf-8")
     return facts
+
+
+def listing(exe: Path, out: Path, work: Path, hold=None) -> None:
+    """The byte code of the program's own Python modules, next to their outlines: from it the bodies can be written again."""
+    from . import pack as P
+    from .change import HELPERS
+    ver, scripts, mods = P.pyinstaller_code(exe.read_bytes())
+    tool = f"python3{ver[1]}"
+    if ver[0] != 3 or tool not in T.TOOLS:
+        raise BuildError(f"the byte code of Python {ver[0]}.{ver[1]} cannot be listed")
+    if T.missing([tool]):
+        T.install([tool])
+    work.mkdir(parents=True, exist_ok=True)
+    for name, blob in [*scripts.items(), *mods.items()]:
+        base = out.joinpath(*[re.sub(r"[^\w-]", "_", x) for x in name.split(".")]) if name in mods else out / re.sub(r"[^\w.-]", "_", name)
+        pack = (base / "__init__.py").is_file()
+        if not pack and not base.with_name(base.name + ".py").is_file():
+            continue  # a library
+        m = work / "m.bin"
+        m.write_bytes(blob)
+        rc, text = N._run([str(T.path(tool)), "-I", str(HELPERS / "py_patch.py"), "show", str(m), "*"], work, 300, hold)
+        if not rc:
+            (base / "__init__.bytecode.txt" if pack else base.with_name(base.name + ".bytecode.txt")).write_text(S.hide(text), encoding="utf-8")
 
 
 def _java_lib(ns: str) -> str:
