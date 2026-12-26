@@ -16,7 +16,7 @@
 }
 :root[data-theme="light"] {
   --bg: #e9eced; --panel: #fbfcfc; --panel2: #f0f3f3; --panel3: #dde2e3; --sunk: #f3f5f5;
-  --line: #d2d8d9; --line2: #a3adb0; --text: #1a2023; --mut: #505b60; --mut2: #626d72;
+  --line: #d2d8d9; --line2: #a3adb0; --text: #1a2023; --mut: #505b60; --mut2: #5e696e;
   --acc: #4a3fbf; --ok: #1a7344; --warn: #835300; --orange: #994a0d; --bad: #b52c28; --teal: #0c686c; --purple: #763ba3; --pink: #a1366c; --info: #295ca6;
   --on: #fff; --keep: 62%; --shade: 26, 32, 35; --shade-a: .16;
 }
