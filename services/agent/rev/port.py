@@ -225,11 +225,15 @@ def analyze(project: Path, f: dict | None = None) -> dict:
     why, lose, cut = [], {k: 0 for k in LANGS}, {k: [] for k in LANGS}
     how: dict[str, list[str]] = {k: [] for k in LANGS}
     no: dict[str, str] = {}
+    against: dict[str, list] = {k: [] for k in LANGS}  # (points, what makes this language harder)
 
     def note(t: str, points: dict | int = 0) -> None:
         why.append(t)
         for k in LANGS:
-            lose[k] += points if isinstance(points, int) else points.get(k, 0)
+            n = points if isinstance(points, int) else points.get(k, 0)
+            lose[k] += n
+            if n > 0:
+                against[k].append((n, re.split(r"(?<=[.])\s|: ", t)[0].rstrip(".") + "."))
     inst = next((t for t in main.get("traces") or [] if t.startswith("installer")), "")
     shut = next((t for t in main.get("traces") or [] if t.startswith(("packed", "protected"))), "")
     stop = ("This file is an installer, not the program itself. Install the program and take the installed folder apart." if inst
@@ -276,6 +280,8 @@ def analyze(project: Path, f: dict | None = None) -> dict:
             t, per = KNOWN[x["name"]]
             for k, (p, w) in per.items():
                 lose[k] += p
+                if p > 0:
+                    against[k].append((p, f"{t}: {w}."))
                 how[k].append(f"{t}: {w}")
         else:
             others.append(x["name"])
@@ -289,6 +295,8 @@ def analyze(project: Path, f: dict | None = None) -> dict:
     if q in ("pseudo", "bytecode"):
         for k, p in (({"cpp": -8, "python": 6, "rust": 2} if q == "pseudo" else {"cpp": 6, "python": -10, "rust": 6})).items():
             lose[k] += p
+            if p > 0:
+                against[k].append((p, "The restored code has another form than this language, so it is written anew."))
     n, chars, count = len(inv), sum(x["size"] for x in inv), len(st)
     sizes = [min(x["size"], 4 * STEP) for x in st]
     rough = not f.get("full") and (q in ("pseudo", "bytecode") or sum(b.get("role") in ("main", "own") for b in f["binaries"]) > 12)
@@ -317,7 +325,8 @@ def analyze(project: Path, f: dict | None = None) -> dict:
     for k, v in LANGS.items():
         score = max(5, min(97, base - lose[k]))
         verdict = "no" if k in no else "good" if score >= 62 else "partly" if score >= 38 else "hard"
-        langs.append({"id": k, "title": v["title"], "verdict": verdict, "label": VERDICT[verdict], "score": 0 if k in no else score, "why": no.get(k) or good[k], "how": list(dict.fromkeys(how[k]))[:7]})
+        langs.append({"id": k, "title": v["title"], "verdict": verdict, "label": VERDICT[verdict], "score": 0 if k in no else score, "why": no.get(k) or good[k],
+                      "against": [] if k in no or verdict == "good" else list(dict.fromkeys(t for _, t in sorted(against[k], key=lambda x: -x[0])))[:3] or [text], "how": list(dict.fromkeys(how[k]))[:7]})
     open_ = [x for x in langs if x["verdict"] != "no"]
     return {"name": f["name"], "main": f["main"], "quality": q, "about": text, "notes": why, "stop": stop, "langs": langs, "best": max(open_, key=lambda x: x["score"])["id"] if open_ else "",
             "size": {"sources": n, "unit": "functions" if q == "pseudo" else "files", "without_code": len(bare), "chars": chars}, "steps": count, "full": bool(f.get("full")), "needs_full": rough,

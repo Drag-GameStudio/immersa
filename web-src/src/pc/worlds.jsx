@@ -943,6 +943,7 @@ function PortModal() {
           <span className="pl-top"><input type="radio" name="port-lang" checked={lang === x.id} disabled={x.verdict === 'no'} onChange={() => setLang(x.id)} /><b>{x.title}</b>{a.best === x.id && <span className="muted small">best fit</span>}</span>
           <span className={'pl-verdict ' + x.verdict}>{x.label}</span>
           <span className="small">{x.why}</span>
+          {x.against.length > 0 && <span className="small">Why not fully: {x.against.join(' ')}</span>}
           {d.ports[x.id] && <span className="small muted">Begun: {d.ports[x.id].done} of {d.ports[x.id].steps.length} steps</span>}
         </label>))}</div>}
       {L?.how.length > 0 && <div className="pc-list"><b>What replaces what in {L.title}</b>{L.how.map(x => <div key={x}>{x}</div>)}</div>}

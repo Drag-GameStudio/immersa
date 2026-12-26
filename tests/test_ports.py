@@ -68,6 +68,9 @@ class CanItBeDone(Made):
         a, game = self.verdicts(self.program(engine="Unity"))
         self.assertNotIn("good", game.values())
         self.assertIn("game", " ".join(a["notes"]))
+        for x in a["langs"]:  # an answer that is not a plain yes always says why
+            self.assertTrue(x["against"], x)
+        self.assertIn("engine", a["langs"][0]["against"][0])
         a, v = self.verdicts(self.program(system=["hid.dll"], gui=True))
         self.assertIn("wrong command can disturb the device", " ".join(a["notes"]))
         self.assertIn("Firmware", " ".join(a["notes"]))
