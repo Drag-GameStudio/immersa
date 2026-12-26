@@ -1,0 +1,5 @@
+.env
+secrets.json
+user-secrets.json
+tunnel.log
+tunnel.pid

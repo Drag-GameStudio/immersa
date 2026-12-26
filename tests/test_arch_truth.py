@@ -1,10 +1,15 @@
 """What the architecture says about the deploy follows the real server: no “not deployed yet” for a site that is live, and no risk is closed that was not proven wrong."""
 import asyncio
+import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from services.agent import app as A
+os.environ.setdefault("IMMERSA_FROZEN_TEST", "1")  # the tests must not write into the real data folder
+os.environ.setdefault("IMMERSA_HOME", tempfile.mkdtemp(prefix="immersa-home-"))
+
+from services.agent import app as A  # noqa: E402
 from services.agent import arch as AR
 from services.agent import prompts as P
 
@@ -26,7 +31,7 @@ class Settle(unittest.TestCase):
         self.assertEqual(closed, ["No HTTPS yet"])
         h = nb["cards"][1]
         self.assertEqual(h["name"], "VPS + Caddy")
-        self.assertIn(URL, h["why"])
+        self.assertIn("chat.1-2-3-4.sslip.io", h["why"])
         self.assertNotIn("not deployed", h["why"])
         self.assertEqual(nb["cards"][0], b["cards"][0])  # only the hosting card talks about the place
         self.assertEqual([w["title"] for w in nb["warnings"]], ["No database backups"])
@@ -49,7 +54,7 @@ class Settle(unittest.TestCase):
 
     def test_the_words_follow_a_new_address(self):
         nb = AR.settle(board(), URL, True)[0]
-        self.assertIn("https://new.example", AR.settle(nb, "https://new.example", True)[0]["cards"][1]["why"])
+        self.assertIn("new.example", AR.settle(nb, "https://new.example", True)[0]["cards"][1]["why"])
 
 
 class Reach(unittest.TestCase):

@@ -222,7 +222,7 @@ def settle(board: dict, url: str, https: bool) -> tuple[dict, list[str], bool]:
     Only sentences that are proven wrong are touched. url: the public address that has just answered; https: with a valid certificate, and http leads to it."""
     if not url:
         return board, [], False
-    now = f"{OURS} at {url}" + (", behind Caddy with HTTPS." if https else ".")
+    now = OURS + (" over HTTPS: " if https else ": ") + re.sub(r"^https?://", "", url).rstrip("/")
     cards, changed = [], False
     for c in board.get("cards") or []:
         why = c.get("why") or ""
