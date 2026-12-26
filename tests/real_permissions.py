@@ -26,6 +26,7 @@ for d in (prog, proj / "recovered", proj / "changes"):
 STEPS = [
     ("Write", {"file_path": str(proj / "changes" / "w" / "native.json"), "content": "{}"}),
     ("Write", {"file_path": str(proj / "changes" / "w" / "patch.c"), "content": "int f;"}),
+    ("Write", {"file_path": str(proj / "port" / "python" / "app" / "x.py"), "content": "x = 1\n"}),  # a later chat change in a port
     ("Read", {"file_path": str(proj / "changes" / "old.txt")}),
     ("Edit", {"file_path": str(proj / "changes" / "old.txt"), "old_string": "one", "new_string": "two"}),
     ("Write", {"file_path": str(proj / "recovered" / "evil.c"), "content": "x"}),
@@ -88,7 +89,7 @@ def main() -> int:
     env.update({**RC.env(p), "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{srv.server_port}", "ANTHROPIC_API_KEY": "local", "CLAUDE_CONFIG_DIR": str(root / "conf"), "NO_PROXY": "127.0.0.1", "IS_SANDBOX": "1"})
     r = subprocess.run(args, cwd=proj, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, stdin=subprocess.DEVNULL)
     files = {f.relative_to(root).as_posix(): f.read_text(errors="replace") for d in (prog, proj) for f in d.rglob("*") if f.is_file() and ".claude" not in f.parts}
-    want = {"prog/w.exe": "MZ", "proj/recovered/a.c": "int x;", "proj/changes/old.txt": "two", "proj/changes/w/native.json": "{}", "proj/changes/w/patch.c": "int f;"}
+    want = {"prog/w.exe": "MZ", "proj/recovered/a.c": "int x;", "proj/changes/old.txt": "two", "proj/changes/w/native.json": "{}", "proj/changes/w/patch.c": "int f;", "proj/port/python/app/x.py": "x = 1\n"}
     bad = [f"missing or wrong: {k}" for k, v in want.items() if files.get(k) != v] + [f"written where it must not be: {k}" for k in files if k not in want]
     if not any("immersa-re" in x and "edit <recovered/file>" in x for x in seen["said"]):
         bad.append("the immersa-re command did not run")
