@@ -980,7 +980,7 @@ function Ports({ busy }) {
     return (
       <div key={k} className={'prog-changes' + (r && !r.ok ? ' bad' : x.finished ? ' good' : '')}>
         <div className="pc-row">
-          <span><b>{x.title}:</b> {x.finished ? 'the whole program is carried over' : `${x.done} of ${x.steps.length} steps`}. {c.done} of {c.total} pieces ({pct}%){c.skipped ? `, ${c.skipped} left out with a reason` : ''}{c.missing && all ? `, ${c.missing} missing` : ''}. {r ? r.ok ? `It compiles${r.tests.run ? `, ${r.tests.run - r.tests.failed} of ${r.tests.run} tests passed` : ''}.` : 'It has errors.' : ''}</span>
+          <span><b>{x.title}:</b> {x.finished ? 'all steps are done' : `${x.done} of ${x.steps.length} steps`}. Claude marked {c.done} of {c.total} pieces ({pct}%) as carried over{c.skipped ? `, ${c.skipped} left out with a reason` : ''}{c.missing && all ? `, ${c.missing} missing` : ''}. {r ? r.ok ? `${k === 'python' ? 'It loads' : 'It compiles'}${r.tests.run ? `, ${r.tests.run - r.tests.failed} of ${r.tests.run} tests passed` : ''}.${r.warnings.length ? ' See the notes in Details.' : ' Compare it with the original yourself.'}` : 'It has errors.' : ''}</span>
           <span style={{ flex: 1 }} />
           <button className="ghost-btn" onClick={() => setOpen(open === k ? '' : k)}>{open === k ? 'Hide' : 'Details'}</button>
           <button className="ghost-btn" disabled={!!wait} onClick={act('port-open', k)}>Open folder</button>

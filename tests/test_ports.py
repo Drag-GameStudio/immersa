@@ -137,6 +137,19 @@ class Honest(Made):
         v = PO.view(self.root_p)["cpp"]
         self.assertEqual((v["coverage"]["missing"], v["runs"], v["finished"]), (1, False, False))
 
+    def test_marks_over_almost_no_code_are_not_believed(self):
+        self.program(files={"Main.c": self.unit("Main", range(1, 200))})
+        PO.create(self.root_p, "cpp", PO.facts(self.root_p))
+        d, st = PO.folder(self.root_p, "cpp"), PO.load(self.root_p, "cpp")
+        marks = "// from: " + ", ".join(st["steps"][0]["ids"]) + "\n"
+        (d / "src/a.cpp").write_text(marks + "int a() { return 1; }\n", encoding="utf-8")
+        c = PO.coverage(self.root_p, "cpp")
+        self.assertEqual(c["missing"], [])
+        self.assertIn("very short", PO.thin(self.root_p, "cpp", st, c))
+        size = sum(x["size"] for x in st["steps"])
+        (d / "src/a.cpp").write_text(marks + "int a() { return 1; }\n" * (size // 100), encoding="utf-8")
+        self.assertEqual(PO.thin(self.root_p, "cpp", st, PO.coverage(self.root_p, "cpp")), "")
+
     def test_a_program_that_does_not_compile_is_not_started(self):
         self.program()
         PO.create(self.root_p, "cpp", PO.facts(self.root_p))
@@ -194,7 +207,7 @@ class Working(Made):
         for q, k in asked:
             self.assertIn("Edit(./port/python/**)", k["tools"])
             self.assertFalse({"Bash", "Edit", "Write"} & set(k["tools"]))
-            for w in ("licence checks, activation and copy protection", "firmware updates", "never set it over a stub", RC.PURPOSE):
+            for w in ("licence checks, activation and copy protection", "firmware updates", "never set it over a stub"):
                 self.assertIn(w, q)
 
     def test_everything_is_restored_first(self):

@@ -375,15 +375,6 @@ class WithClaude(Folder):
             a = RN.lean_args("read", RC.TOOLS, "claude")
             self.assertFalse({"Write", "Edit"} & set(a[a.index("--tools") + 1].split(",")))
 
-    def test_the_purpose_is_told_and_the_limits_stay(self):
-        p = self.project()
-        t = RC.rules(p)
-        self.assertTrue(t.startswith(RC.PURPOSE))
-        for w in ("research and learning", "not commercially", "limits named below stay the same", "licence check, activation or copy protection"):
-            self.assertIn(w, t)
-        from services.agent import prompts
-        self.assertIn(RC.PURPOSE, prompts.access_line(p))  # so it reaches the chat, the plans and the analysis
-
     def test_the_rules_say_how_and_what_not(self):
         t = RC.rules(self.project())
         for w in ("ONLY in changes/", "immersa-re build", "licence check", "CHECK THESE", "Do not add hidden functions", "Never start the program"):

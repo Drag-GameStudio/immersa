@@ -35,7 +35,7 @@ STEPS = [
     ("Bash", {"command": "echo hi > sh.txt", "description": "x"}),
     ("Bash", {"command": "immersa-re help", "description": "x"}),
 ]
-seen: dict = {"tools": [], "said": []}
+seen: dict = {"ids": set(), "tools": [], "said": []}
 n = [0]
 
 
@@ -58,8 +58,11 @@ class Model(BaseHTTPRequestHandler):
             self.wfile.write(b'{"input_tokens": 1}')
             return
         tools = [t.get("name") for t in b.get("tools", [])]
-        last = b["messages"][-1]["content"]
-        seen["said"] += [str(c.get("content")) for c in (last if isinstance(last, list) else []) if c.get("type") == "tool_result"]
+        for m in b["messages"]:  # every answer once: Claude Code may add a message of its own after them, so the last one is not enough
+            for c in m["content"] if isinstance(m["content"], list) else []:
+                if c.get("type") == "tool_result" and c.get("tool_use_id") not in seen["ids"]:
+                    seen["ids"].add(c.get("tool_use_id"))
+                    seen["said"].append(str(c.get("content")))
         ev = [{"type": "message_start", "message": {"id": f"m{n[0]}", "type": "message", "role": "assistant", "model": b.get("model"), "content": [], "stop_reason": None, "usage": {"input_tokens": 1, "output_tokens": 1}}}]
         if tools and n[0] < len(STEPS):
             seen["tools"] = tools

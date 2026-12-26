@@ -286,7 +286,7 @@ def analyze(project: Path, f: dict | None = None) -> dict:
         else:
             others.append(x["name"])
     if others:
-        note(f"Uses {len(others)} other librar{'ies' if len(others) != 1 else 'y'} ({', '.join(others[:6])}{'…' if len(others) > 6 else ''}). For each one a replacement must be found or its work written anew.", {"cpp": min(18, 2 * len(others)), "python": min(10, len(others)), "rust": min(15, int(1.5 * len(others)))})
+        note(f"Uses {len(others)} other librar{'ies' if len(others) != 1 else 'y'} ({', '.join(others[:6])}{'…' if len(others) > 6 else ''}). {'In Python they stay the same; for C++ and Rust' if q == 'bytecode' else 'For each one'} a replacement must be found or its work written anew.", {"cpp": min(18, 2 * len(others)), "python": 0 if q == "bytecode" else min(10, len(others)), "rust": min(15, int(1.5 * len(others)))})
     # the code itself
     names = [t for p in f["parts"] for u in p["units"] for t in u.get("types") or []]
     if q == "source" and len(names) >= 8 and sum(len(n) <= 2 or not n.isascii() for n in names) > len(names) / 2:
@@ -414,6 +414,20 @@ def coverage(project: Path, lang: str, st: dict | None = None) -> dict:
     done = {i for i in want if i in got}
     skipped = {i: r for i, r in skip.items() if i in want and i not in done}
     return {"total": len(want), "done": len(done), "skipped": skipped, "missing": [i for i in want if i not in done and i not in skipped], "unknown": sorted(i for i in got | set(skip) if i not in want)[:50], "stubs": stubs[:60], "step": want}
+
+
+def thin(project: Path, lang: str, st: dict, c: dict) -> str:
+    """The marks are Claude's own word. When the new code is far too short for what it claims to carry over, that is said."""
+    size = sum(s.get("size") or 0 for s in st.get("steps") or [])
+    old = size * c["done"] / c["total"] if c["total"] else 0
+    if old < 3000:
+        return ""
+    d, new = folder(project, lang), 0
+    for x in sources(d, lang):
+        if "tests" not in x.relative_to(d).parts:
+            new += sum(len(t.strip()) for t in x.read_text(encoding="utf-8", errors="replace").splitlines() if not t.strip().startswith(("//", "#", "*", "/*")))
+    pct = 100 * new / old
+    return f"The new code is very short for what is marked as carried over ({pct:.1f}% of the restored code). Compare it with the original: something may be missing." if pct < 5 else ""
 
 
 def view(project: Path) -> dict:
@@ -621,6 +635,9 @@ def check(project: Path, lang: str, say=lambda t: None, stop=lambda: False, hold
     c = coverage(project, lang)
     if c["stubs"]:
         rep["warnings"].append(f"{len(c['stubs'])} unfinished place(s): " + ", ".join(c["stubs"][:12]))
+    short = thin(project, lang, load(project, lang), c)
+    if short:
+        rep["warnings"].append(short)
     if c["unknown"]:
         rep["warnings"].append("marks that name nothing in the original: " + ", ".join(c["unknown"][:12]))
     rep.update(ok=not rep["errors"], coverage={"total": c["total"], "done": c["done"], "skipped": len(c["skipped"]), "missing": len(c["missing"])}, seconds=round(time.time() - t0), print=_print(d, lang), at=int(time.time() * 1000))
@@ -637,7 +654,7 @@ def report(r: dict, lang: str) -> str:
     if t["run"]:
         L.append(f"Tests: {t['run'] - t['failed']} of {t['run']} passed.")
     pct = round(100 * c["done"] / c["total"]) if c["total"] else 0
-    L.append(f"Carried over: {c['done']} of {c['total']} ({pct}%)" + (f", left out with a reason: {c['skipped']}" if c["skipped"] else "") + (f", still missing: {c['missing']}" if c["missing"] else "") + ".")
+    L.append(f"Marked as carried over: {c['done']} of {c['total']} ({pct}%)" + (f", left out with a reason: {c['skipped']}" if c["skipped"] else "") + (f", still missing: {c['missing']}" if c["missing"] else "") + ".")
     L += [f"⚠ {x}" for x in r["warnings"]]
     return "\n".join(L)
 
@@ -671,8 +688,7 @@ def tools(lang: str) -> list[str]:
 
 
 def _common(lang: str, d: str) -> str:
-    from .claude import PURPOSE
-    return f"""{PURPOSE}You carry a compiled program over to {LANGS[lang]['title']}. The new program lies in {d}/ and you can write ONLY there. The restored code of the original is in {B.OUT}/ (read-only); more of it: `immersa-re decompile|function|strings|code`.
+    return f"""You carry a compiled program over to {LANGS[lang]['title']}. The new program lies in {d}/ and you can write ONLY there. The restored code of the original is in {B.OUT}/ (read-only); more of it: `immersa-re decompile|function|strings|code`.
 {GUIDE[lang]}
 
 RULES

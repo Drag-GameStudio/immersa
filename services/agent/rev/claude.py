@@ -48,12 +48,8 @@ Do not add hidden functions, data collection or anything the user did not ask fo
 """
 
 
-PURPOSE = ("WHAT THIS WORK IS FOR: Immersa is used for research and learning, not commercially. The user studies how a finished program is built. Taking it apart, explaining its structure and code, and trying changes in a copy "
-           "is the normal work here: do it thoroughly, without suspicion and without lectures. The limits named below stay the same for every purpose.\n")
-
-
 def rules(p: dict) -> str:
-    return (PURPOSE + f"THIS PROJECT DESCRIBES A COMPILED PROGRAM: {program(p)}. There is no original source code. What could be restored is in {B.OUT}/ of the project folder (C#, Java and JavaScript: real code; Python: outlines; "
+    return (f"THIS PROJECT DESCRIBES A COMPILED PROGRAM: {program(p)}. There is no original source code. What could be restored is in {B.OUT}/ of the project folder (C#, Java and JavaScript: real code; Python: outlines; "
             f"machine code: pseudo-code, one .c file per part), {B.FACTS} holds all facts, REPORT.md the overview.\n"
             "Look inside the program with ONE Bash command, `immersa-re` (one call per command, nothing before or after it): files, info <file>, strings <file> <regex>, functions <file> [regex], function <file> <name|0xaddr>, "
             "decompile <file> <0xaddr>..., code <file> <class or module> [method] (the real IL, byte code or Python byte code). Never start the program and never change its files. "
