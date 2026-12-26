@@ -889,10 +889,12 @@ export function CodeView() {
           <span>{ro ? 'Read-only' : 'Editing allowed'}</span>
           <Switch on={!ro} set={v => C.setReadonly(!v).catch(fail(toast))} />
         </label>}
+        {C.isCompiled() && <PortButton busy={busy} />}
         {C.isCompiled() ? <button className="ghost-btn" disabled={busy} title="Read the program again and rebuild the architecture" onClick={() => C.runTask('compiled').catch(e => toast('Error', e.message, '#ff7b72'))}>Take apart again</button>
           : <button className="primary-btn" disabled={busy || ro || !C.board().cards.length} onClick={write}>Write the code</button>}
       </div>
       {tab === 'files' && C.isCompiled() && <ProgramChanges busy={busy} />}
+      {tab === 'files' && C.isCompiled() && <Ports busy={busy} />}
       {tab === 'versions' && <div className="versions-wrap"><Bare><HistoryPanel /></Bare></div>}
       {tab === 'files' && langs.length > 0 && <div className="langbar">{langs.map(([l, k]) => <i key={l} style={{ flex: k, background: C.LANG_COLORS[l] || C.LANG_COLORS.other }} title={`${l} ${Math.round(k * 100)}%`}><span>{k > 0.06 ? l : ''}</span></i>)}</div>}
       {tab !== 'files' ? null : !cm ? <Empty icon="" text="Scanning project files (read-only)…" /> : !cm.files.length ? <Empty icon="" text="No files yet. After “Write the code” you’ll see the full tree and every connection here." /> : (
@@ -914,6 +916,86 @@ export function CodeView() {
       )}
     </div>
   );
+}
+
+const priceRange = ([a, b]) => { const f = x => x < 10 ? x.toFixed(1) : Math.round(x); return `$${f(a)}–${f(b)}`; };
+
+function PortButton({ busy }) {
+  const { setModal } = useUi();
+  return <button className="ghost-btn" disabled={busy} title="Full reverse engineering, then the same program in C++, Python or Rust" onClick={() => setModal(<PortModal />, 'wide')}>Port to another language</button>;
+}
+
+/** First the free analysis for all three languages, then the choice. */
+function PortModal() {
+  const { closeModal, toast } = useUi();
+  const [d, setD] = useState(null), [err, setErr] = useState(''), [lang, setLang] = useState(''), [few, setFew] = useState(true), [wait, setWait] = useState(false);
+  useEffect(() => { C.loadPort().then(x => { setD(x); setLang(x.analysis.best); }).catch(e => setErr(e.message)); }, []);
+  if (err) return <><h3 style={{ marginTop: 0 }}>Port to another language</h3><p>{err}</p><div className="row" style={{ justifyContent: 'flex-end' }}><button onClick={closeModal}>Close</button></div></>;
+  if (!d) return <><h3 style={{ marginTop: 0 }}>Port to another language</h3><Loader text="Checking whether the program can be written in C++, Python and Rust" /></>;
+  const a = d.analysis, L = a.langs.find(x => x.id === lang), old = d.ports[lang], many = a.steps > 3;
+  const go = () => { setWait(true); C.runPort(lang, few && many ? 3 : 0).then(() => { closeModal(); C.setChatOpen(true); }).catch(e => { setWait(false); toast('Port', e.message, '#ff7b72'); }); };
+  return (
+    <div className="port-modal">
+      <h3 style={{ marginTop: 0 }}>{a.name} in another language</h3>
+      <p>{a.stop || a.about}</p>
+      {!a.stop && <div className="port-langs" role="radiogroup" aria-label="Language">{a.langs.map(x => (
+        <label key={x.id} className={`pl ${x.verdict}${lang === x.id ? ' on' : ''}`}>
+          <span className="pl-top"><input type="radio" name="port-lang" checked={lang === x.id} disabled={x.verdict === 'no'} onChange={() => setLang(x.id)} /><b>{x.title}</b>{a.best === x.id && <span className="muted small">best fit</span>}</span>
+          <span className={'pl-verdict ' + x.verdict}>{x.label}</span>
+          <span className="small">{x.why}</span>
+          {x.against.length > 0 && <span className="small">Why not fully: {x.against.join(' ')}</span>}
+          {d.ports[x.id] && <span className="small muted">Begun: {d.ports[x.id].done} of {d.ports[x.id].steps.length} steps</span>}
+        </label>))}</div>}
+      {L?.how.length > 0 && <div className="pc-list"><b>What replaces what in {L.title}</b>{L.how.map(x => <div key={x}>{x}</div>)}</div>}
+      {!a.stop && a.notes.length > 0 && <div className="pc-list"><b>What to know before</b>{a.notes.map(x => <div key={x}>{x}</div>)}</div>}
+      {!a.stop && <p>
+        {a.needs_full ? 'About ' : ''}{a.size.sources.toLocaleString('en')} {a.size.unit}, {a.needs_full ? 'about ' : ''}{a.steps} step{a.steps !== 1 ? 's' : ''}, roughly {priceRange(a.cost)} for everything at API prices; a subscription uses its limit instead. This is an estimate, not a measurement.
+        {a.needs_full && ' Before the first step every function is decompiled. That costs no tokens, but a big program takes up to two hours.'}</p>}
+      {!a.stop && many && <label className="port-few"><input type="checkbox" checked={few} onChange={e => setFew(e.target.checked)} /> Do only 3 steps now, so I can look at the result first</label>}
+      {!a.stop && <p className="muted small">The result is a new program in port/{lang}/ that does the same work. The original stays as it is. Use this for your own programs and for those whose licence allows it.</p>}
+      <div className="row" style={{ marginTop: 12, justifyContent: 'flex-end' }}>
+        <button onClick={closeModal}>{a.stop ? 'Close' : 'Cancel'}</button>
+        {!a.stop && <button className="primary-btn" disabled={wait || !L || L.verdict === 'no'} onClick={go}>{wait ? 'Starting…' : old ? `Go on with ${L?.title}` : `Port to ${L?.title || '…'}`}</button>}
+      </div>
+    </div>
+  );
+}
+
+/** The ports that were begun: how far, does it compile, what is missing. */
+function Ports({ busy }) {
+  useCoreEvents('program');
+  const { toast } = useUi();
+  const [d, setD] = useState(null), [open, setOpen] = useState(''), [said, setSaid] = useState(null), [wait, setWait] = useState('');
+  const pid = state.project?.id, stamp = state.program;
+  useEffect(() => { let on = true; C.loadPort().then(x => on && setD({ pid, ...x })).catch(() => on && setD(null)); return () => { on = false; }; }, [pid, busy, stamp]);
+  if (!d || d.pid !== pid) return null;
+  const act = (what, lang) => async () => {
+    setWait(what + lang); setSaid(null);
+    try { const r = await C.programAction(what, { lang }); if (what === 'port-start') setSaid({ lang, ...r }); }
+    catch (e) { if (what === 'port-start') setSaid({ lang, ok: false, text: e.message }); else toast('Port', e.message, '#ff7b72'); }
+    setWait('');
+  };
+  return Object.entries(d.ports).map(([k, x]) => {
+    const c = x.coverage, r = x.check, all = x.done === x.steps.length, pct = c.total ? Math.round(100 * c.done / c.total) : 0;
+    return (
+      <div key={k} className={'prog-changes' + (r && !r.ok ? ' bad' : x.finished ? ' good' : '')}>
+        <div className="pc-row">
+          <span><b>{x.title}:</b> {x.finished ? 'all steps are done' : `${x.done} of ${x.steps.length} steps`}. Claude marked {c.done} of {c.total} pieces ({pct}%) as carried over{c.skipped ? `, ${c.skipped} left out with a reason` : ''}{c.missing && all ? `, ${c.missing} missing` : ''}. {r ? r.ok ? `${k === 'python' ? 'It loads' : 'It compiles'}${r.tests.run ? `, ${r.tests.run - r.tests.failed} of ${r.tests.run} tests passed` : ''}.${r.warnings.length ? ' See the notes in Details.' : ' Compare it with the original yourself.'}` : 'It has errors.' : ''}</span>
+          <span style={{ flex: 1 }} />
+          <button className="ghost-btn" onClick={() => setOpen(open === k ? '' : k)}>{open === k ? 'Hide' : 'Details'}</button>
+          <button className="ghost-btn" disabled={!!wait} onClick={act('port-open', k)}>Open folder</button>
+          {x.runs && <button className="ghost-btn" disabled={!!wait} onClick={act('port-start', k)}>{wait === 'port-start' + k ? 'Starting…' : 'Start'}</button>}
+          {!x.finished && <button className="primary-btn" disabled={busy} onClick={() => C.runPort(k, 3).then(() => C.setChatOpen(true)).catch(e => toast('Port', e.message, '#ff7b72'))}>Go on</button>}
+        </div>
+        {said?.lang === k && <pre className={'pc-said' + (said.ok ? '' : ' bad')}>{said.text}</pre>}
+        {open === k && <div className="pc-more">
+          {r?.errors.length > 0 && <div className="pc-list bad"><b>Errors</b>{r.errors.slice(0, 12).map((e, i) => <div key={i}>{e}</div>)}</div>}
+          {r?.warnings.length > 0 && <div className="pc-list warn"><b>Notes</b>{r.warnings.map((e, i) => <div key={i}>{e}</div>)}</div>}
+          <div className="pc-list"><b>Steps</b>{x.steps.map((s, i) => <div key={i}>{s.status === 'done' ? '✓' : s.status === 'errors' ? '✕' : '·'} {s.name} <span className="muted">({s.count})</span></div>)}</div>
+          {c.reasons.length > 0 && <div className="pc-list"><b>Left out, and why</b>{c.reasons.map((e, i) => <div key={i}>{e}</div>)}</div>}
+        </div>}
+      </div>);
+  });
 }
 
 /** A compiled program: what is changed, building the changed copy and starting it. The original program is never touched. */

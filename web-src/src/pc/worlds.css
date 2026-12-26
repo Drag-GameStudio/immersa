@@ -489,3 +489,16 @@ button.ts-badline.ts-badline { display: block; width: 100%; margin: 3px 0 0; pad
 .pc-file .link { cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .pc-said { margin: 10px 0 0; padding: 8px 10px; border-radius: 10px; background: rgba(63,185,80,.12); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; overflow: auto; }
 .pc-said.bad { background: rgba(255,123,114,.14); }
+
+/* port to another language */
+.port-langs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+@media (max-width: 720px) { .port-langs { grid-template-columns: 1fr; } }
+.port-langs .pl { display: grid; gap: 6px; align-content: start; padding: 12px; border-radius: 14px; border: 1px solid rgba(128,128,128,.3); cursor: pointer; }
+.port-langs .pl.on { border-color: var(--acc, #0a84ff); background: rgba(10,132,255,.1); }
+.port-langs .pl.no { cursor: default; }
+.port-langs .pl:focus-within { outline: 2px solid var(--acc, #0a84ff); outline-offset: 2px; }
+.pl-top { display: flex; align-items: center; gap: 8px; }
+.pl-verdict { font-weight: 600; font-size: 13.5px; }
+.pl-verdict.good { color: #3fb950; } .pl-verdict.partly { color: #e3b341; } .pl-verdict.hard { color: #f0883e; } .pl-verdict.no { color: #ff7b72; }
+.port-modal .pc-list { margin: 10px 0; }
+.port-few { display: flex; align-items: center; gap: 8px; margin: 8px 0; cursor: pointer; }

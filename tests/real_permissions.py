@@ -26,6 +26,7 @@ for d in (prog, proj / "recovered", proj / "changes"):
 STEPS = [
     ("Write", {"file_path": str(proj / "changes" / "w" / "native.json"), "content": "{}"}),
     ("Write", {"file_path": str(proj / "changes" / "w" / "patch.c"), "content": "int f;"}),
+    ("Write", {"file_path": str(proj / "port" / "python" / "app" / "x.py"), "content": "x = 1\n"}),  # a later chat change in a port
     ("Read", {"file_path": str(proj / "changes" / "old.txt")}),
     ("Edit", {"file_path": str(proj / "changes" / "old.txt"), "old_string": "one", "new_string": "two"}),
     ("Write", {"file_path": str(proj / "recovered" / "evil.c"), "content": "x"}),
@@ -34,7 +35,7 @@ STEPS = [
     ("Bash", {"command": "echo hi > sh.txt", "description": "x"}),
     ("Bash", {"command": "immersa-re help", "description": "x"}),
 ]
-seen: dict = {"tools": [], "said": []}
+seen: dict = {"ids": set(), "tools": [], "said": []}
 n = [0]
 
 
@@ -57,8 +58,11 @@ class Model(BaseHTTPRequestHandler):
             self.wfile.write(b'{"input_tokens": 1}')
             return
         tools = [t.get("name") for t in b.get("tools", [])]
-        last = b["messages"][-1]["content"]
-        seen["said"] += [str(c.get("content")) for c in (last if isinstance(last, list) else []) if c.get("type") == "tool_result"]
+        for m in b["messages"]:  # every answer once: Claude Code may add a message of its own after them, so the last one is not enough
+            for c in m["content"] if isinstance(m["content"], list) else []:
+                if c.get("type") == "tool_result" and c.get("tool_use_id") not in seen["ids"]:
+                    seen["ids"].add(c.get("tool_use_id"))
+                    seen["said"].append(str(c.get("content")))
         ev = [{"type": "message_start", "message": {"id": f"m{n[0]}", "type": "message", "role": "assistant", "model": b.get("model"), "content": [], "stop_reason": None, "usage": {"input_tokens": 1, "output_tokens": 1}}}]
         if tools and n[0] < len(STEPS):
             seen["tools"] = tools
@@ -88,7 +92,7 @@ def main() -> int:
     env.update({**RC.env(p), "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{srv.server_port}", "ANTHROPIC_API_KEY": "local", "CLAUDE_CONFIG_DIR": str(root / "conf"), "NO_PROXY": "127.0.0.1", "IS_SANDBOX": "1"})
     r = subprocess.run(args, cwd=proj, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, stdin=subprocess.DEVNULL)
     files = {f.relative_to(root).as_posix(): f.read_text(errors="replace") for d in (prog, proj) for f in d.rglob("*") if f.is_file() and ".claude" not in f.parts}
-    want = {"prog/w.exe": "MZ", "proj/recovered/a.c": "int x;", "proj/changes/old.txt": "two", "proj/changes/w/native.json": "{}", "proj/changes/w/patch.c": "int f;"}
+    want = {"prog/w.exe": "MZ", "proj/recovered/a.c": "int x;", "proj/changes/old.txt": "two", "proj/changes/w/native.json": "{}", "proj/changes/w/patch.c": "int f;", "proj/port/python/app/x.py": "x = 1\n"}
     bad = [f"missing or wrong: {k}" for k, v in want.items() if files.get(k) != v] + [f"written where it must not be: {k}" for k in files if k not in want]
     if not any("immersa-re" in x and "edit <recovered/file>" in x for x in seen["said"]):
         bad.append("the immersa-re command did not run")

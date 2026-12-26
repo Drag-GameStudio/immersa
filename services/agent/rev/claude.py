@@ -13,7 +13,7 @@ from . import change as CH
 # Reading, and one command. He cannot start the program, change files or run anything else: the shell refuses every other command.
 TOOLS = ["Read", "Glob", "Grep", "LS", "TodoWrite", "WebSearch", "WebFetch", "Bash(immersa-re:*)", "PowerShell(immersa-re:*)"]
 # The same and writing, but only in changes/ of the project folder (a path rule of Claude Code; “Edit” covers all its tools that write files). The original program and recovered/ stay closed.
-CHANGE_TOOLS = [*TOOLS, f"Edit(./{CH.CHANGES}/**)"]
+CHANGE_TOOLS = [*TOOLS, f"Edit(./{CH.CHANGES}/**)", "Edit(./port/**)"]  # port/: the program carried over to another language (port.py)
 
 
 def program(p: dict) -> str:
@@ -43,6 +43,7 @@ CHANGING = f"""HOW TO CHANGE THE PROGRAM (only when the user asks for a change).
 3. `immersa-re build` compiles and checks. Repair every error it names and build again until it says “Built”.
 4. “CHECK THESE” means the decompiler did not restore a method exactly, so your version may have lost something the original does. Compare with `immersa-re code` and repair your file. Never leave it unmentioned.
 5. Tell the user in plain words what is changed, what the check said and what he should try himself: you cannot start the program, he can (Code → Start).
+6. port/<cpp|python|rust>/ (when it is there) is the program carried over to another language, see its PORT.md. The user may ask for changes in it: write there, then run `immersa-re port-check <language>`.
 Do not add hidden functions, data collection or anything the user did not ask for.
 """
 

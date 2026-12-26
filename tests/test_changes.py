@@ -346,7 +346,7 @@ class WithClaude(Folder):
         return {"id": "p1", "title": "W", "kind": "cli", "workDir": str(self.root / "p"), "board": {"cards": []}, "meta": {"readonly": True, "compiled": {"program": str(self.root / "prog")}}}
 
     def test_he_may_write_in_changes_only(self):
-        self.assertEqual([t for t in RC.CHANGE_TOOLS if t not in RC.TOOLS], ["Edit(./changes/**)"])
+        self.assertEqual([t for t in RC.CHANGE_TOOLS if t not in RC.TOOLS], ["Edit(./changes/**)", "Edit(./port/**)"])
         p = self.project()
         self.assertEqual(A.mode(p), "change")
         seen = []

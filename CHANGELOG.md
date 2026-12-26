@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**A finished program in another language**
+- Code → Port to another language: first a free analysis tells for C++, Python and Rust whether the program can be carried over fully, in part or not at all, why, and what it will roughly cost. Then you choose the language.
+- All functions are restored first, then Claude carries the program over in steps. After every step the compiler and the tests decide; errors are repaired twice, then the work stops and says so. Finished steps stay.
+- The result is a new program in `port/<language>/`. Immersa counts what is carried over, what was left out and why, and what is missing.
+- Installers, packed and protected programs are not carried over, and protection is not removed.
+
 **Changing a finished program**
 - Write in the chat of a program taken apart what should be different. Claude changes the restored code in `changes/`, Immersa builds a changed copy in `build/`. The original program is never touched.
 - Works for C# (also programs in one file, and the texts of windows), Java, Python (PyInstaller), Electron, Android and machine code (texts, single instructions, functions written anew in C).

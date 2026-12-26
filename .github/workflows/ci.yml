@@ -78,6 +78,23 @@ jobs:
         env: { IMMERSA_HOME: '${{ github.workspace }}' }
         run: python tests/real_changes.py
 
+  real-ports:
+    name: real ports
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -r requirements.txt
+      - name: Carry a compiled program over to C++, Python and Rust with the real compilers
+        env: { IMMERSA_HOME: '${{ github.workspace }}' }
+        run: python tests/real_ports.py
+
   powershell-syntax:
     runs-on: windows-latest
     steps:
