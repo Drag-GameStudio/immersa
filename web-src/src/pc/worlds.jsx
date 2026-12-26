@@ -931,7 +931,7 @@ function PortModal() {
   const [d, setD] = useState(null), [err, setErr] = useState(''), [lang, setLang] = useState(''), [few, setFew] = useState(true), [wait, setWait] = useState(false);
   useEffect(() => { C.loadPort().then(x => { setD(x); setLang(x.analysis.best); }).catch(e => setErr(e.message)); }, []);
   if (err) return <><h3 style={{ marginTop: 0 }}>Port to another language</h3><p>{err}</p><div className="row" style={{ justifyContent: 'flex-end' }}><button onClick={closeModal}>Close</button></div></>;
-  if (!d) return <><h3 style={{ marginTop: 0 }}>Port to another language</h3><p className="muted">Checking whether the program can be written in C++, Python and Rust…</p></>;
+  if (!d) return <><h3 style={{ marginTop: 0 }}>Port to another language</h3><Loader text="Checking whether the program can be written in C++, Python and Rust" /></>;
   const a = d.analysis, L = a.langs.find(x => x.id === lang), old = d.ports[lang], many = a.steps > 3;
   const go = () => { setWait(true); C.runPort(lang, few && many ? 3 : 0).then(() => { closeModal(); C.setChatOpen(true); }).catch(e => { setWait(false); toast('Port', e.message, '#ff7b72'); }); };
   return (
