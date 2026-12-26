@@ -21,6 +21,7 @@ from shared import models as MD
 from . import runner as RN
 from .rev import build as RB
 from .rev import change as CH2
+from .rev import port as PO
 from .rev import claude as RC
 from shared.config import CHEAP_FIRST, CLAUDE_MODEL_LIGHT as LIGHT, CLAUDE_MODEL_FAST as FAST, CLAUDE_MODEL_SMART as SMART, SPECS
 from shared.util import new_id, stamp
@@ -1496,6 +1497,8 @@ async def execute(run: Run, b: "RunIn") -> None:
                 await after_change(run, p, pl.get("request") or "")
         elif kind == "compiled" or (kind in ("analyze", "analyze_ai") and (p.get("meta") or {}).get("compiled")):
             await compiled_run(run, p)
+        elif kind == "port":
+            await port_run(run, p, b.lang or "", b.limit or 0)
         elif kind == "rebuild":
             await after_change(run, p, "", button=True)
         elif kind in ("analyze", "logic", "devops") and await _scripted_kind(run, pid, p, kind):
@@ -1680,6 +1683,120 @@ async def build_program(run: Run, p: dict) -> dict:
             run.subs.remove(h)
 
 
+async def _work(run: Run, p: dict, fn, *a, **k):
+    """A long piece of script work in a thread: its progress goes to the page, Stop ends it."""
+    loop, h = asyncio.get_running_loop(), DT.Holder()
+    run.subs.append(h)
+
+    def say(text: str) -> None:
+        asyncio.run_coroutine_threadsafe(activity(p["id"], run.kind, "info", text), loop)
+    try:
+        return await asyncio.to_thread(fn, *a, say=say, stop=lambda: run.stopped, hold=lambda proc: setattr(h, "proc", proc), **k)
+    except (PO.PortError, RB.BuildError, CH2.ChangeError, OSError) as e:
+        raise ClaudeError("Stopped" if run.stopped else str(e))
+    finally:
+        if h in run.subs:
+            run.subs.remove(h)
+
+
+async def port_run(run: Run, p: dict, lang: str, limit: int) -> None:
+    """The program in another language (rev/port.py): everything is restored first, then Claude lays the ground, carries over one step after another and joins them.
+    After every step the compiler has the last word. Whatever stops the work, the finished steps stay, and the next press goes on from there."""
+    if not is_program(p):
+        raise ClaudeError("Only a program that was taken apart can be carried over")
+    if lang not in PO.LANGS:
+        raise ClaudeError("Choose C++, Python or Rust")
+    pid, root, title = p["id"], Path(p["workDir"]), PO.LANGS[lang]["title"]
+    prog = RC.program(p)
+    try:
+        f = await asyncio.to_thread(PO.facts, root)
+        a = await asyncio.to_thread(PO.analyze, root, f)
+    except PO.PortError as e:
+        raise ClaudeError(str(e))
+    mine = next(x for x in a["langs"] if x["id"] == lang)
+    if mine["verdict"] == "no":
+        raise ClaudeError(f"{title}: {mine['why']}")
+    old = await asyncio.to_thread(PO.load, root, lang)
+    await message(pid, "user", f"{'Go on with the port' if old else 'Carry the program over'} to {title}" + (f" ({limit} steps now)" if limit else ""))
+    if a["needs_full"]:  # the first analysis restores the most important functions only
+        if not Path(prog).exists():
+            raise ClaudeError(f"The program is not there any more: {prog}. Import it again from where it is now.")
+        await activity(pid, run.kind, "info", "full reverse engineering: every function is restored now")
+        f = await _work(run, p, RB.analyze, Path(prog), root, full=True)
+        a = await asyncio.to_thread(PO.analyze, root, f)
+    try:
+        st = await asyncio.to_thread(PO.create, root, lang, f)
+    except PO.PortError as e:
+        raise ClaudeError(str(e))
+    tools, dirs = PO.tools(lang), RC.dirs(p)
+
+    async def claude(prompt: str, model: str, turns: int = 120) -> str:
+        r = await run_claude(run, p, prompt, "change", model=model, session=False, tools=tools, add_dirs=dirs, max_turns=turns)
+        return extract_blocks(r)[0] or "Done"
+
+    async def right(tests: bool) -> dict:
+        """The compiler says yes, after two repairs at most."""
+        rep = await _work(run, p, PO.check, root, lang, tests=tests)
+        for _ in range(2):
+            if rep["ok"]:
+                break
+            await activity(pid, run.kind, "info", f"{len(rep['errors'])} error(s) — Claude repairs them")
+            await claude(PO.fix_prompt(st, rep), SMART, 80)
+            rep = await _work(run, p, PO.check, root, lang, tests=tests)
+        return rep
+
+    async def tell(text: str, rep: dict | None = None) -> None:
+        await message(pid, "assistant", text + (f"\n\n{PO.report(rep, lang)}" if rep else ""), {"port": lang}, run)
+        await publish({"type": "program", "pid": pid})
+    if not st["planned"]:
+        await activity(pid, run.kind, "info", f"the groundwork of the {title} program")
+        said = await claude(PO.plan_prompt(p, f, st, a, header(p)), SMART)
+        rep = await right(False)
+        if not (PO.folder(root, lang) / "PORT.md").is_file():
+            raise ClaudeError("Claude did not write the plan (PORT.md). Press “Go on” to try again.")
+        st = PO.load(root, lang)
+        st["planned"] = True
+        PO.save(root, lang, st)
+        await tell(said, rep)
+        await commit(pid, f"Port to {title}: the groundwork")
+    now = 0
+    for k, s in enumerate(st["steps"]):
+        if s["status"] == "done":
+            continue
+        if limit and now >= limit:
+            break
+        now += 1
+        await activity(pid, run.kind, "info", f"step {k + 1} of {len(st['steps'])}: {s['name']}")
+        said = await claude(PO.step_prompt(st, k), FAST)
+        cov = await asyncio.to_thread(PO.coverage, root, lang)
+        left = [i for i in s["ids"] if i in set(cov["missing"])]
+        if left:  # once more for what was forgotten; what is missing after that is shown, not hidden
+            said = await claude(PO.step_prompt(st, k, left), FAST)
+        rep = await right(True)
+        st = PO.load(root, lang)
+        st["steps"][k]["status"] = "done" if rep["ok"] else "errors"
+        PO.save(root, lang, st)
+        await tell(f"Step {k + 1} of {len(st['steps'])}, {s['name']}: {said}", rep)
+        await commit(pid, f"Port to {title}: step {k + 1} of {len(st['steps'])}" + ("" if rep["ok"] else " (has errors)"))
+        if not rep["ok"]:
+            raise ClaudeError(f"Step {k + 1} does not work yet: {rep['errors'][0][:300]}. The steps before it are saved. Press “Go on” to try this step again, or write in the chat what should be done.")
+    open_ = sum(s["status"] != "done" for s in st["steps"])
+    if open_:
+        await tell(f"{len(st['steps']) - open_} of {len(st['steps'])} steps are done. Look at the result in port/{lang}/ and press “Go on” in the Code world when you want the rest.")
+        return
+    if not st["finished"]:
+        await activity(pid, run.kind, "info", "joining the parts into one program")
+        said = await claude(PO.finish_prompt(st, await asyncio.to_thread(PO.coverage, root, lang)), SMART)
+        rep = await right(True)
+        st = PO.load(root, lang)
+        st["finished"] = rep["ok"]
+        PO.save(root, lang, st)
+        await tell(said, rep)
+        await commit(pid, f"Port to {title}: " + ("one program" if rep["ok"] else "joined, has errors"))
+        return
+    await tell("Everything is carried over already. This is how the program stands:", await right(True))
+
+
 async def after_change(run: Run, p: dict, request: str, button: bool = False) -> None:
     """After Claude worked on a compiled program (or the user pressed Build): the changed copy is built by Immersa itself, whatever Claude said about it. Errors go back to Claude, twice at most."""
     if not is_program(p):
@@ -1722,14 +1839,36 @@ async def program_state(pid: str):
     return await asyncio.to_thread(CH2.state, Path(p["workDir"]))
 
 
+@app.get("/program/{pid}/port")
+async def port_state(pid: str):
+    """Can the program be carried over to C++, Python, Rust (no AI, nothing is started), and how far the begun ports are."""
+    p = await project(pid)
+    if not is_program(p):
+        raise AppError(400, "This is not a compiled program")
+    root = Path(p["workDir"])
+    try:
+        return {"analysis": await asyncio.to_thread(PO.analyze, root), "ports": await asyncio.to_thread(PO.view, root)}
+    except PO.PortError as e:
+        raise AppError(409, str(e))
+
+
 @app.post("/program/{pid}/{action}")
 async def program_action(pid: str, action: str, b: dict | None = None):
     p = await project(pid)
     if not is_program(p):
         raise AppError(400, "This is not a compiled program")
     root = Path(p["workDir"])
-    if action not in ("start", "undo", "open"):
+    if action not in ("start", "undo", "open", "port-start", "port-open"):
         raise AppError(404, "Unknown action")
+    if action.startswith("port-"):
+        lang = str((b or {}).get("lang") or "")
+        try:
+            d = PO.folder(root, lang)
+            if not d.is_dir():
+                raise PO.PortError("This port was not begun yet")
+            return await asyncio.to_thread(PO.start, root, lang) if action == "port-start" else {"ok": await asyncio.to_thread(CH2.show, root, str(d))}
+        except (PO.PortError, CH2.ChangeError) as e:
+            raise AppError(409, str(e))
     if pid in running:
         raise AppError(409, "Claude is working on this project — wait or press Stop")
     try:
@@ -1794,10 +1933,12 @@ class RunIn(BaseModel):
     cardId: str | None = None
     planId: str | None = None
     images: list[dict] | None = None
+    lang: str | None = None  # port: cpp, python, rust
+    limit: int | None = None  # port: how many steps now (0: all)
     ch: str = "arch"  # which chat typed it (chat kind): arch / devops / tests
 
 
-TITLES = {"compiled": "Taking the program apart", "rebuild": "Building the changed program", "chat": "Claude is planning", "approve": "Running the plan", "spec": "Writing the spec", "implement": "Preparing an implementation plan",
+TITLES = {"compiled": "Taking the program apart", "port": "Carrying the program over to another language", "rebuild": "Building the changed program", "chat": "Claude is planning", "approve": "Running the plan", "spec": "Writing the spec", "implement": "Preparing an implementation plan",
           "analyze": "Scanning the imported project", "analyze_ai": "Deep analysis of the imported project", "deploy": "Deploying containers", "docker": "Deploying containers", "local": "Starting the app on this PC",
           "cloud": "Choosing clouds", "oracle": "Deploying to your server", "test": "Testing the deployment", "tests": "Claude is writing tests", "moretests": "Claude is adding tests for the latest changes", "codetests": "Running the tests of the project", "codetests_write": "Claude is writing the tests of the project", "suite": "Running the saved tests", "fixtests": "Claude is fixing failed tests", "logic": "Mapping the code logic", "devops": "Pricing hosting"}
 

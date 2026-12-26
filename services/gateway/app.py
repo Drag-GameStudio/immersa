@@ -532,6 +532,16 @@ async def reject(pid: str):
     return await call("agent", "POST", f"/plans/{pid}/reject")
 
 
+@app.post("/api/p/{pid}/run/port")
+async def run_port(pid: str, request: Request):
+    """The program in another language: {"lang": "cpp" | "python" | "rust", "limit": how many steps now, 0 for all}"""
+    b = await request.json()
+    lang, limit = (b.get("lang"), b.get("limit") or 0) if isinstance(b, dict) else (None, 0)
+    if lang not in ("cpp", "python", "rust") or not isinstance(limit, int) or not 0 <= limit <= 10000:
+        raise AppError(400, "Choose C++, Python or Rust")
+    return await call("agent", "POST", "/runs", json={"pid": pid, "kind": "port", "lang": lang, "limit": limit})
+
+
 @app.post("/api/p/{pid}/run/{kind}")
 async def run_kind(pid: str, kind: str):
     if kind not in ("compiled", "rebuild", "analyze", "analyze_ai", "logic", "devops", "deploy", "docker", "cloud", "oracle", "tests", "local", "moretests", "codetests", "codetests_write"):
@@ -565,13 +575,18 @@ async def program_state(pid: str):
     return await call("agent", "GET", f"/program/{pid}")
 
 
+@app.get("/api/p/{pid}/program/port")
+async def port_state(pid: str):
+    return await call("agent", "GET", f"/program/{pid}/port", timeout=120)
+
+
 @app.post("/api/p/{pid}/program/{action}")
 async def program_action(pid: str, action: str, request: Request):
-    if action not in ("start", "undo", "open"):
+    if action not in ("start", "undo", "open", "port-start", "port-open"):
         raise AppError(404, "Unknown action")
     if not is_local(request):
         raise AppError(403, "The changed program can be started and opened only on the PC itself")
-    b = await request.json() if action == "undo" else {}
+    b = await request.json() if action in ("undo", "port-start", "port-open") else {}
     return await call("agent", "POST", f"/program/{pid}/{action}", json=b if isinstance(b, dict) else {}, timeout=200)  # Windows may ask for administrator rights: the answer takes time
 
 

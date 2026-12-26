@@ -289,15 +289,28 @@ def analyze(project: Path, f: dict | None = None) -> dict:
     if q in ("pseudo", "bytecode"):
         for k, p in (({"cpp": -8, "python": 6, "rust": 2} if q == "pseudo" else {"cpp": 6, "python": -10, "rust": 6})).items():
             lose[k] += p
-    n, chars = len(inv), sum(x["size"] for x in inv)
-    if len(st) > 12:
-        note(f"The program is big: {n:,} {'functions' if q == 'pseudo' else 'files'}, {len(st)} steps of work. Start with a few steps and look at the result.", 6 if len(st) <= 40 else 16 if len(st) <= 120 else 28)
+    n, chars, count = len(inv), sum(x["size"] for x in inv), len(st)
+    sizes = [min(x["size"], 4 * STEP) for x in st]
+    rough = not f.get("full") and (q in ("pseudo", "bytecode") or sum(b.get("role") in ("main", "own") for b in f["binaries"]) > 12)
+    if rough and not stop:  # only a part is restored so far: the rest is estimated from the size of the machine code
+        if q == "pseudo":
+            units = [u for p in f["parts"] for u in p["units"]]
+            n = max(n, sum(u["count"] for u in units))
+            chars = max(chars, int(sum(u["size"] or 0 for u in units) * 4.5))
+        elif q == "bytecode":
+            chars *= 8
+        count = max(count, -(-chars // STEP))
+        sizes = [chars // count] * count if count else []
+    if count > 12:
+        note(f"The program is big: {n:,} {'functions' if q == 'pseudo' else 'files'}, {count} steps of work. Start with a few steps and look at the result.", 6 if count <= 40 else 16 if count <= 120 else 28)
+    elif count <= 3 and inv and not stop:
+        note("The program is small, so the whole port can be read and tried by hand.", -8)
     if any(x["size"] > 3 * STEP for x in inv):
         note("Some files are very long (code packed into one file), which is hard to carry over whole.", 8)
     good = {"cpp": "Closest to the original: the same speed, one .exe without anything to install.", "python": "Easiest to read and to change afterwards. Slower, and Python must be on the PC.", "rust": "As fast as C++ and safer with memory, one .exe. The strictest compiler, so the most work."}
     price = (MD.find(MD.pick(MD.CLAUDE_MODEL_FAST)) or MD.NEWEST["sonnet"])["price"]
     big = (MD.find(MD.pick(MD.CLAUDE_MODEL_SMART)) or MD.NEWEST["opus"])["price"]
-    ins = [min(x["size"], 4 * STEP) / 3.2 for x in st]
+    ins = [x / 3.2 for x in sizes]
     one = lambda p, t: ((2 * t + 25_000) * p[2] + (12 * t + 500_000) * p[1] + (1.3 * t + 8_000) * p[3]) / 1e6  # noqa: E731 - read twice, many turns from the cache, new code and tests
     cost = sum(one(price, t) for t in ins) + 2 * one(big, 15_000)
     langs = []
@@ -307,7 +320,7 @@ def analyze(project: Path, f: dict | None = None) -> dict:
         langs.append({"id": k, "title": v["title"], "verdict": verdict, "label": VERDICT[verdict], "score": 0 if k in no else score, "why": no.get(k) or good[k], "how": list(dict.fromkeys(how[k]))[:7]})
     open_ = [x for x in langs if x["verdict"] != "no"]
     return {"name": f["name"], "main": f["main"], "quality": q, "about": text, "notes": why, "stop": stop, "langs": langs, "best": max(open_, key=lambda x: x["score"])["id"] if open_ else "",
-            "size": {"sources": n, "unit": "functions" if q == "pseudo" else "files", "without_code": len(bare), "chars": chars}, "steps": len(st), "full": bool(f.get("full")), "needs_full": not f.get("full") and q in ("pseudo", "bytecode"),
+            "size": {"sources": n, "unit": "functions" if q == "pseudo" else "files", "without_code": len(bare), "chars": chars}, "steps": count, "full": bool(f.get("full")), "needs_full": rough,
             "cost": [round(cost * 0.5, 2), round(cost * 2, 2)]}
 
 
@@ -649,7 +662,8 @@ def tools(lang: str) -> list[str]:
 
 
 def _common(lang: str, d: str) -> str:
-    return f"""You carry a compiled program over to {LANGS[lang]['title']}. The new program lies in {d}/ and you can write ONLY there. The restored code of the original is in {B.OUT}/ (read-only); more of it: `immersa-re decompile|function|strings|code`.
+    from .claude import PURPOSE
+    return f"""{PURPOSE}You carry a compiled program over to {LANGS[lang]['title']}. The new program lies in {d}/ and you can write ONLY there. The restored code of the original is in {B.OUT}/ (read-only); more of it: `immersa-re decompile|function|strings|code`.
 {GUIDE[lang]}
 
 RULES
