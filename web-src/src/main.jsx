@@ -5,6 +5,7 @@ import './pc/worlds.css';
 import './pc/calm.css';
 import './pc/apple.css';
 import './pc/theme.css';
+import './pc/immersa.css';
 import './theme.js';
 
 // Код разделён: ПК-режим не грузит three.js, VR-режим не грузит панели ПК.

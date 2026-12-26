@@ -22,10 +22,10 @@ export function DomainPanel() {
   const preview = mode === 'own' ? (name.replace(/^https?:\/\//, '').split('/')[0] || 'app.mysite.com')
     : mode === 'duckdns' ? `${name || 'myapp'}.duckdns.org` : `${name || 'myapp'}.${ipd}.${prov.suffix}`;
   const body = { mode, name: mode === 'own' ? name : name.replace(/-+$/, ''), token };
-  const run = (k, fn) => { setBusy(k); fn().catch(x => toast('Domain', x.message, '#ff7b72')).finally(() => setBusy('')); };
+  const run = (k, fn) => { setBusy(k); fn().catch(x => toast('Domain', x.message, 'var(--bad)')).finally(() => setBusy('')); };
   const check = () => run('check', () => C.domainCheck(body).then(setChk));
-  const apply = () => run('apply', () => C.domainSet(body).then(r => { toast(r.ok ? 'Domain' : 'Domain (almost)', `${r.url}\n${r.note}`, r.ok ? '#3fb950' : '#ff9f0a'); setToken(''); setChk(null); return load(); }));
-  const reset = () => run('reset', () => C.domainReset().then(() => { toast('Domain', 'Back to the default address', '#8b949e'); return load(); }));
+  const apply = () => run('apply', () => C.domainSet(body).then(r => { toast(r.ok ? 'Domain' : 'Domain (almost)', `${r.url}\n${r.note}`, r.ok ? 'var(--ok)' : 'var(--orange)'); setToken(''); setChk(null); return load(); }));
+  const reset = () => run('reset', () => C.domainReset().then(() => { toast('Domain', 'Back to the default address', 'var(--mut)'); return load(); }));
   return (
     <div className="dm-panel">
       <div className="sv-head"><h3>Domain</h3><span className="muted small">the address people open</span></div>

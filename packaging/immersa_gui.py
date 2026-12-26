@@ -15,7 +15,7 @@ import time
 import urllib.request
 
 SPLASH = """<!doctype html><meta charset=utf-8><title>Immersa</title>
-<body style="margin:0;height:100vh;display:grid;place-items:center;background:#0d1117;color:#c9d1d9;font:15px Segoe UI,system-ui,sans-serif">
+<body style="margin:0;height:100vh;display:grid;place-items:center;background:#1d2022;color:#e9edec;font:15px Segoe UI,system-ui,sans-serif">
 <div style="text-align:center"><svg width=88 height=88 viewBox="0 0 64 64"><rect width=64 height=64 rx=15 fill="#161b22"/>
 <path d="M21 13H15V51H21" fill=none stroke="#8b7bff" stroke-width=4.5 stroke-linecap=round stroke-linejoin=round />
 <path d="M43 13H49V51H43" fill=none stroke="#8b7bff" stroke-width=4.5 stroke-linecap=round stroke-linejoin=round />
@@ -60,7 +60,7 @@ def _error_page(port: int) -> str:
         tail = "\n".join((LOGS / "services.log").read_text(encoding="utf-8", errors="replace").splitlines()[-14:])
     except OSError:
         tail = ""
-    return ("<!doctype html><meta charset=utf-8><body style='margin:0;padding:34px;background:#0d1117;color:#c9d1d9;font:14px Segoe UI,sans-serif'>"
+    return ("<!doctype html><meta charset=utf-8><body style='margin:0;padding:34px;background:#1d2022;color:#e9edec;font:14px Segoe UI,sans-serif'>"
             "<h2 style='color:#fff'>Immersa could not start</h2><p>Something else may be using its ports (an older Immersa window, for example). "
             f"Close it and open Immersa again. The app should answer on port {port}.</p>"
             f"<pre style='background:#161b22;padding:14px;border-radius:10px;white-space:pre-wrap'>{html.escape(tail)}</pre>")
@@ -116,7 +116,7 @@ def main() -> None:
             webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
         except Exception:  # noqa: BLE001
             pass
-        window = webview.create_window("Immersa", html=SPLASH, width=1400, height=880, min_size=(1000, 640), background_color="#0d1117")
+        window = webview.create_window("Immersa", html=SPLASH, width=1400, height=880, min_size=(1000, 640), background_color="#1d2022")
 
         def show(win, title: str) -> None:
             """Tell the splash which services are loading and what they are doing right now."""

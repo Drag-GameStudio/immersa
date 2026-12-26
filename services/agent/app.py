@@ -682,7 +682,6 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
                     p["board"] = nb
                     await message(pid, "assistant", "Architecture updated from the running containers: " + ", ".join(added[:8]) + ".", {"boardChanged": True})
                     DT.save_target(w, target, release=await asyncio.to_thread(R.manifest, p, w, True))
-                await _report_done(pid, p, w)
             except Exception as e:  # never fail a finished deploy because of the sync
                 await activity(pid, "oracle", "info", f"architecture sync skipped: {str(e)[:150]}")
         DT.write_docs(p, w)
@@ -698,6 +697,8 @@ async def deploy_run(run: Run, p: dict, target: str) -> None:
                                              "services": services, "notes": dj.get("notes") or [], "test": rep["ok"]})
             head = f"Running on your server ({O.state().get('shape')}):\n{url}"
         await set_deploy(pid, "lastTest", {**rep, "target": target})
+        if not local:
+            await settle_arch(pid, fresh=True)
         await save_suite(run, p, w)
         test_txt = DT.report_text(rep)
         await message(pid, "assistant", (display + "\n\n" if display else "") + head + "\n\n" + test_txt +
@@ -2000,10 +2001,17 @@ async def devops_run(pid: str, b: DevIn):
             w = DT.target_of(p, "oracle").w
             DT.save_target(w, "oracle", release=await asyncio.to_thread(R.manifest, p, w, True), deployedAt=int(time.time() * 1000))
             dep = (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {})
-            await set_deploy(pid, "oracle", {**dep, "ok": True, "running": True, "by": "chat"})
-            await message(pid, "system", "Deployed from the chat — DevOps is up to date")
+            await activity(pid, job, "info", "publishing the HTTPS address…")
+            url = await O.publish_site(None, pid, O.app_port(pid))  # the same step as with the Deploy button: without it the containers run, but nobody can reach them
+            DT.save_target(w, "oracle", url=url)
+            await H.wait_http(url, 120, lambda: bool(r and r.stopped))
+            await set_deploy(pid, "oracle", {**dep, "ok": True, "running": True, "by": "chat", "url": url, "ip": O.state().get("ip"), "shape": O.state().get("shape"), "notes": []})
+            await message(pid, "system", f"Deployed from the chat: {url}")
+            text += f"\n\nImmersa published the public address: {url}"
+            await settle_arch(pid, fresh=True)
         except Exception as e:  # noqa: BLE001
             await activity(pid, job, "info", f"could not refresh DevOps: {str(e)[:150]}")
+            text += f"\n\nThe containers are updated, but publishing the public address failed: {str(e)[:200]}. Tell the user to press Deploy in DevOps."
     return {"code": code, "text": text[-15000:]}
 
 
@@ -2625,57 +2633,31 @@ class ProbeIn(BaseModel):
     headers: dict | None = None
 
 
-_verifying: set[str] = set()
-_verify_ts: dict[str, float] = {}
-
-
-async def _ai_verify(pid: str, p: dict, w: Path, cards: list[dict], sig: str) -> None:
-    """Claude reads the project's code (read-only) and says which planned cards are really implemented; the answer is saved and used by the map."""
-    _verifying.add(pid)
-    _verify_ts[pid] = time.time()
+async def settle_arch(pid: str, fresh: bool = False) -> None:
+    """The architecture was written before the deploy and may still say “not deployed yet” or “No HTTPS”. The real site is asked, and what is proven wrong is corrected. No AI."""
     try:
-        txt = await ask_readonly(AR.ai_prompt(cards), p["workDir"], model=LIGHT, timeout=420)
-        res = AR.parse_ai(txt, {c["id"] for c in cards})
-        old = (DT.load(w).get("ai_verify") or {}).get("cards") or {}
-        DT.save(w, ai_verify={"sig": sig, "ts": int(time.time()), "cards": {**old, **res}})
-        if res:
-            await _report_done(pid, await project(pid), w)
-        else:
-            await activity(pid, "oracle", "info", "code check: no usable answer")
-    except Exception as e:  # noqa: BLE001 — a failed check only means the tiles stay as they are
-        await activity(pid, "oracle", "info", f"code check skipped: {str(e)[:160]}")
-    finally:
-        _verifying.discard(pid)
-        await publish({"type": "projects"})
-
-
-def _want_verify(pid: str, st: dict, w: Path, force: bool = False) -> list[dict]:
-    """Planned in-app cards that still have no trace by keywords and were not judged for this version of the code."""
-    if pid in _verifying or not st["nodes"]:
-        return []
-    ids = set(st["scan"].get("free") or [])
-    if not ids:
-        return []
-    ai = DT.load(w).get("ai_verify") or {}
-    if not force and (ai.get("sig") == st["scan"].get("sig") or time.time() - _verify_ts.get(pid, 0) < 600):
-        return []
-    return [c for c in st["notDeployed"] if c["id"] in ids]
-
-
-async def _report_done(pid: str, p: dict, w: Path) -> None:
-    """After a release: which planned cards now have a trace in the running app. They leave the “planned” list; say so once."""
-    cards = (p.get("board") or {}).get("cards") or []
-    st = AR.static(p, w)
-    done = {m["id"]: m for n in st["nodes"] for m in n.get("modules") or []}
-    seen = set(DT.load(w).get("verified") or [])
-    new = [m for i, m in done.items() if i not in seen]
-    if new:
-        await message(pid, "assistant", "✓ No longer “planned” — already in the code of the app: " + ", ".join(m["name"] for m in new[:8]) + ".", {})
-    if set(done) != seen:
-        DT.save(w, verified=sorted(done))
-    left = [c["name"] for c in st["notDeployed"] if c["id"] in {x["id"] for x in cards}]
-    if left and st["nodes"]:
-        await activity(pid, "oracle", "info", "still planned (nothing in the code yet): " + ", ".join(left[:6]))
+        p = await project(pid)
+        od = ((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}
+        if not od.get("ok") or od.get("deleted") or not od.get("url") or (pid in running and not fresh):
+            return
+        if not AR.settle(p["board"], od["url"], True)[2]:
+            return  # nothing to correct: the site is not asked
+        up, https = await AR.reach(od["url"], fresh)
+        if not up:
+            return
+        nb, closed, changed = AR.settle((await project(pid))["board"], od["url"], https)
+        if not changed:
+            return
+        await call("projects", "PUT", f"/projects/{pid}/board", json=nb)
+        if https:  # a note about a failed certificate from an earlier attempt is not true any more
+            d = dict((await project(pid))["meta"].get("deploy") or {})
+            o = d.get("oracle") or {}
+            notes = [x for x in o.get("notes") or [] if not re.search(r"https[^.]{0,40}fail|fail[^.]{0,40}https|has no site for", str(x), re.I)]
+            if notes != (o.get("notes") or []):
+                await set_meta(pid, "deploy", {**d, "oracle": {**o, "notes": notes}})
+        await message(pid, "assistant", f"The architecture now says what is really there: the site runs at {od['url']}" + (" over HTTPS." if https else ".") + (" Closed risks: " + ", ".join(closed) + "." if closed else ""), {"boardChanged": True})
+    except Exception as e:  # noqa: BLE001 - the texts can wait, the deploy and the page must not fail because of them
+        await activity(pid, "oracle", "info", f"architecture texts were not checked: {str(e)[:150]}")
 
 
 @app.get("/deploy/{pid}/arch")
@@ -2684,34 +2666,15 @@ async def deploy_arch(pid: str, live: int = 0):
     p = await project(pid)
     w = DT.target_of(p, "oracle").w
     a = AR.static(p, w)
-    # the AI check of "planned" tiles runs only when the user presses “Check code” (it costs tokens); the keyword scan above is free
-    a["verifying"] = pid in _verifying
     a["url"] = AR.public_url(pid) if O.state().get("ip") else ""
+    if not live:
+        await settle_arch(pid)
     if live and a["nodes"]:
         _need_server()
         st = await AR.live(pid)
         for n in a["nodes"]:
             n["live"] = st.get(n["id"]) or {"state": "missing"}
     return a
-
-
-@app.post("/deploy/{pid}/arch/verify")
-async def deploy_arch_verify(pid: str):
-    """“Check the code”: Claude reads the project and judges every planned card again, whatever happened before."""
-    p = await project(pid)
-    w = DT.target_of(p, "oracle").w
-    st = AR.static(p, w)
-    if pid in _verifying:
-        return {"started": False, "verifying": True}
-    want = _want_verify(pid, st, w, force=True) or [c for c in st["notDeployed"] if c.get("category") in AR.INPROC]
-    if not want:
-        left = [c["name"] for c in st["notDeployed"]]
-        return {"started": False, "verifying": False,
-                "note": ("Nothing planned." if not left else f"{len(left)} item(s) are still planned, but they are not code the check can look for (hosting, external services, things outside the app): " + ", ".join(left[:5]) + ".")}
-    cards = [c for c in (p.get("board") or {}).get("cards") or [] if c["id"] in {x["id"] for x in want}]
-    asyncio.create_task(_ai_verify(pid, p, w, cards, st["scan"].get("sig", "")))
-    _verifying.add(pid)
-    return {"started": True, "verifying": True}
 
 
 @app.post("/deploy/{pid}/arch/sync")

@@ -8,12 +8,12 @@ import { useUi } from './ui.jsx';
 import { CoverageMap } from './CoverageMap.jsx';
 
 const { state } = C;
-const OK = '#3fb950', BAD = '#ff7b72', WARN = '#d29922';
+const OK = 'var(--ok)', BAD = 'var(--bad)', WARN = 'var(--warn)';
 
 function Row({ r }) {
   const [open, setOpen] = useState(false);
   return (
-    <div style={{ borderTop: '1px solid var(--line, #30363d)', padding: '6px 12px' }}>
+    <div style={{ borderTop: '1px solid var(--line)', padding: '6px 12px' }}>
       <button className="ghost" style={{ display: 'flex', width: '100%', gap: 8, textAlign: 'left', alignItems: 'baseline' }} aria-expanded={open} aria-disabled={!r.detail} onClick={() => setOpen(o => !o)}>
         <b style={{ width: 16, color: r.ok ? OK : BAD }}>{r.ok ? '✓' : '✗'}</b>
         <span style={{ flex: 1, overflowWrap: 'anywhere' }}>{r.name}</span>
@@ -26,7 +26,7 @@ function Row({ r }) {
 }
 
 function Bar({ pct, target }) {
-  return <div style={{ position: 'relative', height: 6, background: 'var(--line, #30363d)', borderRadius: 3, margin: '4px 0' }} role="img" aria-label={`${pct}% covered, minimum ${target}%`}>
+  return <div style={{ position: 'relative', height: 6, background: 'var(--line)', borderRadius: 3, margin: '4px 0' }} role="img" aria-label={`${pct}% covered, minimum ${target}%`}>
     <i style={{ display: 'block', height: 6, width: pct + '%', borderRadius: 3, background: pct >= target ? OK : WARN }} />
     <i style={{ position: 'absolute', left: target + '%', top: -3, width: 2, height: 12, background: 'currentColor', opacity: 0.6 }} title={`minimum ${target}%`} />
   </div>;
@@ -42,7 +42,7 @@ export function CodeTestsView() {
   const go = k => C.runTask(k).catch(e => toast('Tests', e.message, BAD));
   const cov = t?.coverage, rows = t?.rows || [], bad = rows.filter(r => !r.ok), find = t?.findings || [];
   const shown = rows.filter(r => (flt === 'all' || !r.ok || !bad.length) && (!q.trim() || r.name.toLowerCase().includes(q.trim().toLowerCase())));
-  const head = !t ? ['Not tested yet', code ? 'Run the tests the project has, or let Claude write them.' : 'There is no code in the project yet.', '#8b949e']
+  const head = !t ? ['Not tested yet', code ? 'Run the tests the project has, or let Claude write them.' : 'There is no code in the project yet.', 'var(--mut)']
     : !t.total ? ['There are no tests', 'Let Claude write them: they will use the real program like its users do.', WARN]
       : t.ok ? ['Everything works', `${t.total} tests passed, nothing is skipped.`, OK]
         : t.passed < t.total ? [`${t.total - t.passed} of ${t.total} tests failed`, 'Open the red lines. Claude can repair them.', BAD]

@@ -2,7 +2,7 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as C from '../core.js';
 import { useCoreEvents } from '../hooks.js';
-import { Bare, Loader, StopBtn, useUi } from './ui.jsx';
+import { tone, Bare, Loader, StopBtn, useUi } from './ui.jsx';
 import { HistoryPanel, SimPanel } from './panels.jsx';
 import { Gear, Home, Ico, Mic, Terminal, Visor } from './icons.jsx';
 import { Tour, tourDone } from './Tour.jsx';
@@ -19,7 +19,7 @@ const { state } = C;
 const money = v => v == null || isNaN(v) ? '—' : v === 0 ? '$0' : `$${Number(v).toLocaleString('en-US', { maximumFractionDigits: v < 10 ? 2 : 0 })}`;
 const hostOk = s => s.verified ?? (s.kind === 'api' || /^(this pc|your server|your vps|cloudflare)/i.test(s.provider || ''));
 const Empty = ({ icon, text }) => <div className="empty"><div className="ei">{icon}</div><div>{text}</div></div>;
-const fail = toast => e => toast('Error', e.message, '#ff7b72');
+const fail = toast => e => toast('Error', e.message, 'var(--bad)');
 
 // ===================== навигация между мирами =====================
 export function WorldNav() {
@@ -73,12 +73,10 @@ const ICONS = {
 };
 export const Icon = ({ id }) => <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{ICONS[id]}</svg>;
 
-/** Обёртка мира: «apple»-появление + HUD-сканер в стиле Железного человека. */
+/** One section of the app. */
 export function WorldStage({ world, children, className = '' }) {
   return (
     <div key={world} className={'stage ' + className} data-world={world}>
-      <div className="hud-scan" />
-      <div className="hud-corners"><i /><i /><i /><i /></div>
       {children}
     </div>
   );
@@ -111,7 +109,7 @@ export function BuildBar() {
       <span className="bb-line" />
       <button className="bb-go" disabled={busy || !p.board.cards.length || m.readonly}
         title={m.readonly ? 'Read-only project' : 'Claude drafts an implementation plan, then writes the code once you approve it'}
-        onClick={() => C.implement().then(() => toast('Implementation plan', 'Claude is preparing a plan — approve it in the chat.', '#5ee7ff')).catch(fail(toast))}>
+        onClick={() => C.implement().then(() => toast('Implementation plan', 'Claude is preparing a plan — approve it in the chat.', 'var(--teal)')).catch(fail(toast))}>
         Write the code
       </button>
     </div>
@@ -152,7 +150,7 @@ export function MemoryPanel() {
   if (!pid) return <div className="muted">Open a project first.</div>;
   if (!d) return <Loader />;
   const dirty = text !== d.text;
-  const save = () => { setBusy(true); C.memorySave(text).then(r => { setD(r); setText(r.text); toast('Memory', 'Saved — Claude reads it in every task', '#3fb950'); }).catch(fail(toast)).finally(() => setBusy(false)); };
+  const save = () => { setBusy(true); C.memorySave(text).then(r => { setD(r); setText(r.text); toast('Memory', 'Saved — Claude reads it in every task', 'var(--ok)'); }).catch(fail(toast)).finally(() => setBusy(false)); };
   return (
     <div className="sv-card mem-card">
       <div className="sv-top"><b>Project memory</b><span className="muted small">{d.path}</span></div>
@@ -195,27 +193,24 @@ export function HubView() {
   useEffect(() => { if (!tour && !modal && !tourDone()) { const t = setTimeout(() => setTour(true), 500); return () => clearTimeout(t); } }, [modal]); // eslint-disable-line react-hooks/exhaustive-deps
   const open = async id => { C.sim.running = false; if (id !== state.current) await C.selectProject(id); C.setWorld('arch'); };
   const create = () => setModal(<NewProject />);
-  const cur = state.projects.find(p => p.id === state.current);
   return (
     <div className="hub">
-      <div className="hub-hero">
-        <div className="hub-title">
-          <h1>Projects</h1>
-          <p className="hub-lead">Describe an idea — Immersa designs the architecture, maps the logic, writes the code, then deploys and tests it.</p>
-          <div className="hub-steps">{C.WORLDS.filter(w => w.step && !w.notWeb).map(w => <span key={w.id}><b>{w.step}</b>{w.title}<small>{w.hint}</small></span>)}</div>
-          <p className="hub-meta">{state.info?.engine || 'Claude Code'} · {state.projects.length} project{state.projects.length === 1 ? '' : 's'}{state.info?.fullAccess ? ' · full PC access' : ''} · <button className="linkbtn" onClick={() => setTour(true)}>Take the tour</button></p>
-          <div className="row hub-actions">
-            {cur && <button className="primary-btn" onClick={() => open(cur.id)}>Continue “{cur.title}”</button>}
-            <button className="ghost-btn" onClick={create}>New project</button>
-            <button className="ghost-btn" onClick={() => setModal(<ImportModal />, 'wide')}>Import</button>
-            <button className="ghost-btn" title="Build the inner architecture of a finished program: .exe, .dll, .jar, .apk" onClick={() => setModal(<ImportModal program />, 'wide')}>Take a program apart</button>
-          </div>
+      <header className="hub-head">
+        <h1>Projects</h1>
+        <button className="linkbtn" onClick={() => setTour(true)}>Take the tour</button>
+        <div className="row hub-actions">
+          <button className="ghost-btn" title="Build the inner architecture of a finished program: .exe, .dll, .jar, .apk" onClick={() => setModal(<ImportModal program />, 'wide')}>Take a program apart</button>
+          <button className="ghost-btn" onClick={() => setModal(<ImportModal />, 'wide')}>Import</button>
+          <button className="primary-btn" onClick={create}>New project</button>
         </div>
-      </div>
-      <div className="hub-grid stagger">
-        {state.projects.map((p, i) => <ProjectTile key={p.id} p={p} i={i} cur={p.id === state.current} onOpen={() => open(p.id)} />)}
-        <div className="ptile add" style={{ '--i': state.projects.length }} onClick={create}><div className="plus">＋</div><div>New project</div></div>
-      </div>
+      </header>
+      {state.info?.fullAccess && <p className="hub-meta">Claude has full access to this PC.</p>}
+      {!state.projects.length ? (
+        <div className="hub-first">
+          <p className="hub-lead">Describe an idea. Immersa designs the architecture, maps the logic, writes the code, then deploys and tests it.</p>
+          <dl>{C.WORLDS.filter(w => w.step && !w.notWeb && !w.testsOnly).map(w => <div key={w.id}><dt>{w.title}</dt><dd>{w.hint}</dd></div>)}</dl>
+        </div>
+      ) : <div className="hub-list">{state.projects.map((p, i) => <ProjectTile key={p.id} p={p} i={i} cur={p.id === state.current} onOpen={() => open(p.id)} />)}</div>}
       {tour && <Tour onClose={() => setTour(false)} onNew={create} onImport={() => setModal(<ImportModal />, 'wide')} />}
     </div>
   );
@@ -229,8 +224,8 @@ function NewProject() {
   const same = state.projects.some(p => p.title.toLowerCase() === clean.toLowerCase());
   const go = async e => {
     e.preventDefault(); if (!clean || wait) return; setWait(true);
-    try { await C.newProject(clean); closeModal(); C.setWorld('arch'); toast(clean, 'Describe your idea in the chat — Claude will show a plan first.', '#5ee7ff'); }
-    catch (x) { setWait(false); toast('New project', x.message, '#ff7b72'); }
+    try { await C.newProject(clean); closeModal(); C.setWorld('arch'); toast(clean, 'Describe your idea in the chat — Claude will show a plan first.', 'var(--teal)'); }
+    catch (x) { setWait(false); toast('New project', x.message, 'var(--bad)'); }
   };
   return (
     <form onSubmit={go}>
@@ -254,9 +249,9 @@ function DeleteProject({ p }) {
     try {
       const was = state.project?.id === p.id;
       await C.deleteProject(p.id, srv);
-      closeModal(); toast('Project', `“${p.title}” deleted`, '#8b949e');
+      closeModal(); toast('Project', `“${p.title}” deleted`, 'var(--mut)');
       if (was) location.reload(); else C.refreshProjects && C.refreshProjects();
-    } catch (e) { setWait(false); toast('Error', e.message, '#ff7b72'); }
+    } catch (e) { setWait(false); toast('Error', e.message, 'var(--bad)'); }
   };
   return (
     <div className="confirm">
@@ -281,7 +276,7 @@ function RenameProject({ p }) {
     if (!t || t === p.title) return closeModal();
     setWait(true);
     try { await C.renameProject(p.id, t); closeModal(); toast('Project', `Renamed to “${t.slice(0, 60)}”`, '#30d158'); C.refreshProjects && C.refreshProjects(); }
-    catch (e) { setWait(false); toast('Error', e.message, '#ff7b72'); }
+    catch (e) { setWait(false); toast('Error', e.message, 'var(--bad)'); }
   };
   return (
     <div className="confirm">
@@ -298,39 +293,27 @@ function RenameProject({ p }) {
 const ProjectTile = memo(function ProjectTile({ p, i, cur, onOpen }) {
   const { setModal } = useUi();
   return (
-    <div className={'ptile' + (cur ? ' cur' : '')} style={{ '--i': i }} onClick={onOpen}>
-      <button className="pt-del pt-ren" title="Rename project" aria-label="Rename project" disabled={!!p.busy} onClick={e => { e.stopPropagation(); setModal(<RenameProject p={p} />); }}>
+    <div className={'prow' + (cur ? ' cur' : '')} role="button" tabIndex={0} aria-current={cur || undefined} aria-label={`Open ${p.title}`} onClick={onOpen}
+      onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(); } }}>
+      <div className="pr-name"><b>{p.title}</b>{p.busy ? <small>Claude is working</small> : p.missing ? <small className="w">Folder not found</small> : p.readonly ? <small>Read-only</small> : p.imported ? <small>Imported</small> : null}</div>
+      <div className="pr-sum">{p.summary || (p.cards ? '' : 'Empty. Describe your idea in the chat.')}</div>
+      <div className="pr-num"><span>{`${p.cards} component${p.cards === 1 ? '' : 's'}`}</span><span>{`${p.modules || 0} module${p.modules === 1 ? '' : 's'}`}</span>{p.warnings ? <span className="w">{`${p.warnings} risk${p.warnings === 1 ? '' : 's'}`}</span> : null}</div>
+      <time>{C.ago(p.updatedAt)}</time>
+      <div className="pr-act">
+      <button className="pr-btn" title="Rename project" aria-label="Rename project" disabled={!!p.busy} onClick={e => { e.stopPropagation(); setModal(<RenameProject p={p} />); }}>
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 00-3-3L5 17v3zM13.5 8.5l3 3" /></svg>
       </button>
-      <button className="pt-del" title="Delete project" aria-label="Delete project" disabled={!!p.busy} onClick={e => { e.stopPropagation(); setModal(<DeleteProject p={p} />); }}>
+      <button className="pr-btn" title="Delete project" aria-label="Delete project" disabled={!!p.busy} onClick={e => { e.stopPropagation(); setModal(<DeleteProject p={p} />); }}>
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3" /></svg></button>
-      <div className="pt-head">
-        <div className="pt-title">{p.busy ? '· ' : ''}{p.title}</div>
-        {p.imported && <span className="tag">imported</span>}{p.readonly && <span className="tag ro">read-only</span>}
       </div>
-      <div className="pt-sum">{p.summary || (p.cards ? '' : 'Empty — describe your idea')}</div>
-      <div className="pt-dots">{(p.categories || []).map((c, k) => <i key={k} style={{ background: C.COLORS[c] || C.COLORS.other }} />)}</div>
-      <div className="pt-stats">
-        <span>{`${p.cards} component${p.cards === 1 ? '' : 's'}`}</span><span>{`${p.modules || 0} module${p.modules === 1 ? '' : 's'}`}</span>{p.warnings ? <span className="w"><Ico n="alert" size={12} /> {p.warnings}</span> : null}
-        {p.prices?.length ? <span className="price">{p.prices.map(money).join(' · ')}</span> : null}
-      </div>
-      <div className="pt-foot">{p.missing ? <><Ico n="alert" size={12} /> folder not found</> : C.ago(p.updatedAt)}</div>
     </div>
   );
 });
 
-export function Reactor({ busy, small }) {
-  return (
-    <div className={'reactor' + (busy ? ' busy' : '') + (small ? ' small' : '')}>
-      <div className="r r1" /><div className="r r2" /><div className="r r3" /><div className="r r4" /><div className="core" />
-    </div>
-  );
-}
-
 function FolderPicker({ onPick, pickLabel }) {
   const { toast } = useUi();
   const [list, setList] = useState(null);
-  const go = async dir => { try { setList(await C.listDirs(dir)); } catch (e) { toast('Folders', e.message, '#ff7b72'); } };
+  const go = async dir => { try { setList(await C.listDirs(dir)); } catch (e) { toast('Folders', e.message, 'var(--bad)'); } };
   useEffect(() => { go(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const join = (a, n) => a.replace(/[\\/]$/, '') + (a.includes('\\') ? '\\' : '/') + n;
   if (!list) return <Loader />;
@@ -372,16 +355,16 @@ function ImportModal({ program = false }) {
   const comp = guess?.compiled?.compiled;
   const clone = async e => {
     e.preventDefault(); setBusy(true);
-    try { const r = await C.githubClone(url.trim()); closeModal(); C.setWorld('arch'); toast('GitHub', `“${r.title}” was downloaded to ${r.path}. Reading the code…`, '#3fb950'); }
-    catch (x) { setBusy(false); toast('GitHub', x.message, '#ff7b72'); }
+    try { const r = await C.githubClone(url.trim()); closeModal(); C.setWorld('arch'); toast('GitHub', `“${r.title}” was downloaded to ${r.path}. Reading the code…`, 'var(--ok)'); }
+    catch (x) { setBusy(false); toast('GitHub', x.message, 'var(--bad)'); }
   };
   const pick = async p => {
     setPath(p); setGuess(null); setKind('');
     try {
       const g = await C.detectKind(p); setGuess(g);
       if (g.compiled?.compiled) { setKind(program || !g.codeFiles ? 'compiled' : ''); setName(p.replace(/[\\/]+$/, '').split(/[\\/]/).pop().replace(/\.(exe|dll|jar|apk)$/i, '')); }
-      else if (program) { setPath(null); toast('No program here', 'There is no .exe, .jar or .apk in this folder. Choose the folder the program is installed in.', '#ff7b72'); }
-    } catch (e) { setPath(null); toast('Import', e.message, '#ff7b72'); }
+      else if (program) { setPath(null); toast('No program here', 'There is no .exe, .jar or .apk in this folder. Choose the folder the program is installed in.', 'var(--bad)'); }
+    } catch (e) { setPath(null); toast('Import', e.message, 'var(--bad)'); }
   };
   const go = async () => {
     setBusy(true);
@@ -389,9 +372,9 @@ function ImportModal({ program = false }) {
       const prog = kind === 'compiled';
       const r = await C.importProject(path, prog ? name.trim() || undefined : undefined, prog ? undefined : kind || undefined, prog);
       closeModal(); C.setWorld('arch');
-      if (prog) { toast(r.title, r.created ? 'Taking the program apart. It takes from one to twenty minutes; the steps are shown in the chat.' : 'This program was already taken apart — opened it.', '#5ee7ff'); return; }
-      toast('Import', r.created ? `“${r.title}” is linked read-only. Claude is reading the code and mapping its architecture and logic…` : `“${r.title}” was already imported — opened it.`, '#5ee7ff');
-    } catch (e) { setBusy(false); toast('Import', e.message, '#ff7b72'); }
+      if (prog) { toast(r.title, r.created ? 'Taking the program apart. It takes from one to twenty minutes; the steps are shown in the chat.' : 'This program was already taken apart — opened it.', 'var(--teal)'); return; }
+      toast('Import', r.created ? `“${r.title}” is linked read-only. Claude is reading the code and mapping its architecture and logic…` : `“${r.title}” was already imported — opened it.`, 'var(--teal)');
+    } catch (e) { setBusy(false); toast('Import', e.message, 'var(--bad)'); }
   };
   const auto = guess?.kind ? `Automatically: looks like ${guess.title.toLowerCase()} (${guess.reason})` : 'Automatically: Claude decides when it reads the code';
   return (
@@ -472,7 +455,7 @@ function ModelsPanel() {
   const { toast } = useUi();
   useEffect(() => { C.loadModels(); }, []);
   const m = state.models; if (!m) return <Loader small text="Loading models" />;
-  const set = (k, v) => C.setModels({ [k]: v }).catch(e => toast('Models', e.message, '#ff7b72'));
+  const set = (k, v) => C.setModels({ [k]: v }).catch(e => toast('Models', e.message, 'var(--bad)'));
   const one = m.chosen.main !== 'auto', row = m.models.find(x => x.id === m.chosen.main) || m.models.find(x => x.family === m.chosen.main);
   return (
     <>
@@ -530,7 +513,7 @@ function BackupPanel() {
   const [what, setWhat] = useState({ general: true, projects: true, servers: true, keys: true, ui: true });
   const [res, setRes] = useState(null);
   const fileRef = useRef(null);
-  const fail = e => toast('Backup', e.message, '#ff7b72');
+  const fail = e => toast('Backup', e.message, 'var(--bad)');
 
   const doExport = async () => {
     setBusy(true); setSaved(null);
@@ -569,7 +552,7 @@ function BackupPanel() {
         <span><b>Include keys</b><br /><small className="muted">API keys from Settings → Keys and the SSH keys that open your servers. Without them, servers must be re-added. Passwords are never saved anywhere.</small></span>
         <input type="checkbox" checked={secrets} onChange={e => setSecrets(e.target.checked)} />
       </label>
-      {secrets && <p className="small" style={{ color: '#d29922', margin: '4px 0' }}>With keys the file gives access to your servers. Keep it private: do not put it in Git, e-mail or a chat.</p>}
+      {secrets && <p className="small" style={{ color: 'var(--warn)', margin: '4px 0' }}>With keys the file gives access to your servers. Keep it private: do not put it in Git, e-mail or a chat.</p>}
       <div className="row"><button className="primary-btn" disabled={busy} onClick={doExport}>Export settings</button>
         {saved && <span className="muted small">Saved: <code>{saved}</code></span>}</div>
 
@@ -626,7 +609,7 @@ function KeyRow({ k, focus, why, toast }) {
   useEffect(() => { if (focus) setTimeout(() => ref.current?.focus(), 80); }, [focus]);
   const save = async () => {
     setBusy(true); setRes(null);
-    try { await C.saveKey(k.name, v.trim()); setV(''); const r = v.trim() ? await C.checkKey(k.name) : { ok: true, text: 'Removed' }; setRes(r); if (r.ok) toast('Keys', `${k.title}: ${r.text}`, '#3fb950'); }
+    try { await C.saveKey(k.name, v.trim()); setV(''); const r = v.trim() ? await C.checkKey(k.name) : { ok: true, text: 'Removed' }; setRes(r); if (r.ok) toast('Keys', `${k.title}: ${r.text}`, 'var(--ok)'); }
     catch (e) { setRes({ ok: false, text: e.message }); } finally { setBusy(false); }
   };
   return (
@@ -647,7 +630,7 @@ function KeyRow({ k, focus, why, toast }) {
         {k.set && !v && <button disabled={busy} onClick={async () => { setBusy(true); setRes(await C.checkKey(k.name).catch(e => ({ ok: false, text: e.message }))); setBusy(false); }}>Check</button>}
         {k.set && !v && <button className="ghost-btn" disabled={busy} onClick={() => { if (confirm(`Remove the ${k.title} key from this PC?`)) { setV(''); C.saveKey(k.name, '').then(() => setRes({ ok: true, text: 'Removed' })); } }}>Remove</button>}
       </div>
-      {res && <div className="small" style={{ marginTop: 6, color: res.ok ? '#3fb950' : '#ff7b72' }}>{res.ok ? '✓ ' : '✕ '}{res.text}</div>}
+      {res && <div className="small" style={{ marginTop: 6, color: res.ok ? 'var(--ok)' : 'var(--bad)' }}>{res.ok ? '✓ ' : '✕ '}{res.text}</div>}
     </div>
   );
 }
@@ -691,16 +674,16 @@ export function LogicView() {
   return (
     <div className="wview">
       <div className="wv-head">
-        <h2><span className="wstep">2</span>Logic</h2>
+        <h2>Logic</h2>
         {focus ? <button className="pill on" onClick={() => setFocus(null)}>Show all ✕</button> : <FocusPill />}
-        <span className="muted">{mods.length ? `${mods.length} modules · ${mods.reduce((a, m) => a + m.functions.length, 0)} functions` : 'every architecture component broken into modules, functions and step-by-step logic'}</span>
+        <span className="muted">{mods.length ? `${mods.length} modules, ${mods.reduce((a, m) => a + m.functions.length, 0)} functions` : 'every architecture component broken into modules, functions and step-by-step logic'}</span>
         <span style={{ flex: 1 }} />
         <button className="ghost-btn" disabled={!!state.busy || !b.cards.length} onClick={() => C.runTask('logic').catch(fail(toast))}>{mods.length ? 'Rebuild logic' : 'Map the logic'}</button>
       </div>
       {!mods.length ? <Empty icon="" text={b.cards.length ? 'No logic yet. Press “Map the logic” — Claude will break every component into modules and functions.' : 'Create an architecture first — describe your idea in the chat.'} /> : (
         <div className={'logic-cols stagger' + (rel ? ' focusing' : '')} onClick={e => { if (e.target === e.currentTarget) setFocus(null); }}>
           {byCard.map(([cid, list], i) => {
-            const card = C.cardById(cid), col = C.COLORS[card?.category] || C.COLORS.other;
+            const card = C.cardById(cid), col = tone(C.COLORS[card?.category] || C.COLORS.other);
             return (
               <div key={cid} className={'lcol' + (rel && !list.some(m => rel.has(m.id)) ? ' dim' : '')} style={{ '--i': i, '--c': col }}>
                 <div className="lcol-h"><i style={{ background: col }} />{card ? C.choiceFor(card).name : cid}<small>{card?.category}</small></div>
@@ -752,7 +735,7 @@ export function ServersView() {
   return (
     <div className="wview dv">
       <div className="wv-head">
-        <h2><span className="wstep">S</span>Servers</h2>
+        <h2>Servers</h2>
         <span className="muted">Every connected server, its state and what runs on it</span>
         <span style={{ flex: 1 }} />
         <button className="primary-btn" onClick={() => C.setWorld('optimize')}><Ico n="bolt" size={14} /> Optimize a server</button>
@@ -788,14 +771,14 @@ export function DevopsView() {
   return (
     <div className="wview dv">
       <div className="wv-head">
-        <h2><span className="wstep">4</span>DevOps</h2>
+        <h2>DevOps</h2>
         <div className="dv-tabs" role="tablist" aria-label="DevOps sections" onKeyDown={onKey}>
           {DEVOPS_TABS.map(t => (
             <button key={t.id} role="tab" data-tab={t.id} aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} className={tab === t.id ? 'on' : ''} onClick={() => go(t.id)}>{t.name}</button>
           ))}
         </div>
         <span style={{ flex: 1 }} />
-        <button className="ghost-btn" onClick={() => C.setWorld('servers')} title="Connected servers: add, check, set up">Servers →</button>
+        <button className="ghost-btn" onClick={() => C.setWorld('servers')} title="Connected servers: add, check, set up">Servers</button>
       </div>
       <div className="dv-body" key={tab} role="tabpanel">
         {tab === 'deploy' && <><PreDeployCard goTests={() => go('tests')} /><LocalCard goTests={() => go('tests')} /><DeployPanel /><More id="domain" title="Domain" hint="your own address and HTTPS"><DomainPanel /></More></>}
@@ -837,7 +820,7 @@ const TreeDir = memo(function TreeDir({ node, d, cm, sel, onSel, filter, openDir
           const links = cm.out[i].length + cm.inn[i].length + cm.httpOut[i].length + cm.httpIn[i].length;
           return (
             <div key={i} className={'trow file' + (sel === i ? ' sel' : '')} style={{ paddingLeft: d * 12 + 16 }} onClick={() => onSel(i)}>
-              <i style={{ background: C.LANG_COLORS[f.l] || C.LANG_COLORS.other }} />{f.p.split('/').pop()}
+              <i style={{ background: tone(C.LANG_COLORS[f.l] || C.LANG_COLORS.other) }} />{f.p.split('/').pop()}
               {links ? <small>{links}</small> : null}
             </div>
           );
@@ -858,7 +841,7 @@ export function CodeView() {
   const [file, setFile] = useState(null);
   const tree = useMemo(() => cm ? buildTree(cm.files) : null, [cm]);
   useEffect(() => { if (!cm) C.loadCodemap(); }, [cm]);
-  useEffect(() => C.on('openFile', p => { const d = state.codemap; const i = d?.byPath.get(p); if (i != null) select(i); else toast('File', `${p} is not in the project yet`, '#8b949e'); }), []); // eslint-disable-line
+  useEffect(() => C.on('openFile', p => { const d = state.codemap; const i = d?.byPath.get(p); if (i != null) select(i); else toast('File', `${p} is not in the project yet`, 'var(--mut)'); }), []); // eslint-disable-line
   const select = i => {
     setSel(i); setFile(null);
     if (i == null) return;
@@ -876,13 +859,13 @@ export function CodeView() {
   }, [cm]);
   const [tab, setTab] = useState('files');
   const busy = !!state.busy;
-  const write = async () => { try { await C.buildPrompt(); await C.implement(); C.setChatOpen(true); toast('Code', 'Claude is preparing an implementation plan — approve it.', '#5ee7ff'); } catch (e) { fail(toast)(e); } };
+  const write = async () => { try { await C.buildPrompt(); await C.implement(); C.setChatOpen(true); toast('Code', 'Claude is preparing an implementation plan — approve it.', 'var(--teal)'); } catch (e) { fail(toast)(e); } };
   const modsFor = i => cm ? C.logic().filter(m => (m.files || []).some(f => f === cm.files[i].p || cm.files[i].p.endsWith('/' + f) || f.endsWith('/' + cm.files[i].p))) : [];
   return (
     <div className="wview code">
       <div className="wv-head">
-        <h2><span className="wstep">3</span>Code</h2>
-        <span className="muted">{cm ? `${cm.files.length}${cm.truncated ? '+' : ''} files · ${cm.edges.length} imports · ${cm.routes.length} routes · ${cm.http.length} API calls` : 'scanning…'}</span>
+        <h2>Code</h2>
+        <span className="muted">{cm ? `${cm.files.length}${cm.truncated ? '+' : ''} files, ${cm.edges.length} imports, ${cm.routes.length} routes, ${cm.http.length} API calls` : 'scanning…'}</span>
         <span style={{ flex: 1 }} />
         <div className="seg mini"><button className={tab === 'files' ? 'on' : ''} onClick={() => setTab('files')}>Files</button><button className={tab === 'versions' ? 'on' : ''} onClick={() => setTab('versions')}>Versions</button></div>
         {!C.isCompiled() && <label className="switch-row inline" title="Allow Claude to change the project files">
@@ -890,13 +873,13 @@ export function CodeView() {
           <Switch on={!ro} set={v => C.setReadonly(!v).catch(fail(toast))} />
         </label>}
         {C.isCompiled() && <PortButton busy={busy} />}
-        {C.isCompiled() ? <button className="ghost-btn" disabled={busy} title="Read the program again and rebuild the architecture" onClick={() => C.runTask('compiled').catch(e => toast('Error', e.message, '#ff7b72'))}>Take apart again</button>
+        {C.isCompiled() ? <button className="ghost-btn" disabled={busy} title="Read the program again and rebuild the architecture" onClick={() => C.runTask('compiled').catch(e => toast('Error', e.message, 'var(--bad)'))}>Take apart again</button>
           : <button className="primary-btn" disabled={busy || ro || !C.board().cards.length} onClick={write}>Write the code</button>}
       </div>
       {tab === 'files' && C.isCompiled() && <ProgramChanges busy={busy} />}
       {tab === 'files' && C.isCompiled() && <Ports busy={busy} />}
       {tab === 'versions' && <div className="versions-wrap"><Bare><HistoryPanel /></Bare></div>}
-      {tab === 'files' && langs.length > 0 && <div className="langbar">{langs.map(([l, k]) => <i key={l} style={{ flex: k, background: C.LANG_COLORS[l] || C.LANG_COLORS.other }} title={`${l} ${Math.round(k * 100)}%`}><span>{k > 0.06 ? l : ''}</span></i>)}</div>}
+      {tab === 'files' && langs.length > 0 && <div className="langbar">{langs.map(([l, k]) => <i key={l} style={{ flex: k, background: tone(C.LANG_COLORS[l] || C.LANG_COLORS.other) }} title={`${l} ${Math.round(k * 100)}%`}><span>{k > 0.06 ? l : ''}</span></i>)}</div>}
       {tab !== 'files' ? null : !cm ? <Empty icon="" text="Scanning project files (read-only)…" /> : !cm.files.length ? <Empty icon="" text="No files yet. After “Write the code” you’ll see the full tree and every connection here." /> : (
         <div className={'code-grid' + (sel != null ? ' with-file' : '')}>
           <div className="ctree">
@@ -933,7 +916,7 @@ function PortModal() {
   if (err) return <><h3 style={{ marginTop: 0 }}>Port to another language</h3><p>{err}</p><div className="row" style={{ justifyContent: 'flex-end' }}><button onClick={closeModal}>Close</button></div></>;
   if (!d) return <><h3 style={{ marginTop: 0 }}>Port to another language</h3><Loader text="Checking whether the program can be written in C++, Python and Rust" /></>;
   const a = d.analysis, L = a.langs.find(x => x.id === lang), old = d.ports[lang], many = a.steps > 3;
-  const go = () => { setWait(true); C.runPort(lang, few && many ? 3 : 0).then(() => { closeModal(); C.setChatOpen(true); }).catch(e => { setWait(false); toast('Port', e.message, '#ff7b72'); }); };
+  const go = () => { setWait(true); C.runPort(lang, few && many ? 3 : 0).then(() => { closeModal(); C.setChatOpen(true); }).catch(e => { setWait(false); toast('Port', e.message, 'var(--bad)'); }); };
   return (
     <div className="port-modal">
       <h3 style={{ marginTop: 0 }}>{a.name} in another language</h3>
@@ -972,7 +955,7 @@ function Ports({ busy }) {
   const act = (what, lang) => async () => {
     setWait(what + lang); setSaid(null);
     try { const r = await C.programAction(what, { lang }); if (what === 'port-start') setSaid({ lang, ...r }); }
-    catch (e) { if (what === 'port-start') setSaid({ lang, ok: false, text: e.message }); else toast('Port', e.message, '#ff7b72'); }
+    catch (e) { if (what === 'port-start') setSaid({ lang, ok: false, text: e.message }); else toast('Port', e.message, 'var(--bad)'); }
     setWait('');
   };
   return Object.entries(d.ports).map(([k, x]) => {
@@ -985,7 +968,7 @@ function Ports({ busy }) {
           <button className="ghost-btn" onClick={() => setOpen(open === k ? '' : k)}>{open === k ? 'Hide' : 'Details'}</button>
           <button className="ghost-btn" disabled={!!wait} onClick={act('port-open', k)}>Open folder</button>
           {x.runs && <button className="ghost-btn" disabled={!!wait} onClick={act('port-start', k)}>{wait === 'port-start' + k ? 'Starting…' : 'Start'}</button>}
-          {!x.finished && <button className="primary-btn" disabled={busy} onClick={() => C.runPort(k, 3).then(() => C.setChatOpen(true)).catch(e => toast('Port', e.message, '#ff7b72'))}>Go on</button>}
+          {!x.finished && <button className="primary-btn" disabled={busy} onClick={() => C.runPort(k, 3).then(() => C.setChatOpen(true)).catch(e => toast('Port', e.message, 'var(--bad)'))}>Go on</button>}
         </div>
         {said?.lang === k && <pre className={'pc-said' + (said.ok ? '' : ' bad')}>{said.text}</pre>}
         {open === k && <div className="pc-more">
@@ -1011,10 +994,10 @@ function ProgramChanges({ busy }) {
   const act = (what, body) => async () => {
     setWait(what); setSaid(null);
     try { const x = await C.programAction(what, body); if (what === 'start') setSaid(x); if (what === 'undo') { await C.loadProgram(); C.loadCodemap(true); } }
-    catch (e) { if (what === 'start') setSaid({ ok: false, text: e.message }); else toast('Program', e.message, '#ff7b72'); }
+    catch (e) { if (what === 'start') setSaid({ ok: false, text: e.message }); else toast('Program', e.message, 'var(--bad)'); }
     setWait('');
   };
-  const build = () => C.runTask('rebuild').then(() => C.setChatOpen(true)).catch(e => toast('Build', e.message, '#ff7b72'));
+  const build = () => C.runTask('rebuild').then(() => C.setChatOpen(true)).catch(e => toast('Build', e.message, 'var(--bad)'));
   const L = (title, items, cls) => items?.length ? <div className={'pc-list ' + (cls || '')}><b>{title}</b>{items.slice(0, 12).map((x, i) => <div key={i}>{x}</div>)}{items.length > 12 && <div className="muted">and {items.length - 12} more</div>}</div> : null;
   return (
     <div className={'prog-changes' + (!n ? '' : r && !r.ok && !fine ? ' bad' : fine ? ' good' : '')}>
@@ -1042,19 +1025,19 @@ function FileLinks({ cm, i, onSel, mods }) {
   const routes = cm.routes.map((r, k) => [r, k]).filter(([r]) => r.f === i);
   const calls = cm.calls.filter(c => c.f === i);
   const L = (title, items, render) => items.length ? <div className="lk"><h4>{title} <small>{items.length}</small></h4>{items.map(render)}</div> : null;
-  const F = j => <div key={j} className="lrow" onClick={() => onSel(j)}><i style={{ background: C.LANG_COLORS[cm.files[j].l] }} />{cm.files[j].p}</div>;
+  const F = j => <div key={j} className="lrow" onClick={() => onSel(j)}><i style={{ background: tone(C.LANG_COLORS[cm.files[j].l]) }} />{cm.files[j].p}</div>;
   return (
     <div className="flinks">
-      <div className="fl-head"><i style={{ background: C.LANG_COLORS[f.l] }} /><b>{f.p}</b><span className="muted">{f.n ? `${f.n} lines · ` : ''}{(f.s / 1024).toFixed(1)} KB</span><button className="ghost" onClick={() => onSel(null)}>✕</button></div>
+      <div className="fl-head"><i style={{ background: tone(C.LANG_COLORS[f.l]) }} /><b>{f.p}</b><span className="muted">{f.n ? `${f.n} lines · ` : ''}{(f.s / 1024).toFixed(1)} KB</span><button className="ghost" onClick={() => onSel(null)}>✕</button></div>
       {!!mods.length && <div className="lk"><h4>Logic modules</h4>{mods.map(m => <div key={m.id} className="lrow" onClick={() => C.setWorld('logic')}>{m.name} <span className="muted">— {m.purpose}</span></div>)}</div>}
       <div className="lk-grid">
         {L('← Imports', cm.out[i], F)}
         {L('Used by', cm.inn[i], F)}
         {L('Calls API', calls, (c, k) => <div key={k} className={'lrow' + (c.to < 0 ? ' miss' : '')} onClick={() => c.to >= 0 && onSel(cm.routes[c.to].f)}>
-          <span className="m" style={{ color: C.METHOD_COLORS[c.method] }}>{c.method}</span>{c.path}<small>{c.to >= 0 ? ` → ${cm.files[cm.routes[c.to].f].p}` : ' → route not found'}</small></div>)}
+          <span className="m" style={{ color: tone(C.METHOD_COLORS[c.method]) }}>{c.method}</span>{c.path}<small>{c.to >= 0 ? ` → ${cm.files[cm.routes[c.to].f].p}` : ' → route not found'}</small></div>)}
         {L('Routes in this file', routes, ([r, k]) => {
           const callers = cm.httpIn[i].filter(([, kk]) => kk === k);
-          return <div key={k} className="lrow"><span className="m" style={{ color: C.METHOD_COLORS[r.method] }}>{r.method}</span>{r.path}
+          return <div key={k} className="lrow"><span className="m" style={{ color: tone(C.METHOD_COLORS[r.method]) }}>{r.method}</span>{r.path}
             <small>{callers.length ? ` ← ${callers.map(([a]) => cm.files[a].p.split('/').pop()).join(', ')}` : ' ← not called anywhere'}</small></div>;
         })}
       </div>
@@ -1113,13 +1096,13 @@ function TreeMap({ cm, sel, onSel }) {
   const edges = [];
   if (sel != null) {
     const add = (a, b, col) => edges.push(<path key={edges.length} d={`M${X(T.fx[a])},${Y(T.fy[a])} C${X(T.fx[a])},${Y(T.fy[a]) - 60} ${X(T.fx[b])},${Y(T.fy[b]) - 60} ${X(T.fx[b])},${Y(T.fy[b])}`} stroke={col} className="tm-edge" />);
-    cm.out[sel].forEach(b => add(sel, b, '#5ee7ff')); cm.inn[sel].forEach(a => add(a, sel, '#a371f7'));
-    cm.httpOut[sel].forEach(([b]) => add(sel, b, '#ffb547')); cm.httpIn[sel].forEach(([a]) => add(a, sel, '#ffb547'));
+    cm.out[sel].forEach(b => add(sel, b, 'var(--teal)')); cm.inn[sel].forEach(a => add(a, sel, 'var(--purple)'));
+    cm.httpOut[sel].forEach(([b]) => add(sel, b, 'var(--warn)')); cm.httpIn[sel].forEach(([a]) => add(a, sel, 'var(--warn)'));
   }
   const hf = hov != null ? cm.files[hov] : null;
   return (
     <div className="treemap" ref={box} onMouseDown={down}>
-      <div className="tm-legend"><span><i style={{ background: '#5ee7ff' }} />imports</span><span><i style={{ background: '#a371f7' }} />used by</span><span><i style={{ background: '#ffb547' }} />HTTP call</span>
+      <div className="tm-legend"><span><i style={{ background: 'var(--teal)' }} />imports</span><span><i style={{ background: 'var(--purple)' }} />used by</span><span><i style={{ background: 'var(--warn)' }} />HTTP call</span>
         <span style={{ marginLeft: 'auto', pointerEvents: 'auto' }}><FocusPill /></span>
         <button className="pill" style={{ marginLeft: 0 }} onClick={() => { moved.current = false; fit(); }}>⤢ Fit</button></div>
       <svg width="100%" height="100%">
@@ -1128,13 +1111,13 @@ function TreeMap({ cm, sel, onSel }) {
             return <path key={'b' + k} d={`M${X(p.x - 0.5)},${Y(p.y) + 5} V${my} H${X(d.x - 0.5)} V${Y(d.y) - 5}`} className="tm-branch" />; })())}
           {T.dirs.map((d, k) => (
             <g key={'d' + k} className="tm-dir" transform={`translate(${X(d.x - 0.5)},${Y(d.y)})`}>
-              <circle r={d.depth === 0 ? 7 : 5} style={{ stroke: C.COLORS[C.cardById(d.comp)?.category] || '#5ee7ff' }} />
+              <circle r={d.depth === 0 ? 7 : 5} style={{ stroke: C.COLORS[C.cardById(d.comp)?.category] || 'var(--teal)' }} />
               <text y={-9} textAnchor="middle">{d.depth === 0 ? d.name : d.name + '/'}</text>
             </g>
           ))}
           {cm.files.map((f, i) => (
             <rect key={i} className={'tm-file' + (i === sel ? ' sel' : rel ? (rel.has(i) ? ' rel' : ' dim') : '')} x={X(T.fx[i]) - 5} y={Y(T.fy[i]) - 5} width={10} height={10} rx={2.5}
-              style={{ fill: C.LANG_COLORS[f.l] || C.LANG_COLORS.other, stroke: T.comp[i] ? C.COLORS[C.cardById(T.comp[i])?.category] : 'none' }}
+              style={{ fill: tone(C.LANG_COLORS[f.l] || C.LANG_COLORS.other), stroke: T.comp[i] ? C.COLORS[C.cardById(T.comp[i])?.category] : 'none' }}
               onMouseEnter={() => setHov(i)} onMouseLeave={() => setHov(h => h === i ? null : h)} onClick={() => onSel(i === sel ? null : i)} />
           ))}
           <g className="tm-edges">{edges}</g>

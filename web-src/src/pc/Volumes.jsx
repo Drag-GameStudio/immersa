@@ -70,8 +70,8 @@ export function VolumesPanel() {
   const act = (action, body) => {
     setBusy(action + (body.project || body.name || ''));
     C.volumesAct(action, { target, ...body })
-      .then(r => { toast('Volumes', r.message || 'Done', '#3fb950'); setAsk(''); cache.delete(`${pid}|${target === 'local' ? 'oracle' : 'local'}`); return load(); })
-      .catch(x => toast('Volumes', x.message, '#ff7b72'))
+      .then(r => { toast('Volumes', r.message || 'Done', 'var(--ok)'); setAsk(''); cache.delete(`${pid}|${target === 'local' ? 'oracle' : 'local'}`); return load(); })
+      .catch(x => toast('Volumes', x.message, 'var(--bad)'))
       .finally(() => setBusy(''));
   };
   const d = hit?.d;

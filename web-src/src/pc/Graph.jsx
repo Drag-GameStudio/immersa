@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as C from '../core.js';
 import { useCoreEvents } from '../hooks.js';
-import { useUi } from './ui.jsx';
+import { tone, useUi } from './ui.jsx';
 
 const CW = 230, CH = 108;
 const loadView = () => JSON.parse(localStorage.getItem('vrsb-pc-view') || '{"x":380,"y":60,"s":0.9}');
@@ -74,13 +74,13 @@ const Card = memo(function Card({ c, sel, dim, hot, flashN, setupKey, onDown, de
   }, [flashN]);
   return (
     <div ref={ref} data-id={c.id} className={'card' + (sel ? ' sel' : '') + (unused ? ' unused' : '') + (dim ? ' dim' : '') + (hot ? ' hot' : '')}
-      style={{ '--c': C.COLORS[c.category] || C.COLORS.other, left: c.pos2d?.[0], top: c.pos2d?.[1] }}
+      style={{ '--c': tone(C.COLORS[c.category] || C.COLORS.other), left: c.pos2d?.[0], top: c.pos2d?.[1] }}
       onMouseDown={e => onDown(e, c.id)}>
       <div className="cat">{c.category}</div>
       <div className="nm">{name}</div>
       <div className="why">{unused ? 'Not used in this setup' : c.why}</div>
-      {dep && <div className="dep" title={`Runs as the “${dep.id}” container${dep.image ? ' (' + dep.image.replace('build: ', '') + ')' : ''}`}><i />{dep.id}{dep.ports?.length ? ' · :' + dep.ports.join(' :') : ' · internal'}</div>}
-      {!!ws.length && <div className="wb" style={{ '--wc': C.SEV[ws[0].severity].color }} title={ws.map(w => w.title).join('\n')}>!{ws.length > 1 ? ws.length : ''}</div>}
+      {dep && <div className="dep" title={`Runs as the “${dep.id}” container${dep.image ? ' (' + dep.image.replace('build: ', '') + ')' : ''}`}><i />{dep.id}{dep.ports?.length ? ' :' + dep.ports.join(' :') : ', internal'}</div>}
+      {!!ws.length && <div className="wb" style={{ '--wc': tone(C.SEV[ws[0].severity].color) }} title={ws.map(w => w.title).join('\n')}>!{ws.length > 1 ? ws.length : ''}</div>}
     </div>
   );
 });
@@ -132,10 +132,10 @@ export default function Graph({ fitRef }) {
     const cs = C.board().cards.filter(c => c.pos2d); if (!cs.length || !graphRef.current) return;
     const xs = cs.map(c => c.pos2d[0]), ys = cs.map(c => c.pos2d[1]);
     const x0 = Math.min(...xs) - 40, x1 = Math.max(...xs) + CW + 40, y0 = Math.min(...ys) - 40, y1 = Math.max(...ys) + CH + 60;
-    const r = graphRef.current.getBoundingClientRect(), left = innerWidth < 1250 ? 330 : 360, right = innerWidth < 1250 ? innerWidth * 0.45 + 20 : 440;
-    const aw = r.width - left - right, ah = r.height - 240, v = view.current;
-    v.s = Math.max(0.3, Math.min(1.3, Math.min(aw / (x1 - x0), ah / (y1 - y0))));
-    v.x = left + (aw - (x1 - x0) * v.s) / 2 - x0 * v.s; v.y = 10 + (ah - (y1 - y0) * v.s) / 2 - y0 * v.s;
+    const r = graphRef.current.getBoundingClientRect(), left = 30, top = 70, right = C.state.chatOpen && innerWidth > 900 ? 430 : 30;
+    const aw = r.width - left - right, ah = r.height - top - 80, v = view.current;
+    v.s = Math.max(0.3, Math.min(1.15, Math.min(aw / (x1 - x0), ah / (y1 - y0))));
+    v.x = left + (aw - (x1 - x0) * v.s) / 2 - x0 * v.s; v.y = top + (ah - (y1 - y0) * v.s) / 2 - y0 * v.s;
     applyView(); saveView();
   }, []);
   useEffect(() => { fitRef.current = fit; }, [fit, fitRef]);
@@ -175,6 +175,18 @@ export default function Graph({ fitRef }) {
   // ---------- связи ----------
   const byId = useMemo(() => new Map(b.cards.map(c => [c.id, c])), [b.cards]);
   const hl = trace ? new Set(trace.path.slice(0, -1).map((id, i) => [id, trace.path[i + 1]].sort().join('>'))) : null;
+  // A label may use only the free space between the cards: a card covers what is under it. The full text is in the details of the card.
+  const fitLabel = (t, x, y) => {
+    let room = 400;
+    for (const c of b.cards) {
+      if (!c.pos2d) continue;
+      const [cx, cy] = c.pos2d; if (y < cy - 4 || y - 12 > cy + CH + 40) continue;
+      if (x > cx && x < cx + CW) return '';
+      room = Math.min(room, 2 * (x < cx ? cx - x : x - cx - CW) - 6);
+    }
+    const n = Math.floor(room / 5.9);
+    return t.length <= n ? t : n < 5 ? '' : t.slice(0, n - 1).trimEnd() + '…';
+  };
   const links = b.links.map((l, i) => {
     const [x1, y1] = centerOf(byId.get(l.from)), [x2, y2] = centerOf(byId.get(l.to));
     const [ex, ey] = edgePoint(x2, y2, x1, y1), [sx, sy] = edgePoint(x1, y1, x2, y2);
@@ -182,10 +194,11 @@ export default function Graph({ fitRef }) {
     const cx = mx - dy / len * 24, cy = my + dx / len * 24;
     const col = C.LINK_COLORS[l.kind] || '#8b949e', kind = C.LINK_COLORS[l.kind] ? l.kind : 'file';
     const st = hl ? (hl.has([l.from, l.to].sort().join('>')) ? 'on' : 'dim') : '';
+    const lx = (sx + 2 * cx + ex) / 4, ly = (sy + 2 * cy + ey) / 4 - 4;
     return (
       <g key={i}>
         <path className={'lnk ' + st} d={`M${sx},${sy} Q${cx},${cy} ${ex},${ey}`} stroke={col} markerEnd={`url(#ar-${kind})`} />
-        <text className={'lbl ' + (st === 'dim' ? 'dim' : '')} x={(sx + 2 * cx + ex) / 4} y={(sy + 2 * cy + ey) / 4 - 4} fill={col} textAnchor="middle">{l.label || l.kind}</text>
+        <text className={'lbl ' + (st === 'dim' ? 'dim' : '')} x={lx} y={ly} fill={col} textAnchor="middle">{fitLabel(l.label || l.kind, lx, ly)}</text>
       </g>
     );
   });
@@ -199,7 +212,7 @@ export default function Graph({ fitRef }) {
     const spawn = (path, o = {}) => {
       path = (path || []).filter(id => C.cardById(id));
       if (path.length < 2) return null;
-      const p = { path, hop: 0, t: 0, dur: o.dur || 450, fail: o.fail ?? -1, color: o.color || '#3fb950', r: o.r || 5, trace: !!o.trace, lat: o.lat || 0 };
+      const p = { path, hop: 0, t: 0, dur: o.dur || 450, fail: o.fail ?? -1, color: o.color || 'var(--ok)', r: o.r || 5, trace: !!o.trace, lat: o.lat || 0 };
       S.packets.push(p); return p;
     };
     S.spawn = spawn;
@@ -217,7 +230,7 @@ export default function Graph({ fitRef }) {
           S.acc--;
           const path = C.randomPath(); if (!path) break;
           const fails = Math.random() < m.err, slow = Math.min(4, m.lat / m.s.baseLatencyMs);
-          spawn(path, { color: fails ? '#ff4d4f' : m.u > 0.7 ? '#e3b341' : '#3fb950', dur: 360 * slow, fail: fails ? Math.max(1, Math.floor(path.length / 2)) : -1, lat: m.lat * (0.6 + Math.random() * 0.8) });
+          spawn(path, { color: fails ? 'var(--bad)' : m.u > 0.7 ? 'var(--warn)' : 'var(--ok)', dur: 360 * slow, fail: fails ? Math.max(1, Math.floor(path.length / 2)) : -1, lat: m.lat * (0.6 + Math.random() * 0.8) });
         }
       }
       const newHot = !!(C.sim.running && m && m.u > 1);
@@ -256,7 +269,7 @@ export default function Graph({ fitRef }) {
   // запуск трассировки эндпоинта (по событию из панели «Карта запросов»)
   useEffect(() => C.on('traceEndpoint', i => {
     const e = C.board().endpoints[i]; if (!e) return;
-    const p = sim.current.spawn?.(e.flow, { color: '#ffffff', r: 8, dur: 1100, trace: true });
+    const p = sim.current.spawn?.(e.flow, { color: 'var(--text)', r: 8, dur: 1100, trace: true });
     if (p) setTrace({ i, path: p.path, e, hop: 0 });
   }), [setTrace]);
 
@@ -289,12 +302,12 @@ function TraceBar({ trace }) {
   const { e, path, hop } = trace, done = hop >= path.length - 1;
   return (
     <div id="trace" className="on">
-      <b style={{ color: C.METHOD_COLORS[e.method] || '#fff' }}>{e.method}</b> <code>{e.path}</code> {e.auth ? '· auth' : ''} — {e.desc}<br />
+      <b style={{ color: tone(C.METHOD_COLORS[e.method]) }}>{e.method}</b> <code>{e.path}</code> {e.auth ? '· auth' : ''} — {e.desc}<br />
       {path.map((id, k) => (
-        <span key={k}>{k > 0 && ' → '}<span style={{ opacity: k <= hop ? 1 : 0.4, fontWeight: k === hop ? 700 : 400, color: k === hop ? '#58a6ff' : undefined }}>{C.cardName(id)}</span></span>
+        <span key={k}>{k > 0 && ' → '}<span style={{ opacity: k <= hop ? 1 : 0.4, fontWeight: k === hop ? 700 : 400, color: k === hop ? 'var(--acc)' : undefined }}>{C.cardName(id)}</span></span>
       ))}
       <br />
-      {done ? <span style={{ color: '#3fb950' }}>response returned to the client in {path.length - 1} steps</span>
+      {done ? <span style={{ color: 'var(--ok)' }}>response returned to the client in {path.length - 1} steps</span>
         : <span className="muted">{C.cardName(path[hop])} → {C.cardName(path[hop + 1])}: {C.linkLabel(path[hop], path[hop + 1])}</span>}
     </div>
   );

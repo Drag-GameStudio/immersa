@@ -77,9 +77,9 @@ export function LoadPanel() {
     if (auth.trim()) headers.Authorization = /^(bearer|basic) /i.test(auth.trim()) ? auth.trim() : 'Bearer ' + auth.trim();
     const targets = reqs.filter(q => q.path.trim()).map(q => ({ method: q.method, path: q.path.trim(), body: q.method === 'GET' ? undefined : q.body || undefined }));
     C.loadStart({ targets, headers, users: num(cfg.users, 10), duration: num(cfg.duration, 20), ramp: num(cfg.ramp), rps: num(cfg.rps), timeout: num(cfg.timeout, 10), stopErr: num(cfg.stopErr) })
-      .then(setR).catch(e => toast('Load test', e.message, '#ff7b72')).finally(() => setBusy(false));
+      .then(setR).catch(e => toast('Load test', e.message, 'var(--bad)')).finally(() => setBusy(false));
   };
-  const stop = () => { setBusy(true); C.loadStop().then(setR).catch(e => toast('Error', e.message, '#ff7b72')).finally(() => setBusy(false)); };
+  const stop = () => { setBusy(true); C.loadStop().then(setR).catch(e => toast('Error', e.message, 'var(--bad)')).finally(() => setBusy(false)); };
 
   const series = r?.series || [];
   const codes = Object.entries(r?.status || {}).sort((a, b) => b[1] - a[1]);
@@ -149,8 +149,8 @@ export function LoadPanel() {
           </div>
           {series.length > 1 && (
             <div className="lt-charts">
-              <Chart title="Speed" series={series} lines={[{ k: 'rps', c: 'var(--acc, #0a84ff)', name: 'req/s' }]} bars={{ k: 'err', c: 'var(--bad, #ff453a)', name: 'errors' }} unit=" /s" />
-              <Chart title="Response time" series={series} lines={[{ k: 'avg', c: 'var(--ok, #30d158)', name: 'avg' }, { k: 'p95', c: 'var(--warn, #ff9f0a)', name: 'p95' }]} unit=" ms" />
+              <Chart title="Speed" series={series} lines={[{ k: 'rps', c: 'var(--acc)', name: 'req/s' }]} bars={{ k: 'err', c: 'var(--bad)', name: 'errors' }} unit=" /s" />
+              <Chart title="Response time" series={series} lines={[{ k: 'avg', c: 'var(--ok)', name: 'avg' }, { k: 'p95', c: 'var(--warn)', name: 'p95' }]} unit=" ms" />
             </div>
           )}
           <div className="lt-cols">

@@ -50,7 +50,7 @@ function InstallerDialog({ info, onClose }) {
         ? <><p className="muted">Version {res.version} is in place. Close Immersa and open it again to finish: this update also changes the starter.</p><div className="row" style={{ justifyContent: 'flex-end' }}><button className="primary-btn" onClick={onClose}>OK</button></div></>
         : <><p className="muted">Version {res?.version} is in place. Restart to use it: it takes a few seconds and this page reloads by itself.</p><div className="row" style={{ justifyContent: 'flex-end' }}><button className="ghost-btn" onClick={onClose}>Later</button><button className="primary-btn" onClick={restart}>Restart now</button></div></>)}
       {st === 'restarting' && <p className="muted"><i className="lt-spin" /> Restarting…</p>}
-      {st === 'error' && <><p style={{ color: '#ff7b72' }}>{err}</p><div className="row" style={{ justifyContent: 'flex-end' }}><a className="ghost-btn" href={info.url} target="_blank" rel="noreferrer">Open the release page</a><button className="ghost-btn" onClick={onClose}>Close</button></div></>}
+      {st === 'error' && <><p style={{ color: 'var(--bad)' }}>{err}</p><div className="row" style={{ justifyContent: 'flex-end' }}><a className="ghost-btn" href={info.url} target="_blank" rel="noreferrer">Open the release page</a><button className="ghost-btn" onClick={onClose}>Close</button></div></>}
     </div>
   );
 }
@@ -95,7 +95,7 @@ function UpdateDialog({ info, onClose }) {
       {st === 'working' && <p className="muted"><i className="lt-spin" /> Updating…</p>}
       {st === 'done' && res && <>
         <p className="muted">{res.from} → {res.to} · {res.files} file{res.files === 1 ? '' : 's'} changed.</p>
-        {res.pip && res.pip !== true && <p className="muted small" style={{ color: '#ff9f0a' }}>The Python packages could not be updated automatically. Run install.bat once. ({String(res.pip).slice(0, 160)})</p>}
+        {res.pip && res.pip !== true && <p className="muted small" style={{ color: 'var(--orange)' }}>The Python packages could not be updated automatically. Run install.bat once. ({String(res.pip).slice(0, 160)})</p>}
         {res.backup && <p className="muted small">Your previous state is saved as the branch “{res.backup}”.</p>}
         {res.fullRestart
           ? <><p className="muted">This update changes the starter. Close the Immersa window and run <b>start.bat</b> to finish.</p><div className="row" style={{ justifyContent: 'flex-end' }}><button className="primary-btn" onClick={onClose}>OK</button></div></>
@@ -103,7 +103,7 @@ function UpdateDialog({ info, onClose }) {
       </>}
       {st === 'restarting' && <p className="muted"><i className="lt-spin" /> Restarting…</p>}
       {st === 'error' && <>
-        <p className="muted" style={{ color: '#ff7b72' }}>{err}</p>
+        <p className="muted" style={{ color: 'var(--bad)' }}>{err}</p>
         <div className="row" style={{ justifyContent: 'flex-end' }}><button className="primary-btn" onClick={onClose}>Close</button></div>
       </>}
     </div>
@@ -152,9 +152,9 @@ function Shell() {
   useEffect(() => {
     const offs = [
       C.on('needPin', () => { window.__splash?.(); setModal(<PinModal onDone={() => { closeModal(); boot(); }} />); }),
-      C.on('error', e => toast('Error', e.message, '#ff7b72')),
+      C.on('error', e => toast('Error', e.message, 'var(--bad)')),
       C.on('askKey', ({ name, why }) => setModal(<AppSettings tab="keys" focus={name} why={why} onRoot={() => setModal(<Settings />)} />)),
-      C.on('alert', a => toast(a.level === 'ok' ? 'Back to normal' : 'Server alert', a.text, a.level === 'ok' ? '#3fb950' : '#ff9f0a')),
+      C.on('alert', a => toast(a.level === 'ok' ? 'Back to normal' : 'Server alert', a.text, a.level === 'ok' ? 'var(--ok)' : 'var(--orange)')),
       // window version (no console): show the headset address once on the very first start
       C.on('info', i => { try { if (window.pywebview && i.rootChosen && i.pin && !localStorage.getItem('immersa-hs-shown')) { localStorage.setItem('immersa-hs-shown', '1'); setTimeout(() => setModal(<HeadsetModal />), 900); } } catch { /* storage blocked */ } }),
       C.on('info', i => { if (!i.rootChosen && i.pin && !sessionStorage.getItem('vrsb-asked-root')) { sessionStorage.setItem('vrsb-asked-root', '1'); setTimeout(() => setModal(<Settings first />), 600); } }),
@@ -163,12 +163,12 @@ function Shell() {
         if (switched) { setSelectedId(null); setTrace(null); if (p.board.cards.length) setTimeout(() => fitRef.current(), 60); }
         if (p.missing && !sessionStorage.getItem('vrsb-miss-' + p.id)) {
           sessionStorage.setItem('vrsb-miss-' + p.id, '1');
-          toast('Project folder not found', `${p.workDirAbs}\nIf you moved it, pick its new location in Settings.`, '#ff7b72', () => setModal(<Settings />));
+          toast('Project folder not found', `${p.workDirAbs}\nIf you moved it, pick its new location in Settings.`, 'var(--bad)', () => setModal(<Settings />));
         }
       }),
     ];
     const boot = () => C.start().then(() => { setBooted(true); requestAnimationFrame(() => window.__splash?.('#brand .brand-logo')); })
-      .catch(e => { window.__splash?.(); if (e.message !== 'PIN required') toast('Server unavailable', e.message, '#ff7b72'); });
+      .catch(e => { window.__splash?.(); if (e.message !== 'PIN required') toast('Server unavailable', e.message, 'var(--bad)'); });
     boot();
     return () => offs.forEach(f => f());
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -179,9 +179,8 @@ function Shell() {
   return (
     <div className="pc" data-world={w}>
       <TopBar />
-      <div className="hexbg" />
       {w === 'hub' && <WorldStage world="hub" className="full">{booted && <HubView openRootSettings={() => setModal(<Settings />)} />}</WorldStage>}
-      {w === 'arch' && <WorldStage world="arch" className="full"><div className="world-cap"><span className="wstep">1</span><b>Architecture</b><span>What the system is made of · click a card for details · ask Claude in the chat to change anything</span><RebuildArch /></div><Graph fitRef={fitRef} />{booted && <ArchInspector fit={() => fitRef.current()} />}</WorldStage>}
+      {w === 'arch' && <WorldStage world="arch" className="full"><div className="world-cap"><b>Architecture</b><span>Click a card for details. To change anything, ask Claude in the chat.</span><RebuildArch /></div><Graph fitRef={fitRef} />{booted && <ArchInspector fit={() => fitRef.current()} />}</WorldStage>}
       {View && <WorldStage world={w} className="full">{booted && <View />}</WorldStage>}
       {booted && w !== 'hub' && state.project && <><ChatPanel dock /><ChatFab /></>}
     </div>
@@ -196,9 +195,9 @@ function RebuildArch() {
   if (!st.project || !(st.project.codeFiles || C.isCompiled())) return null;
   const go = () => {
     if (!confirm('Rebuild the architecture?\n\nEverything is read again and Claude describes it anew. The current cards, their positions and descriptions will be replaced.')) return;
-    C.runTask(C.isCompiled() ? 'compiled' : 'analyze').catch(e => toast('Error', e.message, '#ff7b72'));
+    C.runTask(C.isCompiled() ? 'compiled' : 'analyze').catch(e => toast('Error', e.message, 'var(--bad)'));
   };
-  return <button className="ghost-btn rb-arch" disabled={!!st.busy} onClick={go} title="Read the code again and rebuild the architecture">↻ Rebuild architecture</button>;
+  return <button className="ghost-btn rb-arch" disabled={!!st.busy} onClick={go} title="Read the code again and rebuild the architecture">Rebuild</button>;
 }
 
 function ArchInspector({ fit }) {
@@ -211,10 +210,10 @@ function ArchInspector({ fit }) {
   return (
     <>
       <div className="arch-pills">
-        <button className="pill" onClick={fit} title="Fit the whole map">⤢</button>
-        {b.cards.length > 1 && <button className="pill" onClick={() => C.emit('arrange')} title="Arrange the cards neatly by their links — fewer crossing arrows">▦ Arrange</button>}
-        {!!b.warnings.length && <button className={'pill warn' + (tab === 'risks' ? ' on' : '')} onClick={() => setTab(t => t === 'risks' ? null : 'risks')}><Ico n="alert" size={13} /> Risks · {b.warnings.length}</button>}
-        {!!b.endpoints.length && <button className={'pill' + (tab === 'api' ? ' on' : '')} onClick={() => setTab(t => t === 'api' ? null : 'api')}>Requests · {b.endpoints.length}</button>}
+        <button className="pill" onClick={fit} title="Fit the whole map">Fit</button>
+        {b.cards.length > 1 && <button className="pill" onClick={() => C.emit('arrange')} title="Arrange the cards neatly by their links — fewer crossing arrows">Arrange</button>}
+        {!!b.warnings.length && <button className={'pill warn' + (tab === 'risks' ? ' on' : '')} onClick={() => setTab(t => t === 'risks' ? null : 'risks')}><Ico n="alert" size={13} /> Risks {b.warnings.length}</button>}
+        {!!b.endpoints.length && <button className={'pill' + (tab === 'api' ? ' on' : '')} onClick={() => setTab(t => t === 'api' ? null : 'api')}>Requests {b.endpoints.length}</button>}
       </div>
       <div className={'inspector' + (open ? ' open' : '')}>
         <div className="sh-head">
@@ -263,13 +262,13 @@ function HeadsetModal() {
       <p className="muted" style={{ marginTop: 0 }}>Put the headset on the same Wi-Fi as this PC, open its browser and type the address below (HTTPS, port {sport}). The browser warns about the certificate once: choose “Advanced” → “Continue”. Then enter the PIN.</p>
       {urls.length ? urls.map(u => (
         <div key={u} className="row" style={{ alignItems: 'center', gap: 8, margin: '8px 0' }}>
-          <code className="hs-url" style={{ flex: 1, fontSize: 18, padding: '9px 12px', background: '#0a0e14', borderRadius: 10 }}>{u}</code>
+          <code className="hs-url" style={{ flex: 1, fontSize: 18, padding: '9px 12px', background: 'var(--sunk)', borderRadius: 10 }}>{u}</code>
           <button onClick={e => copy(u, e)}>Copy</button>
         </div>
       )) : <p className="muted">No network address found. Connect this PC to Wi-Fi or a cable and open this window again.</p>}
-      <div style={{ margin: '14px 0 4px', color: 'var(--mut, #8b949e)', fontSize: 13 }}>PIN</div>
+      <div style={{ margin: '14px 0 4px', color: 'var(--mut)', fontSize: 13 }}>PIN</div>
       <div className="row" style={{ alignItems: 'center', gap: 8 }}>
-        <code style={{ flex: 1, fontSize: 30, letterSpacing: 8, textAlign: 'center', padding: '8px 12px', background: '#0a0e14', borderRadius: 10 }}>{info?.pin || '——'}</code>
+        <code style={{ flex: 1, fontSize: 30, letterSpacing: 8, textAlign: 'center', padding: '8px 12px', background: 'var(--sunk)', borderRadius: 10 }}>{info?.pin || '——'}</code>
         {info?.pin && <button onClick={e => copy(info.pin, e)}>Copy</button>}
       </div>
       <p className="muted" style={{ fontSize: 13, marginBottom: 6 }}>
@@ -297,7 +296,7 @@ function TopBar() {
       await C.sendChat({ audio: b64 });
     } catch (e) {
       if (/gemini|settings → keys/i.test(e.message)) { const k = (state.keys || []).find(x => x.feature === 'voice'); if (k) { C.askKey(k.name, 'Voice input needs this key. Paste it once — it works right away, no restart.'); return; } }
-      toast('Microphone', e.message, '#ff7b72');
+      toast('Microphone', e.message, 'var(--bad)');
     }
     finally { setStt(false); }
   };
@@ -308,13 +307,12 @@ function TopBar() {
   return (
     <div id="top">
       <span id="brand" onClick={() => C.setWorld('hub')} title="Home"><img className="brand-logo" src="/logo.svg" alt="" />Immersa</span>
-      <Version />
-      <div id="grow" />
+      {state.project && <button className="proj-pill" onClick={() => C.setWorld('hub')} title="Switch project">{state.project.title}</button>}
       <WorldNav />
       <div id="grow" />
+      <Version />
       {state.busy && <StopBtn />}
       {state.project && state.world !== 'hub' && <KindChip />}
-      {state.project && state.world !== 'hub' && <button className="proj-pill" onClick={() => C.setWorld('hub')} title="Switch project">{state.project.title}</button>}
       {state.project && <button className={'roundbtn' + (C.recording() ? ' rec' : '')} title="Talk to Claude" onClick={mic}>{stt ? <i className="lt-spin" /> : <Mic />}</button>}
       <ThemeBtn />
       <a href="https://drag-gamestudio.github.io/immersa/" target="_blank" rel="noreferrer" title="Immersa website on GitHub" style={{ display: 'inline-flex' }}><button className="roundbtn" tabIndex={-1} aria-label="Immersa website"><Ico n="globe" size={16} /></button></a>
@@ -336,7 +334,7 @@ function PinModal({ onDone }) {
       <p className="muted">The PIN is in Immersa on your PC: the headset button (top right), or in the server console.</p>
       <input autoFocus inputMode="numeric" maxLength={6} value={pin} onChange={e => setPin(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') go(); }}
         style={{ width: '100%', fontSize: 22, letterSpacing: 6, textAlign: 'center' }} />
-      <p style={{ color: '#ff7b72' }}>{err}</p>
+      <p style={{ color: 'var(--bad)' }}>{err}</p>
       <button className="pri" style={{ width: '100%' }} onClick={go}>Sign in</button>
     </>
   );
@@ -354,7 +352,7 @@ function Settings({ first }) {
   const join = (a, n) => a.replace(/[\\/]$/, '') + (a.includes('\\') ? '\\' : '/') + n;
   const go = async dir => {
     try { const r = await C.listDirs(dir); setCur(r.path); setList(r); setPending(false); }
-    catch { try { setList(await C.listDirs()); setPending(true); } catch (e) { toast('Folders', e.message, '#ff7b72'); } }
+    catch { try { setList(await C.listDirs()); setPending(true); } catch (e) { toast('Folders', e.message, 'var(--bad)'); } }
   };
   useEffect(() => { go(cur); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const ok = async () => {
@@ -363,10 +361,10 @@ function Settings({ first }) {
       const r = await C.saveSettings(cur, move);
       closeModal();
       state.info = await C.api('/api/info'); C.emit('info', state.info);
-      toast('Projects folder', r.projectsRoot + (r.moved.length ? `\nLinked/moved: ${r.moved.join(', ')}` : ''), '#3fb950');
-      if (r.failed.length) toast('Could not move', r.failed.join('\n') + '\nClose apps that hold these folders (VS Code, Docker) and try again.', '#ff7b72');
+      toast('Projects folder', r.projectsRoot + (r.moved.length ? `\nLinked/moved: ${r.moved.join(', ')}` : ''), 'var(--ok)');
+      if (r.failed.length) toast('Could not move', r.failed.join('\n') + '\nClose apps that hold these folders (VS Code, Docker) and try again.', 'var(--bad)');
       C.reloadProject();
-    } catch (e) { setBusy(false); toast('Projects folder', e.message, '#ff7b72'); }
+    } catch (e) { setBusy(false); toast('Projects folder', e.message, 'var(--bad)'); }
   };
   return (
     <>

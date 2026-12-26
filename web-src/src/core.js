@@ -390,7 +390,6 @@ export const secretsBulk = (text, pid = state.project.id) => api(`/api/p/${pid}/
 export const secretDelete = (name, pid = state.project.id) => api(`/api/p/${pid}/secrets/${encodeURIComponent(name)}`, undefined, 'DELETE');
 export const secretGenerate = (name, pid = state.project.id) => api(`/api/p/${pid}/secrets/${encodeURIComponent(name)}/generate`, {});
 export const secretReveal = (name, pid = state.project.id) => api(`/api/p/${pid}/secrets/${encodeURIComponent(name)}/reveal`);
-export const archVerify = (pid = state.project.id) => api(`/api/p/${pid}/deploy-arch/verify`, {});
 export const loadStart = (body, pid = state.project.id) => api(`/api/p/${pid}/loadtest`, body);
 export const loadStatus = (pid = state.project.id) => api(`/api/p/${pid}/loadtest`);
 export const loadStop = (pid = state.project.id) => api(`/api/p/${pid}/loadtest/stop`, {});

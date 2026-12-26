@@ -7,7 +7,7 @@ import { Loader, useUi } from './ui.jsx';
 
 const pct = (a, b) => (b ? Math.min(100, Math.round((a / b) * 100)) : 0);
 const gb = mb => (mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.round(mb) + ' MB');
-const err = toast => e => toast('Error', e.message, '#ff7b72');
+const err = toast => e => toast('Error', e.message, 'var(--bad)');
 
 function Bar({ label, used, total }) {
   const p = pct(used, total);
@@ -38,7 +38,7 @@ export function HostLive({ h }) {
       <div className="row" style={{ alignItems: 'center' }}>
         <b className="small">Right now</b>
         {h.active ? <span className="chip">active · Deploy goes here</span>
-          : <button className="mini" onClick={() => C.hostActivate(h.id).then(() => toast('Server', `${h.name} is now the target of Deploy`, '#3fb950')).catch(err(toast))}>Make active</button>}
+          : <button className="mini" onClick={() => C.hostActivate(h.id).then(() => toast('Server', `${h.name} is now the target of Deploy`, 'var(--ok)')).catch(err(toast))}>Make active</button>}
         <span style={{ flex: 1 }} />
         <button className="mini" disabled={busy} onClick={load}>{busy ? <><i className="lt-spin" />{' Reading…'}</> : 'Refresh'}</button>
         <button className="primary-btn" onClick={() => { try { localStorage.setItem('vrsb-opt-server', h.id); } catch { /* ok */ } C.setWorld('optimize'); }}>Optimize</button>
@@ -80,7 +80,7 @@ function Job({ sid, onDone }) {
       <div className="row" style={{ alignItems: 'center' }}>
         <h3 style={{ margin: 0 }}>{j.status === 'running' ? <><i className="lt-spin" />{' Optimizing…'}</> : j.status === 'done' ? 'Finished' : 'Stopped with an error'}</h3>
         <span style={{ flex: 1 }} />
-        {j.status === 'running' && <button className="mini danger" onClick={() => C.optStop(sid).then(() => toast('Optimize', 'Stopping after the current step…', '#ff9f0a')).catch(err(toast))}>Stop</button>}
+        {j.status === 'running' && <button className="mini danger" onClick={() => C.optStop(sid).then(() => toast('Optimize', 'Stopping after the current step…', 'var(--orange)')).catch(err(toast))}>Stop</button>}
       </div>
       {j.error && <div className="hs-err small">{j.error}</div>}
       {j.steps.map(s => (
@@ -117,7 +117,7 @@ function Wizard({ h, onRefresh }) {
   const start = async () => {
     setWait(true);
     try { await C.optApply(h.id, { variants: chosen.map(v => v.id), projects: touched }); setStarted(true); }
-    catch (x) { toast('Optimize', x.message, '#ff7b72'); } finally { setWait(false); }
+    catch (x) { toast('Optimize', x.message, 'var(--bad)'); } finally { setWait(false); }
   };
   const apps = d.apps.length;
 
@@ -129,7 +129,7 @@ function Wizard({ h, onRefresh }) {
         <div className="muted small">{apps} app{apps === 1 ? '' : 's'} from Immersa on this server{d.other.length ? ` · ${d.other.length} other container${d.other.length === 1 ? '' : 's'} (not touched)` : ''}.</div>
       </div>
       {!h.active && <div className="op-note warn small">This server is not the active one yet. Optimizing changes how apps are deployed to it, so make it active first.
-        <button className="mini" onClick={() => C.hostActivate(h.id).then(() => { toast('Server', 'Now active', '#3fb950'); onRefresh && onRefresh(); }).catch(err(toast))}>Make active</button></div>}
+        <button className="mini" onClick={() => C.hostActivate(h.id).then(() => { toast('Server', 'Now active', 'var(--ok)'); onRefresh && onRefresh(); }).catch(err(toast))}>Make active</button></div>}
 
       <h3>What to share</h3>
       {d.variants.map(v => (
@@ -179,7 +179,7 @@ export function OptimizeView() {
   return (
     <div className="wview dv">
       <div className="wv-head">
-        <h2><span className="wstep"><Ico n="bolt" size={15} /></span>Optimize a server</h2>
+        <h2>Optimize a server</h2>
         <span className="muted">One database and one cache for all your apps instead of a copy in each</span>
         <span style={{ flex: 1 }} />
         <button className="mini" onClick={() => C.setWorld('servers')}>← Servers</button>

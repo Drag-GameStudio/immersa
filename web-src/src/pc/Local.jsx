@@ -21,9 +21,9 @@ export function LocalCard({ goTests }) {
   const port = dk.port, url = port ? `http://localhost:${port}` : '';
   const pub = (p.meta?.deploy?.cloud?.urls || []).find(u => u.url)?.url;
   const first = !dk.ok;
-  const start = () => { C.runLocal().then(() => { C.setChatOpen(true); toast('This PC', first ? 'Claude writes the Docker files and starts the app here.' : 'Building and starting the app on this PC…', '#3fb950'); }).catch(e => toast('This PC', e.message, '#ff7b72')); };
-  const stop = () => { setWorking('stop'); C.hostingDown().then(() => { toast('This PC', 'The app is stopped. Its data stays.', '#8b949e'); return poll(); }).catch(e => toast('This PC', e.message, '#ff7b72')).finally(() => setWorking('')); };
-  const tests = () => C.runTest('local').then(() => { C.setChatOpen(true); toast('Tests', 'Running the saved tests on this PC…', '#3fb950'); }).catch(e => toast('Tests', e.message, '#ff7b72'));
+  const start = () => { C.runLocal().then(() => { C.setChatOpen(true); toast('This PC', first ? 'Claude writes the Docker files and starts the app here.' : 'Building and starting the app on this PC…', 'var(--ok)'); }).catch(e => toast('This PC', e.message, 'var(--bad)')); };
+  const stop = () => { setWorking('stop'); C.hostingDown().then(() => { toast('This PC', 'The app is stopped. Its data stays.', 'var(--mut)'); return poll(); }).catch(e => toast('This PC', e.message, 'var(--bad)')).finally(() => setWorking('')); };
+  const tests = () => C.runTest('local').then(() => { C.setChatOpen(true); toast('Tests', 'Running the saved tests on this PC…', 'var(--ok)'); }).catch(e => toast('Tests', e.message, 'var(--bad)'));
   return (
     <div className="sv-card hs-deploy local-card">
       <div className="sv-top">

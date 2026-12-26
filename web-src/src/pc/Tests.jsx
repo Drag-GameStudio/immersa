@@ -26,7 +26,7 @@ function Opt({ on, set, title, hint }) {
 
 const PLACES = [['local', 'This PC (Docker)', 'runs before every deploy'], ['public', 'Server (public site)', 'runs with the button, and after a deploy']];
 const rowOf = (run, name) => (run?.rows || []).find(r => r.name === name) || null;
-const col = r => (!r || r.skipped ? '#8b949e' : r.ok ? '#3fb950' : r.ignored ? '#d29922' : '#ff7b72');
+const col = r => (!r || r.skipped ? 'var(--mut)' : r.ok ? 'var(--ok)' : r.ignored ? 'var(--warn)' : 'var(--bad)');
 const Mark = ({ r }) => <b style={{ width: 92, textAlign: 'center', color: col(r) }} title={r?.skipped ? 'skipped' : r ? (r.ok ? 'passed' : r.ignored ? 'failed, but ignored by you' : 'failed') : 'not run yet'}>{!r ? '·' : r.skipped ? '–' : r.ok ? '✓' : r.ignored ? '~' : '✗'}</b>;
 const cleanupNote = (a, b) => {
   const c = [a, b].filter(Boolean).map(r => r.cleanup);
@@ -37,7 +37,7 @@ const cleanupNote = (a, b) => {
 function FixBar({ names, toast }) {
   const [wait, setWait] = useState(false);
   if (!names?.length) return null;
-  const go = f => { setWait(true); f().catch(e => toast('Tests', e.message, '#ff7b72')).finally(() => setWait(false)); };
+  const go = f => { setWait(true); f().catch(e => toast('Tests', e.message, 'var(--bad)')).finally(() => setWait(false)); };
   return (
     <div className="row" style={{ marginTop: 8, gap: 8, flexWrap: 'wrap' }}>
       <button className="primary-btn" disabled={wait || !!state.busy} onClick={() => go(() => C.fixTests(names))}
@@ -66,9 +66,9 @@ function PlaceCard({ mode, title, sub, run, live, toast, onShow }) {
             <span className="muted small">{okN} of {ran.length} passed{nIgn ? ` · ${nIgn} ignored` : ''}{rows.some(r => r.skipped) ? ` · ${rows.filter(r => r.skipped).length} skipped` : ''} · {ago(run.at)}</span>
           </div>
           {run.history?.length > 1 && <div style={{ display: 'flex', gap: 2, marginTop: 6 }} title="Last runs, oldest first">
-            {run.history.map((h, i) => <i key={i} style={{ width: 10, height: 10, borderRadius: 2, background: h.ok ? '#3fb950' : '#ff7b72', opacity: 0.35 + 0.65 * ((i + 1) / run.history.length) }} title={`${h.passed}/${h.ran} · ${ago(h.at)}`} />)}
+            {run.history.map((h, i) => <i key={i} style={{ width: 10, height: 10, borderRadius: 2, background: h.ok ? 'var(--ok)' : 'var(--bad)', opacity: 0.35 + 0.65 * ((i + 1) / run.history.length) }} title={`${h.passed}/${h.ran} · ${ago(h.at)}`} />)}
           </div>}
-          {!ran.length && <div className="small" style={{ color: '#ff7b72', marginTop: 3 }}>Nothing was checked here.</div>}
+          {!ran.length && <div className="small" style={{ color: 'var(--bad)', marginTop: 3 }}>Nothing was checked here.</div>}
           {bad.slice(0, 3).map((r, i) => <button key={i} className="small ts-badline" title="Show it in the list below" onClick={onShow}>✗ {r.name.replace(/^[a-z]+:\s*/i, '')}: {String(r.detail).split('\n')[0].slice(0, 110)}</button>)}
           {bad.length > 3 && <button className="small ts-badline" onClick={onShow}>…and {bad.length - 3} more</button>}
           {mode === 'local' && <FixBar names={bad.map(r => r.tname || r.name)} toast={toast} />}
@@ -96,13 +96,13 @@ export function PreDeployCard({ goTests }) {
       {live ? <>
         <div className="lt-prog"><i style={{ width: live.total ? Math.min(100, (live.checks.filter(Boolean).length / live.total) * 100) + '%' : '20%' }} /></div>
         <div className="muted small">{live.phase || 'starting the project in Docker…'}</div>
-        {live.checks.filter(c => c && !c.ok).slice(0, 3).map((c, i) => <div key={i} className="small" style={{ color: '#ff7b72' }}>✗ {c.name.replace(/^scenario: /, '')}</div>)}
+        {live.checks.filter(c => c && !c.ok).slice(0, 3).map((c, i) => <div key={i} className="small" style={{ color: 'var(--bad)' }}>✗ {c.name.replace(/^scenario: /, '')}</div>)}
       </> : (
         <div className="small" style={{ marginTop: 4 }}>
-          <b style={{ color: pre.ok ? '#3fb950' : '#ff7b72' }}>{pre.ok ? '✓ passed' : '✗ failed'}</b>
+          <b style={{ color: pre.ok ? 'var(--ok)' : 'var(--bad)' }}>{pre.ok ? '✓ passed' : '✗ failed'}</b>
           <span className="muted"> · {pre.passed}/{pre.ran} tests{pre.skipped ? ` (${pre.skipped} skipped)` : ''} · {ago(pre.at)}{pre.ignored ? ` · ${pre.ignored} ignored` : ''}{pre.ok ? '' : ' · nothing was sent to the server'}</span>
           {!pre.ok && pre.failed?.length > 0 && <>
-            {pre.failed.slice(0, 3).map((n, i) => <div key={i} className="small" style={{ color: '#ff7b72', marginTop: 2 }}>✗ {String(n).replace(/^[a-z]+:\s*/i, '')}</div>)}
+            {pre.failed.slice(0, 3).map((n, i) => <div key={i} className="small" style={{ color: 'var(--bad)', marginTop: 2 }}>✗ {String(n).replace(/^[a-z]+:\s*/i, '')}</div>)}
             {pre.failed.length > 3 && <div className="muted small">…and {pre.failed.length - 3} more</div>}
             <FixBar names={pre.failed} toast={toast} />
           </>}
@@ -152,7 +152,7 @@ const status = (rl, rp) => {
   if (rs.some(r => !r.ok && r.ignored)) return 'ign';
   return 'ok';
 };
-const SCOL = { ok: '#3fb950', bad: '#ff7b72', ign: '#d29922', none: '#8b949e', na: '#8b949e' };
+const SCOL = { ok: 'var(--ok)', bad: 'var(--bad)', ign: 'var(--warn)', none: 'var(--mut)', na: 'var(--mut)' };
 const SICO = { ok: '✓', bad: '✗', ign: '~', none: '·', na: '–' };
 
 /** One sentence that says how things are. */
@@ -172,7 +172,7 @@ function Verdict({ runs, cov, count }) {
       {pct != null && (
         <div style={{ marginTop: 8 }} title={cov.uncovered?.length ? 'Not covered: ' + cov.uncovered.join(', ') : 'Every known endpoint has a test that uses it'}>
           <div className="muted small">Your tests really use {cov.covered} of {cov.total} functions of the app ({pct}%, minimum {cov.target || 80}%){cov.negative ? ` · ${cov.negative} also checked with wrong input or no rights` : ''}</div>
-          <div style={{ height: 6, background: 'var(--line, #30363d)', borderRadius: 3, marginTop: 3 }}><i style={{ display: 'block', height: 6, width: pct + '%', borderRadius: 3, background: pct >= (cov.target || 80) ? '#3fb950' : '#d29922' }} /></div>
+          <div style={{ height: 6, background: 'var(--line)', borderRadius: 3, marginTop: 3 }}><i style={{ display: 'block', height: 6, width: pct + '%', borderRadius: 3, background: pct >= (cov.target || 80) ? 'var(--ok)' : 'var(--warn)' }} /></div>
         </div>
       )}
     </div>
@@ -219,9 +219,9 @@ function Board({ suite, runs, toast, flt, setFlt }) {
   const order = [...new Set(shown.map(x => x.g))].sort((a, b) => (shown.some(x => x.g === a && x.st === 'bad') ? 0 : 1) - (shown.some(x => x.g === b && x.st === 'bad') ? 0 : 1));
   const chip = (k, label) => (
     <button key={k} className={'mini' + (flt === k ? ' on' : '')} onClick={() => setFlt(k)}
-      style={{ padding: '3px 10px', borderRadius: 12, border: '1px solid var(--line, #30363d)', background: flt === k ? 'var(--accent, #2f81f7)' : 'transparent', color: flt === k ? '#fff' : 'inherit', cursor: 'pointer' }}>{label}</button>
+      style={{ padding: '3px 10px', borderRadius: 12, border: '1px solid var(--line)', background: flt === k ? 'var(--text)' : 'transparent', color: flt === k ? 'var(--page)' : 'inherit', cursor: 'pointer' }}>{label}</button>
   );
-  const go = f => f().catch(e => toast('Tests', e.message, '#ff7b72'));
+  const go = f => f().catch(e => toast('Tests', e.message, 'var(--bad)'));
   return (
     <div id="ts-board" style={{ marginTop: 6 }}>
       <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -246,7 +246,7 @@ function Board({ suite, runs, toast, flt, setFlt }) {
               const o = open === x.i, r = x.rl || x.rp;
               const bads = [x.rl && !x.rl.ok && !x.rl.skipped && !x.rl.ignored ? ['This PC', x.rl] : null, x.rp && !x.rp.ok && !x.rp.skipped && !x.rp.ignored ? ['Server', x.rp] : null].filter(Boolean);
               return (
-                <div key={x.i} style={{ borderTop: '1px solid var(--line, #30363d)', padding: '6px 12px' }}>
+                <div key={x.i} style={{ borderTop: '1px solid var(--line)', padding: '6px 12px' }}>
                   <div className="row" style={{ cursor: r ? 'pointer' : 'default', alignItems: 'center', gap: 8 }} onClick={() => r && setOpen(o ? null : x.i)}>
                     <b style={{ width: 16, color: SCOL[x.st] }}>{SICO[x.st]}</b>
                     <span style={{ flex: 1 }}>{human(x.n)}{isAuto(x.n) && <span className="muted small"> · made by Immersa</span>}{r?.mutates && <span className="muted small"> · creates test data{cleanupNote(x.rl, x.rp)}</span>}</span>
@@ -254,7 +254,7 @@ function Board({ suite, runs, toast, flt, setFlt }) {
                   </div>
                   {x.st === 'na' && <div className="small muted" style={{ margin: '2px 0 0 24px' }}>{(x.rl || x.rp).detail}</div>}
                   {bads.map(([w, row]) => { const e = explain(row.detail); return (
-                    <div key={w} className="small" style={{ margin: '4px 0 0 24px', color: '#ff7b72' }}>{w}: {e.title}{e.hint && <div className="muted">{e.hint}</div>}</div>
+                    <div key={w} className="small" style={{ margin: '4px 0 0 24px', color: 'var(--bad)' }}>{w}: {e.title}{e.hint && <div className="muted">{e.hint}</div>}</div>
                   ); })}
                   {o && r && <div style={{ margin: '6px 0 4px 24px' }}>
                     {[['This PC', x.rl], ['Server', x.rp]].filter(([, row]) => row).map(([w, row]) => (
@@ -290,13 +290,13 @@ export function TestsPanel() {
   const busy = !!state.busy;
   const deployed = !!(dep.oracle?.ok || dep.local || dep.docker?.ok || dep.lastTest);
   const count = suite.count || 0;
-  const fail = e => toast('Tests', e.message, '#ff7b72');
+  const fail = e => toast('Tests', e.message, 'var(--bad)');
 
   const [flt, setFlt] = useState('all');
   const showBad = () => { setFlt('bad'); requestAnimationFrame(() => document.getElementById('ts-board')?.scrollIntoView({ behavior: 'smooth', block: 'start' })); };
   const run = () => C.runSuite('auto').catch(fail);
   const [sweeping, setSweeping] = useState('');
-  const sweep = target => { setSweeping(target); C.sweepTests(target).then(r => toast('Test data', r.message, r.ok ? '#3fb950' : '#ff7b72')).catch(fail).finally(() => setSweeping('')); };
+  const sweep = target => { setSweeping(target); C.sweepTests(target).then(r => toast('Test data', r.message, r.ok ? 'var(--ok)' : 'var(--bad)')).catch(fail).finally(() => setSweeping('')); };
   const write = () => {
     if (count && !window.confirm(`Claude will write the tests again and replace the ${count} saved ones. Continue?`)) return;
     C.runTask('tests').catch(fail);

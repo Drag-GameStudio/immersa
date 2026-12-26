@@ -1,0 +1,7 @@
+deploy/.env
+deploy/.release-copy/
+deploy/secrets.json
+deploy/user-secrets.json
+deploy/tunnel.log
+deploy/tunnel.pid
+*.tmp

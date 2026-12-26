@@ -22,7 +22,7 @@ function CleanDialog({ onDone }) {
   const { closeModal, toast } = useUi();
   const [plan, setPlan] = useState(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   useEffect(() => { C.serverCleanup(true).then(setPlan).catch(x => setErr(x.message)); }, []);
-  const go = () => { setBusy(true); C.serverCleanup(false).then(r => { toast('Space freed', `${plan ? gb(plan.total) : ''} of old images removed.${r.disk ? ` Disk: ${gb(r.disk.used)} of ${gb(r.disk.total)}.` : ''}`, '#3fb950'); closeModal(); onDone(); }).catch(x => { setErr(x.message); setBusy(false); }); };
+  const go = () => { setBusy(true); C.serverCleanup(false).then(r => { toast('Space freed', `${plan ? gb(plan.total) : ''} of old images removed.${r.disk ? ` Disk: ${gb(r.disk.used)} of ${gb(r.disk.total)}.` : ''}`, 'var(--ok)'); closeModal(); onDone(); }).catch(x => { setErr(x.message); setBusy(false); }); };
   return (
     <>
       <h3 style={{ marginTop: 0 }}>Free up space on the server</h3>
@@ -48,7 +48,7 @@ export function ServerStats() {
   const { setModal, toast } = useUi();
   const [al, setAl] = useState(true);
   useEffect(() => { if (C.state.project?.id) C.deploySettings().then(r => setAl(r.alerts !== false)).catch(() => {}); }, [C.state.project?.id]);
-  const toggleAl = v => { setAl(v); C.setDeploySettings({ alerts: v }).catch(x => toast('Error', x.message, '#ff7b72')); };
+  const toggleAl = v => { setAl(v); C.setDeploySettings({ alerts: v }).catch(x => toast('Error', x.message, 'var(--bad)')); };
   const [s, setS] = useState(null), [e, setE] = useState(''), [busy, setBusy] = useState(false);
   const none = useRef(false); // no server selected yet — nothing to poll
   const load = () => { setBusy(true); C.serverStats().then(d => { none.current = false; setS(d); setE(''); }).catch(x => { none.current = /No server is selected/i.test(x.message); setE(x.message); }).finally(() => setBusy(false)); };
@@ -116,15 +116,14 @@ function layout(data) {
       cols.get(k).sort((a, b) => bc(a) - bc(b) || idx.get(a) - idx.get(b)).forEach((id, i) => idx.set(id, i));
     }
   }
-  const rows = Math.max(...[...cols.values()].map(c => c.length), data.notDeployed?.length || 0, 1);
+  const rows = Math.max(...[...cols.values()].map(c => c.length), 1);
   const pos = {};
   keys.forEach((k, ci) => cols.get(k).forEach((id, ri) => {
     const n = cols.get(k).length;
     pos[id] = { x: ci * (NW + GX), y: ((rows - n) / 2 + ri) * (NH + GY) };
   }));
-  const planned = (data.notDeployed || []).map((c, i) => ({ ...c, x: keys.length * (NW + GX), y: i * (NH + GY) }));
-  const w = (keys.length + (planned.length ? 1 : 0)) * (NW + GX) - GX, h = rows * (NH + GY) - GY;
-  return { pos, planned, w, h };
+  const w = keys.length * (NW + GX) - GX, h = rows * (NH + GY) - GY;
+  return { pos, w, h };
 }
 const hostPorts = n => (n.live?.published?.length ? n.live.published.map(x => String(x).split('→')[0]) : (n.ports || []).map(String));
 const STATE_CLS = n => {
@@ -153,7 +152,7 @@ function Detail({ n, reload, busyApp, setBusyApp }) {
   const ref = useRef(null);
   useEffect(() => { setLog(null); }, [n.id]);
   useEffect(() => { if (ref.current) ref.current.scrollTop = ref.current.scrollHeight; }, [log]);
-  const act = a => { setBusyApp(a); C.appAction(a, n.id).then(r => toast('Done', r.message, '#3fb950')).catch(e => toast('Error', e.message, '#ff7b72')).finally(() => { setBusyApp(''); reload(); }); };
+  const act = a => { setBusyApp(a); C.appAction(a, n.id).then(r => toast('Done', r.message, 'var(--ok)')).catch(e => toast('Error', e.message, 'var(--bad)')).finally(() => { setBusyApp(''); reload(); }); };
   const logs = () => { setLogBusy(true); C.deployLogs(n.id, 150).then(r => setLog(r.log || '(empty)')).catch(e => setLog('Error: ' + e.message)).finally(() => setLogBusy(false)); };
   const l = n.live, ports = [...new Set(hostPorts(n))];
   return (
@@ -191,7 +190,7 @@ function Tester({ data }) {
     setBusy(true); setRes(null);
     const headers = {}; if (auth.trim()) headers.Authorization = /^(bearer|basic) /i.test(auth.trim()) ? auth.trim() : 'Bearer ' + auth.trim();
     if (body.trim() && method !== 'GET') headers['Content-Type'] = 'application/json';
-    C.probe({ method, path, body: method === 'GET' ? undefined : body || undefined, headers }).then(setRes).catch(e => toast('Error', e.message, '#ff7b72')).finally(() => setBusy(false));
+    C.probe({ method, path, body: method === 'GET' ? undefined : body || undefined, headers }).then(setRes).catch(e => toast('Error', e.message, 'var(--bad)')).finally(() => setBusy(false));
   };
   let shown = res?.body || '';
   try { if (shown && /json/i.test(res?.headers?.['content-type'] || '')) shown = JSON.stringify(JSON.parse(shown), null, 2); } catch { /* not JSON or cut */ }
@@ -261,17 +260,9 @@ export function ArchPanel({ showTest = true, showArch = true }) {
     };
     addEventListener('pointermove', mv); addEventListener('pointerup', up);
   };
-  const [chk, setChk] = useState(false);
-  const verifying = chk || !!data?.verifying;
-  useEffect(() => { // while Claude reads the code, look again every few seconds; stop when it is done
-    if (!data?.verifying && !chk) return undefined;
-    const t = setInterval(() => load(0).then(d => { if (d && !d.verifying) setChk(false); }), 4000);
-    return () => clearInterval(t);
-  }, [data?.verifying, chk, pid]); // eslint-disable-line react-hooks/exhaustive-deps
-  const checkCode = () => { setChk(true); C.archVerify().then(r => { if (!r.started && !r.verifying) { setChk(false); toast('Nothing to check', r.note || 'No planned items.', '#8b949e'); } }).catch(x => { setChk(false); toast('Error', x.message, '#ff7b72'); }); };
   const resetLayout = () => { setMoved({}); try { localStorage.removeItem('vrsb-arch-pos:' + pid); } catch { /* ignore */ } };
   const node = data?.nodes?.find(n => n.id === sel);
-  const sync = () => C.archSync().then(r => toast(r.added.length ? 'Architecture updated' : 'Already in sync', r.added.length ? r.added.slice(0, 5).join(', ') : 'Every container has its card.', '#3fb950')).catch(x => toast('Error', x.message, '#ff7b72'));
+  const sync = () => C.archSync().then(r => toast(r.added.length ? 'Architecture updated' : 'Already in sync', r.added.length ? r.added.slice(0, 5).join(', ') : 'Every container has its card.', 'var(--ok)')).catch(x => toast('Error', x.message, 'var(--bad)'));
   return (
     <div className="hs-panel ar-panel">
       {showArch && <>
@@ -279,7 +270,6 @@ export function ArchPanel({ showTest = true, showArch = true }) {
         <span className="muted small">containers, ports and links — the same system as the Architecture tab</span>
         <span style={{ flex: 1 }} />
         <button className="mini" disabled={!data?.nodes?.length} onClick={resetLayout} title="Put the containers in neat columns again (forgets your manual placement)">Arrange</button>
-        {data?.notDeployed?.length > 0 && <button className="mini" disabled={verifying} onClick={checkCode} title="Claude reads the project's code and marks what is already done — the planned tiles go away on their own">{verifying ? <><i className="lt-spin" />{' Checking the code…'}</> : 'Check code'}</button>}
         {data?.nodes?.length > 0 && <button className="mini" onClick={sync} title="Add a card in the Architecture tab for every container that has none">Sync cards</button>}
         {data?.url && <a className="mini-link" href={data.url} target="_blank" rel="noreferrer">Open site ↗</a>}</div>
       {e && <div className="hs-err small">{e}</div>}
@@ -304,12 +294,6 @@ export function ArchPanel({ showTest = true, showArch = true }) {
                 </button>
               );
             })}
-            {lay.planned.map(c => (
-              <div key={c.id} className={'ar-node planned' + (c.partial ? ' partial' : '')} style={{ left: c.x, top: c.y, width: NW, height: NH }} title={(c.why || 'Nothing for it in the code yet') + '. When the code has it, this tile goes away on its own.' + (data.scan?.files != null ? `\nLooked through ${data.scan.files} files in “${data.scan.dir || '?'}”.` : '')}>
-                <div className="ar-top"><i className="ar-dot idle" /><b>{c.name}</b><span className="ar-kind">{c.partial ? 'partly' : 'planned'}</span></div>
-                <div className="ar-sub">{verifying ? 'checking the code…' : c.partial ? c.why.replace('Partly there: ', '') : 'not in the code yet'}</div>
-              </div>
-            ))}
           </div>
         </div>
       )}
