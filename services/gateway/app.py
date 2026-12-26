@@ -25,7 +25,7 @@ app = make_app("gateway", internal_only=False)
 
 # Реестр Windows часто отдаёт .js как text/plain — тогда браузер не запускает модули. Задаём типы явно.
 for _ext, _type in ((".js", "text/javascript"), (".mjs", "text/javascript"), (".css", "text/css"), (".html", "text/html"),
-                    (".json", "application/json"), (".svg", "image/svg+xml"), (".wav", "audio/wav")):
+                    (".json", "application/json"), (".svg", "image/svg+xml"), (".wav", "audio/wav"), (".woff2", "font/woff2")):
     mimetypes.add_type(_type, _ext)
 
 # ---------------- PIN ----------------

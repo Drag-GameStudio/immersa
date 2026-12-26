@@ -6,7 +6,7 @@ import { useCoreEvent, useCoreEvents } from '../hooks.js';
 import { useUi } from './ui.jsx';
 
 const { state } = C;
-const OK = '#3fb950', BAD = '#ff7b72', WARN = '#d29922';
+const OK = 'var(--ok)', BAD = 'var(--bad)', WARN = 'var(--warn)';
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const Link = ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>;
 

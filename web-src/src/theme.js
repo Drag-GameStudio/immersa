@@ -1,4 +1,4 @@
-// Light / dark / follow the system. The dark theme is the designed one; the light theme inverts it (see theme.css), so every screen has both with no second stylesheet.
+// Light / dark / follow the system. The values of both themes are in pc/immersa.css.
 const KEY = 'immersa-theme';
 const mq = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: light)') : null;
 export const themeMode = () => { try { return localStorage.getItem(KEY) || 'auto'; } catch { return 'auto'; } };

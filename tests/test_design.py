@@ -49,6 +49,39 @@ class Design(unittest.TestCase):
         self.assertIn('role="tablist"', worlds)
         self.assertIn("ArrowRight", worlds)  # keyboard walk through the menu
 
+    def tokens(self):
+        t = (SRC / "pc/immersa.css").read_text(encoding="utf-8")
+        both = [dict(re.findall(r"--([\w-]+): (#[0-9a-f]{3,6});", m)) for m in re.findall(r"^:root(?:\[data-theme=\"light\"\])? \{(.*?)^\}", t, re.M | re.S)]
+        return both[0], both[1]
+
+    def test_text_can_be_read_in_both_themes(self):
+        def light(h):
+            h = "".join(c * 2 for c in h[1:]) if len(h) == 4 else h[1:]
+            v = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+            v = [x / 12.92 if x <= .04045 else ((x + .055) / 1.055) ** 2.4 for x in v]
+            return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]
+
+        def ratio(a, b):
+            a, b = sorted((light(a), light(b)), reverse=True)
+            return (a + .05) / (b + .05)
+        dark, day = self.tokens()
+        self.assertEqual(set(dark), set(day))  # a value forgotten in one theme shows up as the colour of the other
+        for name, t in (("dark", dark), ("light", day)):
+            for ink in ("text", "mut", "mut2", "acc", "ok", "warn", "orange", "bad", "teal", "purple", "pink", "info"):
+                for ground in ("bg", "panel", "panel2"):
+                    self.assertGreaterEqual(ratio(t[ink], t[ground]), 4.5, f"{name}: {ink} on {ground}")
+            for ground in ("ok", "bad"):
+                self.assertGreaterEqual(ratio(t["on"], t[ground]), 4.5, f"{name}: on {ground}")
+
+    def test_the_look_lives_in_one_place(self):
+        m = (SRC / "main.jsx").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"import './(pc/[\w.]+css)'", m)[-1], "pc/immersa.css")  # loaded last
+        self.assertNotIn("invert(", "".join(p.read_text(encoding="utf-8") for p in SRC.rglob("*.css")))  # the light theme is a real one
+        web = SRC.parents[1] / "web" / "app"
+        for f in re.findall(r"fonts/([\w-]+\.woff2)", (SRC / "pc/immersa.css").read_text(encoding="utf-8")):
+            self.assertTrue((web / f).is_file(), f)  # the font comes with the program, not from the internet
+        self.assertTrue((web / "golos-text-OFL.txt").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -20,15 +20,15 @@ export function KeyDialog() {
   const onVal = v => { setVal(v); if (!touched.current) setName(guess(v)); };
   const save = async () => {
     const n = cleanName(name.trim());
-    if (!n || !val.trim()) { toast('Key', 'Give the variable a name and paste the key.', '#ff7b72'); return; }
+    if (!n || !val.trim()) { toast('Key', 'Give the variable a name and paste the key.', 'var(--bad)'); return; }
     setBusy(true);
     try {
       await C.secretPut(n, val.trim());
       setVal('');
       closeModal();
-      toast('Saved', `${n} is stored on this PC — not in Git, not in the chat.`, '#3fb950');
+      toast('Saved', `${n} is stored on this PC — not in Git, not in the chat.`, 'var(--ok)');
       if (wire) await C.sendChat({ text: `I saved the secret ${n}${what.trim() ? ` (${what.trim()})` : ''}. Wire it into the app where it is needed: read it from the environment variable ${n}, add the name to .env.example and pass it to the containers. You do not see the value — do not ask for it.` });
-    } catch (e) { toast('Error', e.message, '#ff7b72'); setBusy(false); }
+    } catch (e) { toast('Error', e.message, 'var(--bad)'); setBusy(false); }
   };
   return (
     <>
@@ -50,10 +50,10 @@ function Row({ s, reload, flash }) {
   const [shown, setShown] = useState(''), [edit, setEdit] = useState(false), [v, setV] = useState(''), [busy, setBusy] = useState(false), [ask, setAsk] = useState(false);
   const timer = useRef(0);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const run = (p, msg) => { setBusy(true); p.then(() => { flash(); reload(); if (msg) toast('Secrets', msg, '#3fb950'); }).catch(e => toast('Error', e.message, '#ff7b72')).finally(() => { setBusy(false); setEdit(false); setV(''); setAsk(false); }); };
+  const run = (p, msg) => { setBusy(true); p.then(() => { flash(); reload(); if (msg) toast('Secrets', msg, 'var(--ok)'); }).catch(e => toast('Error', e.message, 'var(--bad)')).finally(() => { setBusy(false); setEdit(false); setV(''); setAsk(false); }); };
   const show = () => {
     if (shown) { setShown(''); return; }
-    C.secretReveal(s.name).then(r => { setShown(r.value || '(empty)'); clearTimeout(timer.current); timer.current = setTimeout(() => setShown(''), 8000); }).catch(e => toast('Error', e.message, '#ff7b72'));
+    C.secretReveal(s.name).then(r => { setShown(r.value || '(empty)'); clearTimeout(timer.current); timer.current = setTimeout(() => setShown(''), 8000); }).catch(e => toast('Error', e.message, 'var(--bad)'));
   };
   return (
     <div className={'sc-row ' + s.state}>
@@ -88,11 +88,11 @@ export function SecretsPanel({ goDeploy }) {
     const n = cleanName(name.trim());
     if (!n || !val.trim()) return;
     setBusy(true);
-    C.secretPut(n, val.trim()).then(d => { setData(d); setName(''); setVal(''); setChanged(true); toast('Secrets', n + ' saved', '#3fb950'); }).catch(e => toast('Error', e.message, '#ff7b72')).finally(() => setBusy(false));
+    C.secretPut(n, val.trim()).then(d => { setData(d); setName(''); setVal(''); setChanged(true); toast('Secrets', n + ' saved', 'var(--ok)'); }).catch(e => toast('Error', e.message, 'var(--bad)')).finally(() => setBusy(false));
   };
   const addBulk = () => {
     setBusy(true);
-    C.secretsBulk(bulk).then(d => { setData(d); setBulk(''); setShowBulk(false); setChanged(true); toast('Secrets', `${d.added.length} saved`, '#3fb950'); }).catch(e => toast('Error', e.message, '#ff7b72')).finally(() => setBusy(false));
+    C.secretsBulk(bulk).then(d => { setData(d); setBulk(''); setShowBulk(false); setChanged(true); toast('Secrets', `${d.added.length} saved`, 'var(--ok)'); }).catch(e => toast('Error', e.message, 'var(--bad)')).finally(() => setBusy(false));
   };
   const rows = data?.secrets || [];
   const unused = ((C.state.project?.meta?.hygiene || {}).items || []).filter(f => f.kind === 'secret' && rows.some(r => r.name === f.target)).map(f => f.target);

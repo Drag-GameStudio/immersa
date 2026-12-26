@@ -6,6 +6,9 @@ import { state } from '../core.js';
 import { useCoreEvents } from '../hooks.js';
 
 // ---------- общий UI-контекст ПК: тосты, модалки, выбранная карточка, трассировка ----------
+/** A colour of a kind, severity, language: the same hex as in VR, darker on the light theme so that it can be read. */
+export const tone = hex => `color-mix(in srgb, ${hex || '#8b949e'} var(--keep), #000)`;
+
 const Ctx = createContext(null);
 export const useUi = () => useContext(Ctx);
 
@@ -19,7 +22,7 @@ export function UiProvider({ children }) {
   const [flash, setFlash] = useState({ ids: [], n: 0 });
   const [chatDraft, setChatDraft] = useState(null);
 
-  const toast = useCallback((title, text, color = '#58a6ff', onClick) => {
+  const toast = useCallback((title, text, color = 'var(--info)', onClick) => {
     const id = Math.random().toString(36).slice(2);
     setToasts(t => [...t.slice(-5), { id, title, text, color, onClick }]);
     setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 7000);
@@ -234,7 +237,7 @@ export function StopBtn({ small }) {
   if (!state.busy) return null;
   const go = async e => {
     e?.stopPropagation(); setWait(true);
-    try { await C.stopClaude(); } catch (err) { toast('Stop', err.message, '#ff7b72'); }
+    try { await C.stopClaude(); } catch (err) { toast('Stop', err.message, 'var(--bad)'); }
     finally { setTimeout(() => setWait(false), 1500); }
   };
   return <button className={'stop-btn' + (small ? ' small' : '')} onClick={go} disabled={wait} title="Stop Claude (Shift+Esc)">{wait ? <i className="lt-spin" /> : '■ Stop'}</button>;

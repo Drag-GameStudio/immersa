@@ -11,7 +11,7 @@ const STATUS = {
   new: ['New', 'warn'], checking: ['Checking…', 'warn'], checked: ['Checked', 'ok'], setting_up: ['Setting up…', 'warn'],
   ready: ['Ready', 'ok'], updating: ['Updating…', 'warn'], error: ['Error', 'bad'],
 };
-const err = toast => e => toast('Error', e.message, '#ff7b72');
+const err = toast => e => toast('Error', e.message, 'var(--bad)');
 const worst = rep => (rep || []).some(x => x.level === 'bad') ? 'bad' : (rep || []).some(x => x.level === 'warn') ? 'warn' : 'ok';
 
 function Report({ rep }) {
@@ -110,7 +110,7 @@ function Host({ h, reload }) {
   const logRef = useRef(null);
   useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [h.log?.length]);
   const [label, cls] = STATUS[h.status] || [h.status, 'warn'];
-  const act = (name, fn, okMsg) => { setBusy(name); fn().then(r => { okMsg && toast(okMsg[0], okMsg[1], '#3fb950'); setPw(''); }).catch(err(toast)).finally(() => { setBusy(''); reload(); }); };
+  const act = (name, fn, okMsg) => { setBusy(name); fn().then(r => { okMsg && toast(okMsg[0], okMsg[1], 'var(--ok)'); setPw(''); }).catch(err(toast)).finally(() => { setBusy(''); reload(); }); };
   const rep = h.report, bad = worst(rep) === 'bad';
   const prog = h.progress;
   return (
@@ -166,7 +166,7 @@ function Host({ h, reload }) {
         <div className="hs-step row">
           {!h.hardened && <button className="mini" disabled={!!busy} onClick={() => setModal(<Dialog title="Turn off password login?" label="Turn off"
             text="After this the server accepts only SSH keys, and root cannot log in. The app first checks that key login as the 'deploy' user works, so you will not be locked out. Keep a copy of this app's key if you want to log in from another computer."
-            onYes={() => C.hostHarden(h.id).then(() => toast('Server', 'Password and root login are off', '#3fb950')).catch(err(toast)).finally(reload)} />)}>Turn off password login</button>}
+            onYes={() => C.hostHarden(h.id).then(() => toast('Server', 'Password and root login are off', 'var(--ok)')).catch(err(toast)).finally(reload)} />)}>Turn off password login</button>}
           {h.hardened && <span className="chip">passwords off</span>}
           <span className="muted small">Platform v{h.platform || '?'}</span>
         </div>
@@ -176,7 +176,7 @@ function Host({ h, reload }) {
         <span style={{ flex: 1 }} />
         <button className="mini danger" disabled={!!busy} onClick={() => setModal(<Dialog title="Remove this server from the app?" danger label="Remove"
           text="Only the app forgets the server and its saved key. The server itself and its apps are not touched, and this app's key stays in its authorized_keys."
-          onYes={() => C.hostRemove(h.id).then(() => toast('Server', 'Removed from the app', '#8b949e')).catch(err(toast)).finally(reload)} />)}>Remove from app</button>
+          onYes={() => C.hostRemove(h.id).then(() => toast('Server', 'Removed from the app', 'var(--mut)')).catch(err(toast)).finally(reload)} />)}>Remove from app</button>
       </div>
     </div>
   );
@@ -194,7 +194,7 @@ export function HostsPanel() {
       <div className="sv-head"><h3>Your servers</h3>
         <span className="muted small">add any VPS by IP and login</span>
         <span style={{ flex: 1 }} />
-        <button className="primary-btn" onClick={() => setModal(<AddForm onDone={() => { load(); toast('Server added', 'Confirm its fingerprint, then run Check.', '#3fb950'); }} />)}>Add server</button></div>
+        <button className="primary-btn" onClick={() => setModal(<AddForm onDone={() => { load(); toast('Server added', 'Confirm its fingerprint, then run Check.', 'var(--ok)'); }} />)}>Add server</button></div>
       {hosts && <Steps hosts={hosts} />}
       {e && <div className="muted small">Error: {e}</div>}
       {hosts && !hosts.length && <div className="muted small">No servers yet. Add one: the app checks it (read-only), sets it up with Docker and automatic HTTPS, and and keeps it ready for your apps.</div>}
@@ -262,7 +262,7 @@ function ChangesView({ pid }) {
         <span style={{ flex: 1 }} />
         <button onClick={closeModal}>Close</button>
       </div>
-      {err ? <p style={{ color: "#ff7b72" }}>{err}</p> : !d ? <Loader small text="Comparing" /> : !files.length && !env.length ? <p className="muted">{d.note || "Nothing changed since the last release."}</p> : (
+      {err ? <p style={{ color: "var(--bad)" }}>{err}</p> : !d ? <Loader small text="Comparing" /> : !files.length && !env.length ? <p className="muted">{d.note || "Nothing changed since the last release."}</p> : (
         <div className="chv-body">
           <div className="chv-list">
             {files.map((x, i) => (
@@ -309,7 +309,7 @@ export function DeployPanel() {
   }, [C, s?.ok, s?.running, r]);
   let $ = (b, A = "") => {
     let K = b + ":" + A;
-    D(K), Core.appAction(b, A).then((ee) => e2("App", ee.message, "#3fb950")).catch((ee) => e2("Error", ee.message, "#ff7b72")).finally(() => {
+    D(K), Core.appAction(b, A).then((ee) => e2("App", ee.message, "var(--ok)")).catch((ee) => e2("Error", ee.message, "var(--bad)")).finally(() => {
       D(""), P();
     });
   };
@@ -322,11 +322,11 @@ export function DeployPanel() {
     v();
   }, [C, s?.ok, r]);
   let T = (b) => {
-    m(b), Core.setDeploySettings({ backupBeforeDeploy: b }).catch((A) => e2("Error", A.message, "#ff7b72"));
+    m(b), Core.setDeploySettings({ backupBeforeDeploy: b }).catch((A) => e2("Error", A.message, "var(--bad)"));
   }, _ = () => {
     w(true), Core.backupNow().then((b) => {
-      e2("Backup", b.message, "#3fb950"), v();
-    }).catch((b) => e2("Backup failed", b.message, "#ff7b72")).finally(() => w(false));
+      e2("Backup", b.message, "var(--ok)"), v();
+    }).catch((b) => e2("Backup failed", b.message, "var(--bad)")).finally(() => w(false));
   }, z = () => Core.hosts().then((b) => i(b.hosts || [])).catch(() => {
   });
   useEffect(() => {
@@ -336,14 +336,14 @@ export function DeployPanel() {
   }, [r]);
   let ie = o.filter((b) => b.status === "ready"), O = ie.find((b) => b.active) || ie[0] || null, M = n ? ie.length ? Core.deployBlock("docker") : "Set up a server above first" : "Open a project first", B = !!(s?.ok && s.running !== false && !s.deleted), F = B ? s.url : "", k = async () => {
     try {
-      O && !O.active && await Core.hostActivate(O.id), await Core.runOracle(), Core.setChatOpen(true), e2("Deploy", `Deploying to ${O.name}: build, start, test, publish.`, "#3fb950"), z();
+      O && !O.active && await Core.hostActivate(O.id), await Core.runOracle(), Core.setChatOpen(true), e2("Deploy", `Deploying to ${O.name}: build, start, test, publish.`, "var(--ok)"), z();
     } catch (b) {
-      e2("Error", b.message, "#ff7b72");
+      e2("Error", b.message, "var(--bad)");
     }
   };
   const FE = frontendOf(n, F);
   return <div className="sv-card hs-deploy"><div className="sv-top"><b>Deploy</b><span className="muted small">{n ? `project \u201C${n.title || n.id}\u201D` : "no project open"}{O ? ` \u2192 ${O.name}` : ""}</span></div><div className="hs-step row">{r ? <><i className="lt-spin" /><b>{r.title}…</b><span style={{ flex: 1 }} /><button className="ghost-btn" onClick={() => Core.setChatOpen(true)}>Details</button><StopBtn /></> : <><button className="primary-btn" disabled={!!M} title={M || ""} onClick={k}>{!s?.ok || s.deleted ? "Deploy (AI)" : N ? N.ai ? "Update (AI)" : N.kind === "none" ? "Redeploy (script)" : "Update (script)" : "Update"}</button>{M && <span className="muted small">{M}</span>}</>}</div>{!r && N && <div className={"hs-plan k-" + N.kind}><div className="hs-step row">{N.label && <span className={"plan-n k-" + N.kind}>{N.label}</span>}<b className="small">{N.title}</b><span className="chip">{N.ai ? "runs the AI" : "plain script, no AI"}</span></div><ol className="small hs-plan-steps">{N.steps.map((b, A) => <li key={A}>{b}</li>)}</ol>{N.changes && <div className="hs-changes">{(N.changes.config || []).map((b) => <span className="mark m-cfg" title="settings" key={"c" + b}>{b}</span>)}{(N.changes.compose || []).map((b) => <span className="mark m-cfg" title="compose" key={"m" + b}>{b}</span>)}{(N.changes.build || []).map((b) => <span className="mark m-code" title="build file" key={"b" + b}>{b}</span>)}{(N.changes.code || []).length > 0 && <span className="mark m-code" title={N.changes.code.slice(0, 20).join(`
-`)}>{N.changes.code.length}{" code file(s)"}</span>}{(N.changes.servicesAdded || []).map((b) => <span className="mark m-add" key={"a" + b}>{"＋ "}{b}</span>)}{(N.changes.servicesRemoved || []).map((b) => <span className="mark m-rem" key={"r" + b}>{"－ "}{b}</span>)}{(N.changes.cardsAdded || []).map((b) => <span className="mark m-add" title="architecture" key={"ca" + b}>{"＋ "}{b}</span>)}{(N.changes.cardsRemoved || []).map((b) => <span className="mark m-rem" title="architecture" key={"cr" + b}>{"－ "}{b}</span>)}<button className="ghost-btn small chv-open" onClick={() => t(<ChangesView pid={C} />, "wide")}>See what changed</button></div>}</div>}{!r && (F || FE) && <div className="hs-links"><FrontendLink pid={n?.id} FE={FE} hasBack={!!F} />{B && F && <div className="small"><i className="gl-dot g-ok" />{FE ? " Backend (API): " : " Live: "}<a href={F} target="_blank" rel="noreferrer">{F.replace("https://", "")}</a><span className="muted">{FE ? ` \u00B7 ${O ? O.name : "your server"}` : ""}</span></div>}</div>}{!r && s && !s.ok && s.error && <div className="hs-err small">{"Last deploy failed: "}{String(s.error).slice(0, 300)}</div>}{!r && s?.ok && !s.deleted && <div className="hs-app"><div className="hs-step row"><b className="small">This app</b><button className="mini" disabled={!!f} onClick={() => $("start")}>{f === "start:" ? <i className="lt-spin" /> : "Start"}</button><button className="mini" disabled={!!f} onClick={() => $("stop")}>{f === "stop:" ? <i className="lt-spin" /> : "Stop"}</button><button className="mini" disabled={!!f} onClick={() => $("restart")}>{f === "restart:" ? <i className="lt-spin" /> : "Restart"}</button><span style={{ flex: 1 }} /><button className="mini danger" disabled={!!f || l} onClick={() => t(<Dialog title="Delete this app from the server?" danger label="Delete from server" text="Everything of this app is deleted from the server: containers, images, data volumes, uploaded files and the HTTPS address. Your project on this PC is not touched, and Deploy puts the app back (with empty data). This cannot be undone." onYes={() => (c(true), Core.cleanup("oracle", "delete").then((b) => e2("Deleted from the server", b.message || "removed", "#4c8dff")).catch((b) => e2("Could not delete", b.message, "#ff7b72")).finally(() => c(false)))} />)}>Delete from server</button></div>{L && !L.length && <div className="muted small">No containers found on the server.</div>}{(L || []).map((b) => {
+`)}>{N.changes.code.length}{" code file(s)"}</span>}{(N.changes.servicesAdded || []).map((b) => <span className="mark m-add" key={"a" + b}>{"＋ "}{b}</span>)}{(N.changes.servicesRemoved || []).map((b) => <span className="mark m-rem" key={"r" + b}>{"－ "}{b}</span>)}{(N.changes.cardsAdded || []).map((b) => <span className="mark m-add" title="architecture" key={"ca" + b}>{"＋ "}{b}</span>)}{(N.changes.cardsRemoved || []).map((b) => <span className="mark m-rem" title="architecture" key={"cr" + b}>{"－ "}{b}</span>)}<button className="ghost-btn small chv-open" onClick={() => t(<ChangesView pid={C} />, "wide")}>See what changed</button></div>}</div>}{!r && (F || FE) && <div className="hs-links"><FrontendLink pid={n?.id} FE={FE} hasBack={!!F} />{B && F && <div className="small"><i className="gl-dot g-ok" />{FE ? " Backend (API): " : " Live: "}<a href={F} target="_blank" rel="noreferrer">{F.replace("https://", "")}</a><span className="muted">{FE ? ` \u00B7 ${O ? O.name : "your server"}` : ""}</span></div>}</div>}{!r && s && !s.ok && s.error && <div className="hs-err small">{"Last deploy failed: "}{String(s.error).slice(0, 300)}</div>}{!r && s?.ok && !s.deleted && <div className="hs-app"><div className="hs-step row"><b className="small">This app</b><button className="mini" disabled={!!f} onClick={() => $("start")}>{f === "start:" ? <i className="lt-spin" /> : "Start"}</button><button className="mini" disabled={!!f} onClick={() => $("stop")}>{f === "stop:" ? <i className="lt-spin" /> : "Stop"}</button><button className="mini" disabled={!!f} onClick={() => $("restart")}>{f === "restart:" ? <i className="lt-spin" /> : "Restart"}</button><span style={{ flex: 1 }} /><button className="mini danger" disabled={!!f || l} onClick={() => t(<Dialog title="Delete this app from the server?" danger label="Delete from server" text="Everything of this app is deleted from the server: containers, images, data volumes, uploaded files and the HTTPS address. Your project on this PC is not touched, and Deploy puts the app back (with empty data). This cannot be undone." onYes={() => (c(true), Core.cleanup("oracle", "delete").then((b) => e2("Deleted from the server", b.message || "removed", "#4c8dff")).catch((b) => e2("Could not delete", b.message, "var(--bad)")).finally(() => c(false)))} />)}>Delete from server</button></div>{L && !L.length && <div className="muted small">No containers found on the server.</div>}{(L || []).map((b) => {
     let A = b.state === "running", K = b.health === "unhealthy" || ["exited", "dead", "restarting"].includes(b.state);
     return <div className="hs-row hs-svc" key={b.service}><i className={"gl-dot " + (K ? "g-bad" : A && b.health !== "starting" ? "g-ok" : "g-warn")} /><b>{b.service}</b><span className="muted small">{b.status || b.state}</span><span style={{ flex: 1 }} />{!A && <button className="mini" disabled={!!f} onClick={() => $("start", b.service)}>{f === "start:" + b.service ? <i className="lt-spin" /> : "Start"}</button>}{A && <button className="mini" disabled={!!f} onClick={() => $("stop", b.service)}>{f === "stop:" + b.service ? <i className="lt-spin" /> : "Stop"}</button>}<button className="mini" disabled={!!f} onClick={() => $("restart", b.service)}>{f === "restart:" + b.service ? <i className="lt-spin" /> : "Restart"}</button></div>;
   })}</div>}<label className="hs-check small"><input type="checkbox" checked={h} onChange={(b) => T(b.target.checked)} />{" Back up the app's data before every update"}</label><div className="hs-step row"><button className="mini" disabled={!!r || d || !s?.ok || !O} title={s?.ok ? "" : "Available after the first deploy"} onClick={_}>{d ? "Backing up\u2026" : "Backup now"}</button>{g && <span className="muted small">{g.backups.length ? `${g.backups.length} backup(s), newest ${g.backups[0].at.replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d).*/, "$1-$2-$3 $4:$5")} UTC (${Math.max(1, Math.round(g.backups[0].kb / 1024))} MB)` : "no backups yet"}</span>}</div><div className="muted small">Immersa builds the images on this PC, ships only what changed, starts them and waits up to 60 s for every container to be healthy. If the new version does not start, the previous one is put back automatically. A backup holds database dumps (Postgres, MySQL/MariaDB), all data volumes and the compose files; the 7 newest are kept on the server{g?.where ? ` in ${g.where}` : ""}.</div></div>;

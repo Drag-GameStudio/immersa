@@ -189,7 +189,7 @@ export function TestRunView() {
                   {view.nodes.map(n => chainMode ? (
                     <g key={n.id} className={'tr-node ' + (n.kind === 'cfg' ? 'pre' : n.kind) + (lit.has(n.id) ? ' lit' : '') + (n.id === nowId ? ' now' : '') + (cn && cn.id === n.id ? ' pick' : '')} transform={`translate(${n.x},${n.y})`} onClick={() => { setCn(n); setSide('node'); }} onDoubleClick={() => { if (n.drill) { stop(); setDrill(d => [...d, { i: n.i, label: n.label }]); setCn(null); } }}>
                       <title>{`${n.label}\n${n.kind === 'cfg' ? n.sub : (n.file || '') + (n.line ? ':' + n.line : '') + ' · ' + n.fn}`}</title>
-                      <rect width={SIZE.NW} height={SIZE.NH} rx="9" style={{ '--lc': n.kind === 'act' ? '#3fb950' : n.kind === 'pre' || n.kind === 'cfg' ? '#e3b341' : '#58a6ff' }} />
+                      <rect width={SIZE.NW} height={SIZE.NH} rx="9" style={{ '--lc': n.kind === 'act' ? 'var(--ok)' : n.kind === 'pre' || n.kind === 'cfg' ? 'var(--warn)' : 'var(--info)' }} />
                       <text x="10" y="16" className="t1">{n.label.length > 27 ? n.label.slice(0, 26) + '…' : n.label}</text>
                       <text x="10" y="30" className="t2">{(n.sub || '').slice(0, 34)}</text>
                       {n.i >= 0 && <g className="go" transform={`translate(${SIZE.NW - 22},${n.drill ? 3 : 10})`} onClick={e => { e.stopPropagation(); stop(); playFrom(n.i); }}><title>Run the test from this step</title><circle r="8" cx="8" cy="8" /><path d="M6,4.5 L12,8 L6,11.5 Z" /></g>}
@@ -286,7 +286,7 @@ function ChainDetail({ r, onOpen, onPlay, onDrill }) {
 function Header({ map, nCase, nSelf, onReload }) {
   return (
     <div className="wv-head">
-      <h2><span className="wstep">4</span>Test run</h2>
+      <h2>Test run</h2>
       <span className="muted">{map ? `${nCase} test cases of the product${nSelf ? ` · ${nSelf} tests of the test program` : ''} · read from the code, nothing is run${map.at ? ' · read at ' + new Date(map.at * 1000).toLocaleTimeString() : ''}` : 'reading the tests…'}</span>
       <span style={{ flex: 1 }} />
       {onReload && <button className="ghost-btn" onClick={onReload} title="Read the code again">↻ Rescan</button>}

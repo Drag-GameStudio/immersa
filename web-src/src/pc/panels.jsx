@@ -4,7 +4,7 @@ import { useCoreEvent, useCoreEvents } from '../hooks.js';
 import { ModelOptions, PlanActions } from './worlds.jsx';
 import { GitHubCard } from './GitHub.jsx';
 import { CoverageCard } from './CoverageMap.jsx';
-import { Bare, Panel, StopBtn, mdToHtml, useUi } from './ui.jsx';
+import { tone, Bare, Panel, StopBtn, mdToHtml, useUi } from './ui.jsx';
 import { Clip, Gear, Home, Ico, Key, Mic, Terminal, Visor } from './icons.jsx';
 import { KeyDialog } from './Secrets.jsx';
 
@@ -29,7 +29,7 @@ function PlanTag({ id }) {
 function TrashBack({ id }) {
   const { toast } = useUi();
   const [st, setSt] = useState('');
-  const go = () => { setSt('wait'); C.trashRestore(id).then(r => { setSt('done'); toast('Restored', [...r.restored, ...r.problems].join('\n') || 'Nothing to restore', r.problems.length ? '#d29922' : '#3fb950'); }).catch(e => { setSt(''); toast('Restore', e.message, '#ff7b72'); }); };
+  const go = () => { setSt('wait'); C.trashRestore(id).then(r => { setSt('done'); toast('Restored', [...r.restored, ...r.problems].join('\n') || 'Nothing to restore', r.problems.length ? 'var(--warn)' : 'var(--ok)'); }).catch(e => { setSt(''); toast('Restore', e.message, 'var(--bad)'); }); };
   return st === 'done' ? <div className="muted small">Restored ✓</div> : <button className="mini" disabled={st === 'wait'} onClick={go}>{st === 'wait' ? 'Restoring…' : 'Restore'}</button>;
 }
 
@@ -72,9 +72,9 @@ function useNative() {
 const ChatLabel = ({ ch }) => {
   const native = useNative();
   return (
-    <span title="This chat follows the tab you are on" style={{ color: '#2f81f7', fontWeight: 600 }}>{CHATS[ch].name}
+    <span title="This chat follows the tab you are on" style={{ color: 'var(--acc)', fontWeight: 600 }}>{CHATS[ch].name}
       {native && <span className="native-chip" title={'Native Claude Code chat: one live conversation per project, Claude edits files directly (no plan cards), and Claude Code\'s own commands work: /context, /cost, /compact.'}
-        style={{ marginLeft: 8, padding: '1px 7px', borderRadius: 9, fontSize: 11, fontWeight: 600, color: '#3fb950', border: '1px solid #3fb95066' }}>native</span>}
+        style={{ marginLeft: 8, padding: '1px 7px', borderRadius: 9, fontSize: 11, fontWeight: 600, color: 'var(--ok)', border: '1px solid #3fb95066' }}>native</span>}
     </span>
   );
 };
@@ -108,10 +108,10 @@ export function ChatPanel({ dock }) {
     const imgs = [...list].filter(f => /^image\//.test(f.type));
     if (!imgs.length) return;
     try {
-      const room = 4 - files.length; if (room <= 0) return toast('Photos', 'Up to 4 photos per message', '#ff7b72');
+      const room = 4 - files.length; if (room <= 0) return toast('Photos', 'Up to 4 photos per message', 'var(--bad)');
       const out = await Promise.all(imgs.slice(0, room).map(C.prepImage));
       setFiles(x => [...x, ...out].slice(0, 4));
-    } catch (e) { toast('Photo', e.message, '#ff7b72'); }
+    } catch (e) { toast('Photo', e.message, 'var(--bad)'); }
   };
   const send = async t => {
     t = (t ?? text).trim(); if (!t && !files.length) return;
@@ -119,7 +119,7 @@ export function ChatPanel({ dock }) {
       stick.current = true;
       await C.sendChat({ text: t, ch, cardId: ch === 'arch' ? selectedId || undefined : undefined, ...(files.length ? { images: files.map(f => ({ name: f.name, data: f.data, thumb: f.thumb })) } : {}) });
       if (t === text.trim()) { setText(''); setFiles([]); }
-    } catch (e) { toast('Error', e.message, '#ff7b72'); }
+    } catch (e) { toast('Error', e.message, 'var(--bad)'); }
   };
   const mic = async () => {
     try {
@@ -135,7 +135,7 @@ export function ChatPanel({ dock }) {
       setText(x => (x ? x + ' ' : '') + r.text); inRef.current?.focus();
     } catch (e) {
       const k = /gemini|settings → keys/i.test(e.message) && (state.keys || []).find(x => x.feature === 'voice');
-      if (k) C.askKey(k.name, 'Voice input needs this key. Paste it once — it works right away, no restart.'); else toast('Microphone', e.message, '#ff7b72');
+      if (k) C.askKey(k.name, 'Voice input needs this key. Paste it once — it works right away, no restart.'); else toast('Microphone', e.message, 'var(--bad)');
     } finally { setSttBusy(false); }
   };
   const fresh = () => setModal(
@@ -144,7 +144,7 @@ export function ChatPanel({ dock }) {
       <p className="muted">Claude forgets this conversation and starts from a clean context — that is cheaper and faster. The architecture, code, secrets and servers stay as they are; the old messages stay above the line.</p>
       <div className="row" style={{ justifyContent: 'flex-end' }}>
         <button className="ghost-btn" onClick={closeModal}>Cancel</button>
-        <button className="primary-btn" onClick={() => C.newChat(ch).then(() => { setOlder(false); closeModal(); toast('Chat', 'New chat started', '#3fb950'); }).catch(e => { closeModal(); toast('Error', e.message, '#ff7b72'); })}>New chat</button>
+        <button className="primary-btn" onClick={() => C.newChat(ch).then(() => { setOlder(false); closeModal(); toast('Chat', 'New chat started', 'var(--ok)'); }).catch(e => { closeModal(); toast('Error', e.message, 'var(--bad)'); })}>New chat</button>
       </div>
     </div>);
   const term = () => {
@@ -152,7 +152,7 @@ export function ChatPanel({ dock }) {
     setModal(<>
       <h3 style={{ marginTop: 0 }}>Continue in terminal</h3>
       <p className="muted">Project folder: <code>{p?.workDirAbs}</code><br />This is the same Claude session as the chat. Open a terminal and run:</p>
-      <pre style={{ background: '#0a0e14', padding: 10, borderRadius: 8, whiteSpace: 'pre-wrap' }}>{cmd}</pre>
+      <pre style={{ background: 'var(--sunk)', padding: 10, borderRadius: 8, whiteSpace: 'pre-wrap' }}>{cmd}</pre>
       {!p?.resumeCmd && <p className="muted">No session yet — send Claude a first message here.</p>}
       <div className="row"><button className="pri" onClick={e => { navigator.clipboard.writeText(cmd); e.currentTarget.textContent = 'Copied ✓'; }}>Copy</button><button onClick={closeModal}>Close</button></div>
     </>);
@@ -231,7 +231,7 @@ function ModelPick() {
   if (!state.models) return null;
   return (
     <label className="model-pick">Model <select aria-label="Claude model" title="Which Claude model works. It applies from the next message" value={state.models.chosen.main}
-      onChange={e => C.setModels({ main: e.target.value }).catch(x => toast('Models', x.message, '#ff7b72'))}><ModelOptions auto="Auto" /></select></label>
+      onChange={e => C.setModels({ main: e.target.value }).catch(x => toast('Models', x.message, 'var(--bad)'))}><ModelOptions auto="Auto" /></select></label>
   );
 }
 
@@ -292,14 +292,14 @@ export function WarningsPanel() {
   useCoreEvents('project');
   const { setSelectedId, flashCards, toast } = useUi();
   const ws = C.board().warnings;
-  const fix = w => C.sendChat({ text: `Fix this architecture risk “${w.title}”: ${w.fix || w.detail}` }).catch(e => toast('Error', e.message, '#ff7b72'));
+  const fix = w => C.sendChat({ text: `Fix this architecture risk “${w.title}”: ${w.fix || w.detail}` }).catch(e => toast('Error', e.message, 'var(--bad)'));
   return (
     <Panel id="warnings" title="Risks & vulnerabilities" icon="" count={ws.length}>
       {!ws.length && <p className="muted">No risks yet. Ask Claude: “Find vulnerabilities and problems”.</p>}
       {ws.map(w => {
         const sv = C.SEV[w.severity];
         return (
-          <div key={w.id} className="warn" style={{ '--sc': sv.color }} onClick={() => { flashCards(w.cards); if (w.cards[0]) setSelectedId(w.cards[0]); }}>
+          <div key={w.id} className="warn" style={{ '--sc': tone(sv.color) }} onClick={() => { flashCards(w.cards); if (w.cards[0]) setSelectedId(w.cards[0]); }}>
             <div className="h"><span><Ico n={sv.icon} size={14} /></span><span className="sv">{sv.label}</span><span className="tp">{w.type}</span></div>
             <div style={{ fontWeight: 650, marginTop: 3 }}>{w.title}</div>
             <p>{w.detail}</p>
@@ -331,7 +331,7 @@ export function EndpointsPanel() {
           <summary><span>{g}</span><span className="cnt muted">{eps.length}</span></summary>
           {eps.map(e => (
             <div key={e.i} className={'ep' + (trace?.i === e.i ? ' on' : '')} onClick={() => C.emit('traceEndpoint', e.i)}>
-              <span className="m" style={{ background: C.METHOD_COLORS[e.method] || '#8b949e' }}>{e.method}</span><span className="p">{e.path}</span> {e.auth ? '· auth' : ''}
+              <span className="m" style={{ background: C.METHOD_COLORS[e.method] || 'var(--mut)' }}>{e.method}</span><span className="p">{e.path}</span> {e.auth ? '· auth' : ''}
               <div className="d">{e.desc}</div>
               <div className="d" style={{ fontSize: 11 }}>{e.flow.map(C.cardName).join(' → ')}</div>
             </div>
@@ -349,7 +349,7 @@ export function SimPanel() {
   useEffect(() => { const t = setInterval(() => { if (C.sim.running) tick(x => x + 1); }, 400); return () => clearInterval(t); }, []);
   const b = C.board(), m = C.metrics();
   if (!m) return <Panel id="sim" title="Load simulation" icon=""><p className="muted">Needs an architecture with setups — describe your idea in the chat.</p></Panel>;
-  const s = m.s, col = m.u > 1 ? '#ff7b72' : m.u > 0.7 ? '#e3b341' : '#3fb950', tot = C.sim.served + C.sim.failed;
+  const s = m.s, col = m.u > 1 ? 'var(--bad)' : m.u > 0.7 ? 'var(--warn)' : 'var(--ok)', tot = C.sim.served + C.sim.failed;
   const setSetup = id => { b.activeSetup = id; C.resetSim(); C.saveBoardSoon(); C.emit('boardLocal'); };
   return (
     <Panel id="sim" title="Load simulation" icon="">
@@ -365,7 +365,7 @@ export function SimPanel() {
         <span className="k">Utilization</span><span className="v" style={{ color: col }}>{Math.round(m.u * 100)}%</span>
         <span className="k">Latency</span><span className="v">~{Math.round(m.lat)} ms</span>
         <span className="k">p95</span><span className="v">{m.p95 ? Math.round(m.p95) + ' ms' : '—'}</span>
-        <span className="k">Errors</span><span className="v" style={{ color: m.err ? '#ff7b72' : '#3fb950' }}>{(m.err * 100).toFixed(1)}%</span>
+        <span className="k">Errors</span><span className="v" style={{ color: m.err ? 'var(--bad)' : 'var(--ok)' }}>{(m.err * 100).toFixed(1)}%</span>
         <span className="k">Requests</span><span className="v">{tot ? `${C.sim.served}✓ ${C.sim.failed}✗` : '—'}</span>
         <span className="k">Status</span><span className="v" style={{ color: col }}>{m.status}</span>
       </div>
@@ -397,7 +397,7 @@ export function DetailsPanel() {
   };
   return (
     <Panel id="details" title="Component" icon="">
-      <div style={{ color: C.COLORS[c.category], fontWeight: 700, fontSize: 11, letterSpacing: 0.8 }}>{c.category.toUpperCase()}</div>
+      <div className="kindline"><i style={{ background: tone(C.COLORS[c.category]) }} />{c.category}</div>
       <div style={{ fontSize: 19, fontWeight: 700 }}>{name}</div>
       <p style={{ margin: '6px 0' }}>{c.why}</p>
       {!!c.alternatives.length && <><h4>Alternatives</h4>{c.alternatives.map(a => <span key={a} className="tag" title="Swap" onClick={() => swap(a)}>{a}</span>)}</>}
@@ -407,7 +407,7 @@ export function DetailsPanel() {
       {out.length ? out.map((l, i) => <div key={i}>→ <span className="tag" onClick={() => setSelectedId(l.to)}>{C.cardName(l.to)}</span><span className="muted">{l.label}</span></div>) : <span className="muted">—</span>}
       <h4>Called by</h4>
       {inn.length ? inn.map((l, i) => <div key={i}>← <span className="tag" onClick={() => setSelectedId(l.from)}>{C.cardName(l.from)}</span><span className="muted">{l.label}</span></div>) : <span className="muted">—</span>}
-      {!!ws.length && <><h4>Risks</h4>{ws.map(w => <div key={w.id} style={{ color: C.SEV[w.severity].color }}><Ico n={C.SEV[w.severity].icon} size={13} style={{ marginRight: 5 }} />{w.title}</div>)}</>}
+      {!!ws.length && <><h4>Risks</h4>{ws.map(w => <div key={w.id} style={{ color: tone(C.SEV[w.severity].color) }}><Ico n={C.SEV[w.severity].icon} size={13} style={{ marginRight: 5 }} />{w.title}</div>)}</>}
       <h4>In code</h4>
       <div className="row">
         <button onClick={() => C.setWorld('logic')} disabled={!C.modulesOfCard(c.id).length}>Modules · {C.modulesOfCard(c.id).length}</button>
@@ -432,7 +432,7 @@ function ArchSync() {
   useEffect(load, [pid]);
   useCoreEvent('history', useRef(() => load()).current);
   if (!s || !state.project?.board.cards.length || state.project.meta?.readonly) return null;
-  const run = body => { setWait(true); C.archSyncSet(body).then(r => { setS(r); if (body.now) toast('Architecture', r.applied.length ? r.applied.slice(0, 6).join('\n') : 'Already matches the code', '#3fb950'); }).catch(e => toast('Architecture', e.message, '#ff7b72')).finally(() => setWait(false)); };
+  const run = body => { setWait(true); C.archSyncSet(body).then(r => { setS(r); if (body.now) toast('Architecture', r.applied.length ? r.applied.slice(0, 6).join('\n') : 'Already matches the code', 'var(--ok)'); }).catch(e => toast('Architecture', e.message, 'var(--bad)')).finally(() => setWait(false)); };
   return (
     <div className="sv-card" style={{ padding: 10, marginBottom: 10 }}>
       <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -456,13 +456,13 @@ export function HistoryPanel() {
   useEffect(() => { const t = setInterval(() => tick(x => x + 1), 60000); return () => clearInterval(t); }, []);
   const h = state.history || { available: true, commits: [] };
   const saveVer = async () => {
-    try { const r = await C.commitVersion(msg.trim() || 'Saved manually'); toast('Versions', r.nothing ? 'No changes — nothing to save' : `Saved version ${r.hash}`, r.nothing ? '#8b949e' : '#3fb950'); setMsg(''); }
-    catch (e) { toast('Versions', e.message, '#ff7b72'); }
+    try { const r = await C.commitVersion(msg.trim() || 'Saved manually'); toast('Versions', r.nothing ? 'No changes — nothing to save' : `Saved version ${r.hash}`, r.nothing ? 'var(--mut)' : 'var(--ok)'); setMsg(''); }
+    catch (e) { toast('Versions', e.message, 'var(--bad)'); }
   };
   const show = async hash => {
     const txt = await C.showVersion(hash).catch(e => e.message);
     setModal(<><h3 style={{ marginTop: 0 }}>Version {hash.slice(0, 7)}</h3>
-      <pre style={{ background: '#0a0e14', padding: 10, borderRadius: 8, maxHeight: '60vh', overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: 12 }}>{txt}</pre>
+      <pre style={{ background: 'var(--sunk)', padding: 10, borderRadius: 8, maxHeight: '60vh', overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: 12 }}>{txt}</pre>
       <button onClick={closeModal}>Close</button></>);
   };
   const restore = c => setModal(<>
@@ -470,7 +470,7 @@ export function HistoryPanel() {
     <p>To version <code>{c.short}</code>: <b>{c.subject}</b></p>
     <p className="muted">Project files and architecture will match this version. The current state is saved as a version first — you can undo the restore.</p>
     <div className="row">
-      <button className="danger" onClick={async () => { closeModal(); try { await C.restoreVersion(c.hash); toast('Restore', `Restored to ${c.short}`, '#3fb950'); } catch (e) { toast('Restore', e.message, '#ff7b72'); } }}>Restore</button>
+      <button className="danger" onClick={async () => { closeModal(); try { await C.restoreVersion(c.hash); toast('Restore', `Restored to ${c.short}`, 'var(--ok)'); } catch (e) { toast('Restore', e.message, 'var(--bad)'); } }}>Restore</button>
       <button onClick={closeModal}>Cancel</button>
     </div>
   </>);
@@ -491,7 +491,7 @@ export function HistoryPanel() {
           <div className="dot" />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="s">{c.subject}</div>
-            <div className="m"><code>{c.short}</code> · {C.ago(c.ts)}{c.files ? <> · {c.files} file(s) <span className="plus">+{c.plus}</span> <span className="minus">−{c.minus}</span></> : null}{i === 0 && <> · <b style={{ color: '#58a6ff' }}>current</b></>}</div>
+            <div className="m"><code>{c.short}</code> · {C.ago(c.ts)}{c.files ? <> · {c.files} file(s) <span className="plus">+{c.plus}</span> <span className="minus">−{c.minus}</span></> : null}{i === 0 && <> · <b style={{ color: 'var(--info)' }}>current</b></>}</div>
             <div className="a"><button onClick={() => show(c.hash)}>Changes</button>{i > 0 && <button onClick={() => restore(c)}><Ico n="restore" size={13} /> Restore to here</button>}</div>
           </div>
         </div>
@@ -505,7 +505,7 @@ export function useWarningToasts() {
   const { toast, flashCards, setSelectedId } = useUi();
   useCoreEvent('newWarnings', useRef(ws => {
     C.beep(660, 0.15); setTimeout(() => C.beep(990, 0.18), 160);
-    ws.slice(0, 4).forEach((w, i) => setTimeout(() => toast(C.SEV[w.severity].label, w.title, C.SEV[w.severity].color,
+    ws.slice(0, 4).forEach((w, i) => setTimeout(() => toast(C.SEV[w.severity].label, w.title, tone(C.SEV[w.severity].color),
       () => { flashCards(w.cards); if (w.cards[0]) setSelectedId(w.cards[0]); }), i * 350));
   }).current);
 }
