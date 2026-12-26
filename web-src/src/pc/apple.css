@@ -315,7 +315,6 @@ button.linkbtn, button.linkbtn:hover { background: none !important; border: 0 !i
   border-radius: 14px !important; background: var(--panel2) !important; box-shadow: 0 0 0 .5px var(--line), 0 6px 18px rgba(0, 0, 0, .35); font-weight: 400 !important; }
 .pc .ar-node:hover:not(:disabled) { background: var(--fill) !important; }
 .pc .ar-node.sel { box-shadow: 0 0 0 2px var(--acc), 0 8px 22px rgba(0, 0, 0, .45); }
-.pc .ar-node.planned { border: 1.5px dashed var(--mut2) !important; background: transparent !important; box-shadow: none; opacity: .75; cursor: default; }
 .ar-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .ar-top b { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ar-kind { margin-left: auto; font-size: 10.5px; color: var(--mut); background: var(--fill3); padding: 1px 7px; border-radius: 99px; flex: none; }
@@ -419,7 +418,6 @@ button.linkbtn, button.linkbtn:hover { background: none !important; border: 0 !i
 .lt-ct { display: flex; flex-direction: column; padding: 6px 12px; border-radius: 10px; background: var(--fill3); font-size: 12.5px; } .lt-ct small { color: var(--mut); font-size: 11px; }
 .lt-verdict { padding: 11px 14px; border-radius: 12px; background: var(--fill3); font-size: 13px; line-height: 1.5; }
 button.mini.bad { background: color-mix(in srgb, var(--bad) 20%, transparent) !important; color: var(--bad) !important; }
-.ar-node.planned.partial { border-style: solid; border-color: color-mix(in srgb, var(--warn) 45%, transparent); } .ar-node.planned.partial .ar-kind { color: var(--warn); }
 
 /* Secrets */
 .sc-panel .sc-list { display: flex; flex-direction: column; border-radius: 14px; background: var(--fill3); overflow: hidden; }

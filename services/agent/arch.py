@@ -3,7 +3,8 @@
 The Architecture tab (board cards) and the DevOps tab (docker containers) describe the same system. Here they are tied together:
 - every docker service is matched with a board card (by name, image or role);
 - a service that has no card yet gets one (and its links), so the Architecture tab always shows what really runs;
-- a card that has no container is reported as "not deployed yet" (the next update adds it);
+- a part without a container of its own (a library, a job, SQLite) is shown inside the container of the app;
+- what the cards and risks say about the deploy follows the real server, not the day the text was written (settle);
 - live state (running, health, CPU, memory) is read from the server on demand.
 """
 from __future__ import annotations
@@ -24,7 +25,7 @@ STORE = ("minio", "seaweedfs", "garage")
 TOOLS = ("mailpit", "mailhog", "adminer", "pgadmin", "grafana", "prometheus", "kuma", "beszel", "portainer", "dozzle", "redisinsight")
 FRONT = ("web", "frontend", "front", "ui", "client", "site", "www", "next", "vite")
 BACK = ("api", "backend", "back", "server", "app", "worker", "service", "core", "gateway")
-INPROC = ("engine", "auth", "backend", "ai", "other", "platform", "tools")  # things that live inside the app container: libraries, jobs, scripts, integrations
+INPROC = ("engine", "auth", "backend", "ai", "other", "platform", "tools", "module")  # things that live inside the app container: libraries, jobs, scripts, integrations
 PRETTY = {"postgres": "PostgreSQL", "mysql": "MySQL", "mariadb": "MariaDB", "mongo": "MongoDB", "redis": "Redis", "minio": "MinIO",
           "mailpit": "Mailpit", "mailhog": "MailHog", "caddy": "Caddy", "nginx": "Nginx", "traefik": "Traefik", "pgadmin": "pgAdmin"}
 
@@ -85,7 +86,7 @@ def match_cards(nodes: list[dict], cards: list[dict]) -> dict[str, str]:
     return out
 
 
-# ---------- "is this planned card already in the code?" ----------
+# ---------- which parts live inside the container of the app ----------
 # keyword stem in the card name / id → words that show it is implemented (library names, file names, imports)
 EVIDENCE = {
     "jwt": ("pyjwt", "jwt", "python-jose", "jose", "jsonwebtoken"),
@@ -184,36 +185,6 @@ def find_in_code(cards: list[dict], w: Path) -> tuple[dict[str, str], str, int]:
     return res
 
 
-def ai_prompt(cards: list[dict]) -> str:
-    lst = "\n".join(f'- id "{c["id"]}": {c.get("name", "")} ({c.get("category", "")}) — {str(c.get("why", ""))[:160]}' for c in cards)
-    return (
-        "You are checking which parts of the architecture are already implemented in THIS project folder (read-only; never edit anything).\n"
-        "For each item below decide by the REAL code (use Glob/Grep/Read; names in the list may be in another language or only roughly match the code):\n"
-        "- done: it is implemented and actually used (imported / registered / called / its file or table exists and is wired in)\n"
-        "- partial: something exists (a stub, an unused file, a TODO) but it is not finished or not wired in\n"
-        "- missing: no trace of it\n"
-        "Be quick: look at dependency files first (requirements, package.json), then grep for the key words, open only what you need. Do not review code quality.\n\n"
-        f"Items:\n{lst}\n\n"
-        'Answer with ONLY one JSON object, nothing else: {"cards":[{"id":"<id>","status":"done|partial|missing","evidence":"relative/path.py:LINE or library name","note":"max 12 words"}]}'
-    )
-
-
-def parse_ai(text: str, ids: set[str]) -> dict[str, dict]:
-    import json
-    m = re.search(r"\{.*\}", text or "", re.S)
-    if not m:
-        return {}
-    try:
-        data = json.loads(m.group(0))
-    except ValueError:
-        return {}
-    out = {}
-    for x in data.get("cards") or []:
-        if isinstance(x, dict) and x.get("id") in ids and x.get("status") in ("done", "partial", "missing"):
-            out[x["id"]] = {"status": x["status"], "evidence": str(x.get("evidence") or "")[:160], "note": str(x.get("note") or "")[:120]}
-    return out
-
-
 def static(p: dict, w: Path) -> dict:
     """Containers from the last saved service map + the project's cards, without touching the server."""
     g = DT.load(w).get("graph") or {}
@@ -227,30 +198,68 @@ def static(p: dict, w: Path) -> dict:
     linked = set(cmap.values())
     # Libraries and logic (JWT, scheduler, embeddings…) live inside the backend container, not in their own one
     host = next((n for n in nodes if n["kind"] == "backend"), None)
-    scan, partial = {"files": 0, "dir": "", "sig": "", "free": []}, {}
     if host:
-        free = [c for c in cards if c["id"] not in linked and c.get("category") in INPROC]
+        free = [c for c in cards if c["id"] not in linked and (c.get("category") in INPROC or re.search(r"sqlite|duckdb", c.get("name", ""), re.I))]
         code = Path(p["workDir"]) if p.get("workDir") and Path(p["workDir"]).is_dir() else w
-        traces, sig, nfiles = find_in_code(free, code) if free and nodes else ({}, "", 0)
-        ai = (DT.load(w).get("ai_verify") or {}).get("cards") or {}
-        mods = []
-        for c in free:
-            v = ai.get(c["id"]) or {}
-            if c["id"] in traces:
-                mods.append({"id": c["id"], "name": c["name"], "category": c.get("category"), "proof": traces[c["id"]]})
-            elif v.get("status") == "done":
-                mods.append({"id": c["id"], "name": c["name"], "category": c.get("category"), "proof": "AI: " + (v.get("evidence") or v.get("note") or "found in the code")})
-            elif v.get("status") == "partial":
-                partial[c["id"]] = v.get("note") or "partly in the code"
-        host["modules"] = mods
-        linked |= {m["id"] for m in mods}
-        scan = {"files": nfiles, "dir": Path(code).name, "sig": sig, "free": [c["id"] for c in free if c["id"] not in linked]}
-    missing = [{"id": c["id"], "name": c["name"], "category": c.get("category"),
-                "why": ("Partly there: " + partial[c["id"]]) if c["id"] in partial else "Nothing for it in the code yet", "partial": c["id"] in partial}
-               for c in cards if c["id"] not in linked]
+        traces = find_in_code(free, code)[0] if free else {}
+        host["modules"] = [{"id": c["id"], "name": c["name"], "category": c.get("category"), "proof": traces[c["id"]]} for c in free if c["id"] in traces]
     od = (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {})
-    return {"nodes": nodes, "edges": g.get("edges") or [], "entry": g.get("entry"), "notDeployed": missing if nodes else [],
-            "deployed": bool(nodes) and bool(od.get("ok") and not od.get("deleted")), "scan": scan, "endpoints": (p.get("board") or {}).get("endpoints") or []}
+    return {"nodes": nodes, "edges": g.get("edges") or [], "entry": g.get("entry"),
+            "deployed": bool(nodes) and bool(od.get("ok") and not od.get("deleted")), "endpoints": (p.get("board") or {}).get("endpoints") or []}
+
+
+# ---------- the words follow the server ----------
+NOT_YET = re.compile(r"not (?:yet )?(?:deployed|published|hosted)|(?:runs?|running|works?) (?:only )?(?:on|from) (?:the|your|this|a) (?:own )?(?:pc|computer|laptop)|\blocal(?:ly)?\b[^.]{0,12}\b(?:run|only|for now)|localhost"
+                     r"|не (?:задепло|развёрн|развер|опубликован|розгорн)|локальн|на (?:этом |цьому |вашем )?(?:пк|компьютер|комп.ютер)", re.I)
+NO_HTTPS = re.compile(r"\b(?:no|without|missing|lacks?|not)\b[^.]{0,30}\b(?:https|tls|ssl)\b|\b(?:https|tls|ssl)\b[^.]{0,25}\b(?:missing|absent|not (?:set|enabled|configured|used))|\b(?:plain|unencrypted) http\b|unencrypted (?:traffic|connection|transport)"
+                      r"|(?:нет|без|немає|отсутств\w*|відсутн\w*)[^.]{0,20}(?:https|tls|ssl)", re.I)
+OTHER_TLS = re.compile(r"verif|validat|провер|перевір|database|postgres|mysql|mongo|redis|smtp|mail|\bбаз", re.I)  # another connection, or a mistake in the code: a certificate of the site does not cure it
+OURS = "Runs on your server"
+
+
+def settle(board: dict, url: str, https: bool) -> tuple[dict, list[str], bool]:
+    """What the architecture says about the deploy, corrected by what is really there. -> (board, titles of the risks that are closed, changed)
+    Only sentences that are proven wrong are touched. url: the public address that has just answered; https: with a valid certificate, and http leads to it."""
+    if not url:
+        return board, [], False
+    now = f"{OURS} at {url}" + (", behind Caddy with HTTPS." if https else ".")
+    cards, changed = [], False
+    for c in board.get("cards") or []:
+        why = c.get("why") or ""
+        if c.get("category") == "hosting" and (NOT_YET.search(why) or NOT_YET.search(c.get("name") or "") or why.startswith(OURS)):
+            new = {**c, "why": now, "name": "VPS + Caddy" if NOT_YET.search(c.get("name") or "") else c.get("name")}
+            changed |= new != c
+            c = new
+        cards.append(c)
+    keep, closed = [], []
+    for x in board.get("warnings") or []:
+        t = x.get("title") or ""
+        gone = re.search(r"not (?:yet )?deployed", t, re.I) or (https and NO_HTTPS.search(t) and not OTHER_TLS.search(t))
+        (closed.append(t) if gone else keep.append(x))
+    return {**board, "cards": cards, "warnings": keep}, closed, changed or bool(closed)
+
+
+_SEEN: dict[str, tuple[float, bool, bool]] = {}
+
+
+async def reach(url: str, fresh: bool = False) -> tuple[bool, bool]:
+    """Does the site answer, and is it really HTTPS: (answers, valid certificate and http leads to https). Asked once in ten minutes."""
+    import httpx
+    hit = _SEEN.get(url)
+    if hit and not fresh and time.time() - hit[0] < 600:
+        return hit[1], hit[2]
+    up = safe = False
+    try:
+        async with httpx.AsyncClient(timeout=8, follow_redirects=False) as c:  # the certificate is checked: a wrong one is an error here
+            r = await c.get(url)
+            up = r.status_code < 500
+            if up and url.startswith("https://"):
+                r = await c.get("http://" + url[8:])
+                safe = r.status_code in (301, 302, 307, 308) and r.headers.get("location", "").startswith("https://")
+    except (httpx.HTTPError, OSError, ValueError):
+        pass
+    _SEEN[url] = (time.time(), up, safe)
+    return up, safe
 
 
 def _stats_names(out: str) -> dict[str, dict]:

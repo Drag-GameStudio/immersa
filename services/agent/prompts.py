@@ -133,6 +133,9 @@ def header(p: dict) -> str:
            "Never ssh/scp to the server yourself and never ask for server passwords or keys — Immersa holds the access. "
            "Change deploy files (docker-compose.yml etc.) in the folder shown by `immersa-devops info`, then run `immersa-devops up`.\n"
            ) if deployed and not is_ro(p) else ""
+    url = (((p.get("meta") or {}).get("deploy") or {}).get("oracle") or {}).get("url")
+    if deployed and url:
+        srv += f"The app is live at {url}. In the architecture never call it local or not deployed" + (", and do not list missing HTTPS as a risk: Caddy on the server gives every site a certificate" if url.startswith("https://") else "") + ".\n"
     secrets = _SS.prompt_block(p['workDir'], Path(p['workDir']) / '.immersa_cache' / 'deploy')
     try:
         _names = [x["name"] for x in (_SS.list_all(p['workDir'], Path(p['workDir']) / '.immersa_cache' / 'deploy').get("secrets") or [])

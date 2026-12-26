@@ -1130,7 +1130,7 @@ function dvBlocks() {
       for (const n of A.nodes) {
         const l = n.live, cls = !l ? 'idle' : l.state === 'running' ? (l.health === 'unhealthy' ? 'bad' : l.health === 'starting' ? 'warn' : 'ok') : l.state === 'missing' ? 'bad' : l.state === 'restarting' ? 'warn' : 'off';
         const ports = [...new Set(nodePorts(n))];
-        B.push({ t: 'item', title: n.label || n.id, sub: `${n.kind || ''} · ${l?.status || (n.planned ? 'planned' : 'not running')}${ports.length ? ' · :' + ports.join(' :') : ' · internal'}`, stripe: { ok: okc, warn: warnc, bad: badc, off: '#636366', idle: '#636366' }[cls], click: 'dv:mon:' + n.id, active: dv.sel === n.id, titleSize: 22, subSize: 17, mb: 4 });
+        B.push({ t: 'item', title: n.label || n.id, sub: `${n.kind || ''} · ${l?.status || 'not running'}${ports.length ? ' · :' + ports.join(' :') : ' · internal'}`, stripe: { ok: okc, warn: warnc, bad: badc, off: '#636366', idle: '#636366' }[cls], click: 'dv:mon:' + n.id, active: dv.sel === n.id, titleSize: 22, subSize: 17, mb: 4 });
         if (dv.sel === n.id) {
           const f = []; if (l?.cpu) f.push('CPU ' + l.cpu); if (l?.mem) f.push('memory ' + String(l.mem).split('/')[0].trim()); if (n.image) f.push(String(n.image).replace('build: ', '')); if (n.volumes?.length) f.push('data: ' + n.volumes.join(', '));
           if (f.length) T(f.join(' · '), { size: 16, color: '#93a4b8', mono: true });
@@ -1353,7 +1353,7 @@ function dvScene() {
       keys.forEach((k, ki) => colsM.get(k).slice(0, 4).forEach((n, ri) => {
         const l = n.live, cls = !l ? 'idle' : l.state === 'running' ? (l.health === 'unhealthy' ? 'bad' : l.health === 'starting' ? 'warn' : 'ok') : l.state === 'missing' ? 'bad' : l.state === 'restarting' ? 'warn' : 'off';
         const col = { ok: C0.green, warn: C0.amber, bad: C0.red, off: C0.grey, idle: C0.grey }[cls], ports = [...new Set(nodePorts(n))], rr = (rowsMax - Math.min(4, colsM.get(k).length)) / 2 + ri;
-        P('nd:' + n.id, 2.7 + ki * 1.8, a + rr * 1.15, 1.6, 1.05, { label: n.kind || 'service', title: n.label || n.id, titleSize: 30, sub: `${l?.status || (n.planned ? 'planned' : 'not running')}${ports.length ? ' · :' + ports.join(' :') : ''}`, color: col, active: dv.sel === n.id, click: 'dv:mon:' + n.id });
+        P('nd:' + n.id, 2.7 + ki * 1.8, a + rr * 1.15, 1.6, 1.05, { label: n.kind || 'service', title: n.label || n.id, titleSize: 30, sub: `${l?.status || 'not running'}${ports.length ? ' · :' + ports.join(' :') : ''}`, color: col, active: dv.sel === n.id, click: 'dv:mon:' + n.id });
       }));
       for (const e of A.edges || []) if (nodes.some(n => n.id === e.from) && nodes.some(n => n.id === e.to)) E.push(['nd:' + e.from, 'nd:' + e.to]);
       if (dv.sel && nodes.some(n => n.id === dv.sel)) {

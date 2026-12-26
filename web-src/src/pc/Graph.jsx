@@ -175,6 +175,18 @@ export default function Graph({ fitRef }) {
   // ---------- связи ----------
   const byId = useMemo(() => new Map(b.cards.map(c => [c.id, c])), [b.cards]);
   const hl = trace ? new Set(trace.path.slice(0, -1).map((id, i) => [id, trace.path[i + 1]].sort().join('>'))) : null;
+  // A label may use only the free space between the cards: a card covers what is under it. The full text is in the details of the card.
+  const fitLabel = (t, x, y) => {
+    let room = 400;
+    for (const c of b.cards) {
+      if (!c.pos2d) continue;
+      const [cx, cy] = c.pos2d; if (y < cy - 4 || y - 12 > cy + CH + 40) continue;
+      if (x > cx && x < cx + CW) return '';
+      room = Math.min(room, 2 * (x < cx ? cx - x : x - cx - CW) - 6);
+    }
+    const n = Math.floor(room / 5.9);
+    return t.length <= n ? t : n < 5 ? '' : t.slice(0, n - 1).trimEnd() + '…';
+  };
   const links = b.links.map((l, i) => {
     const [x1, y1] = centerOf(byId.get(l.from)), [x2, y2] = centerOf(byId.get(l.to));
     const [ex, ey] = edgePoint(x2, y2, x1, y1), [sx, sy] = edgePoint(x1, y1, x2, y2);
@@ -182,10 +194,11 @@ export default function Graph({ fitRef }) {
     const cx = mx - dy / len * 24, cy = my + dx / len * 24;
     const col = C.LINK_COLORS[l.kind] || '#8b949e', kind = C.LINK_COLORS[l.kind] ? l.kind : 'file';
     const st = hl ? (hl.has([l.from, l.to].sort().join('>')) ? 'on' : 'dim') : '';
+    const lx = (sx + 2 * cx + ex) / 4, ly = (sy + 2 * cy + ey) / 4 - 4;
     return (
       <g key={i}>
         <path className={'lnk ' + st} d={`M${sx},${sy} Q${cx},${cy} ${ex},${ey}`} stroke={col} markerEnd={`url(#ar-${kind})`} />
-        <text className={'lbl ' + (st === 'dim' ? 'dim' : '')} x={(sx + 2 * cx + ex) / 4} y={(sy + 2 * cy + ey) / 4 - 4} fill={col} textAnchor="middle">{l.label || l.kind}</text>
+        <text className={'lbl ' + (st === 'dim' ? 'dim' : '')} x={lx} y={ly} fill={col} textAnchor="middle">{fitLabel(l.label || l.kind, lx, ly)}</text>
       </g>
     );
   });

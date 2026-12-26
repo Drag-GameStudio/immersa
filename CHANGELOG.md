@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**The architecture says what is really there**
+- After a deploy the real site is asked. “Not deployed yet” and “No HTTPS” disappear from the cards and risks when the site answers with a valid certificate. Projects that are live already are corrected when they are opened.
+- The “planned” tiles and the “Check code” button are gone from DevOps. Parts without a container of their own are listed inside the container of the app.
+- A deploy from the chat now publishes the HTTPS address too, as the Deploy button does.
+- Labels of links on the map no longer run under the cards.
+
 **A new look**
 - What is selected stands in brackets, the brackets of the logo. Colour is only used where it says something: a state or a kind of component. No glass, glow, gradients or pills.
 - The light theme is a real one now, not the dark one inverted. All text colours of both themes are checked for contrast in the tests.
