@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**VR looks like the PC app**
+- The same colours, font and brackets as on the PC. The stars, glow, rings and the old name are gone from the headset.
+- Links leave a card at its side and pass behind other cards, so they no longer cross the text. The arrow touches the card it points at.
+- Card names take two lines instead of being cut, and the number of risks is written on the card.
+- The buttons of a section are in the main panel in front of you; the separate menu on the side is gone. Windows no longer cover each other.
+- While a request runs, the cards it does not touch are dimmed and only the current step is named.
+- Windows stand in new places. Cards you placed yourself stay where they are; “Arrange” puts them in the new order.
+
 **The architecture says what is really there**
 - After a deploy the real site is asked. “Not deployed yet” and “No HTTPS” disappear from the cards and risks when the site answers with a valid certificate. Projects that are live already are corrected when they are opened.
 - The “planned” tiles and the “Check code” button are gone from DevOps. Parts without a container of their own are listed inside the container of the app.
