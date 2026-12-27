@@ -1,10 +1,11 @@
 import * as THREE from 'three';
-import { FONT as AFONT } from './theme.js';
+import { FONT, T, cap } from './theme.js';
+const T_ = T; // some functions use T for their own list
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
 import * as C from '../core.js';
 import { ICONS } from '../icons.js';
-import { createSky, createFloor, createFlowMaterial, FlowCurve, frameTexture, createBeam, createOrbit } from './effects.js';
+import { createSky, createFloor, createFlowMaterial, FlowCurve, linkBetween, createBrackets, showBrackets } from './effects.js';
 import { createWorlds } from './worlds3d.js';
 const { state } = C;
 
@@ -13,8 +14,7 @@ const offs = [], timers = [];
 const on = (e, f) => { offs.push(C.on(e, f)); };
 
 const V = () => new THREE.Vector3();
-const _a = V(), _b = V(), _c = V(), _d = V(), _up = new THREE.Vector3(0, 1, 0);
-const easeOutBack = t => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
+const _a = V(), _b = V(), _up = new THREE.Vector3(0, 1, 0);
 
 // =====================================================================
 // СЦЕНА И ЭФФЕКТЫ
@@ -34,9 +34,7 @@ container.appendChild(renderer.domElement);
 const vrButton = VRButton.createButton(renderer); container.appendChild(vrButton);
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.FogExp2(0x03050a, 0.03);
-const RICH = QUALITY === 'sharp';
-const sky = createSky(RICH); scene.add(sky);
+scene.add(createSky());
 const camera = new THREE.PerspectiveCamera(80, innerWidth / innerHeight, 0.05, 200);
 scene.add(camera); // дети камеры (вспышка перехода между мирами) следуют за головой
 // миры: у каждого своя группа объектов; globalG — то, что видно во всех мирах кроме меню (заголовок проекта)
@@ -49,43 +47,13 @@ camera.lookAt(0, 1.5, -1);
 const onResize = () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); };
 addEventListener('resize', onResize);
 
-function radialTex(inner = 'rgba(255,255,255,1)', outer = 'rgba(255,255,255,0)', size = 128) {
-  const cv = document.createElement('canvas'); cv.width = cv.height = size;
-  const ctx = cv.getContext('2d'), g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  g.addColorStop(0, inner); g.addColorStop(0.35, inner.replace(/[\d.]+\)$/, '0.35)')); g.addColorStop(1, outer);
-  ctx.fillStyle = g; ctx.fillRect(0, 0, size, size);
+const DOT = (() => { // a round dot, for the pointer and for a request on its way
+  const cv = document.createElement('canvas'); cv.width = cv.height = 64; const c = cv.getContext('2d');
+  c.fillStyle = 'rgb(255,255,255)'; c.beginPath(); c.arc(32, 32, 28, 0, 7); c.fill();
   const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
-}
-const GLOW = radialTex();
-const glowSprite = (color, opacity = 0.5) => new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false }));
-
-// звёзды
-const stars = (() => {
-  const n = 900, pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) {
-    const r = 25 + Math.random() * 25, th = Math.random() * Math.PI * 2, ph = Math.acos(Math.random() * 1.6 - 0.6);
-    pos.set([r * Math.sin(ph) * Math.cos(th), r * Math.cos(ph) + 2, r * Math.sin(ph) * Math.sin(th)], i * 3);
-    const c = new THREE.Color().setHSL(0.55 + Math.random() * 0.2, 0.6, 0.6 + Math.random() * 0.4);
-    col.set([c.r, c.g, c.b], i * 3);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  const p = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.12, map: GLOW, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
-  scene.add(p); return p;
 })();
-// пол: сетка + свечение
-const floor = createFloor(); scene.add(floor);
-const orbit = createOrbit(GLOW); orbit.visible = false; scene.add(orbit); // без «космической пыли» — спокойнее
-const floorGlow = new THREE.Mesh(new THREE.CircleGeometry(3.2, 48), new THREE.MeshBasicMaterial({ map: radialTex('rgba(47,129,247,0.55)'), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-floorGlow.rotation.x = -Math.PI / 2; floorGlow.position.y = 0.002; scene.add(floorGlow);
-// парящие пылинки
-const dust = (() => {
-  const n = 220, pos = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) pos.set([(Math.random() - 0.5) * 8, Math.random() * 3, (Math.random() - 0.5) * 8], i * 3);
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const p = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.02, map: GLOW, color: 0x7aa7ff, transparent: true, opacity: 0.18, depthWrite: false, blending: THREE.AdditiveBlending }));
-  scene.add(p); return p;
-})();
+const dotSprite = (color, opacity = 1) => new THREE.Sprite(new THREE.SpriteMaterial({ map: DOT, color, transparent: true, opacity, depthWrite: false }));
+scene.add(createFloor());
 
 // =====================================================================
 // ХОЛСТЫ И ТЕКСТ
@@ -145,7 +113,6 @@ function rrect(ctx, x, y, w, h, r, fill, stroke, lw = 2) {
   if (fill) { ctx.fillStyle = fill; ctx.fill(); }
   if (stroke) { ctx.lineWidth = lw; ctx.strokeStyle = stroke; ctx.stroke(); }
 }
-const FONT = AFONT;
 
 // =====================================================================
 // ОКНА: двигаются, авто-высота с плавным раскрытием, скролл стиком
@@ -154,24 +121,24 @@ const PPM = 1500, K = QS.k, HEAD_H = 0.056, PAD = 22; // K — реальное 
 const RENDER_GAP = { console: 400, chat: 250 };
 let renderBudget = 1;
 const windows = new Map();
-const LAYOUT_KEY = 'vrsb-vr-layout';
+const LAYOUT_KEY = 'immersa-vr-layout'; // new places for the windows, so the old saved ones do not apply
 let savedLayout = JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}');
 const DEFAULTS = { // угол (рад, минус — слева), дистанция, высота шапки
-  dock: [0, 0.7, 1.0], details: [0.62, 0.85, 1.45], chat: [-0.62, 0.85, 1.45], code: [0.62, 0.85, 1.45], console: [-1.3, 0.95, 1.42],
+  dock: [0, 0.8, 1.2], details: [0.84, 0.9, 1.5], chat: [-0.84, 0.9, 1.5], code: [0.84, 0.9, 1.5], console: [-1.3, 0.95, 1.42],
   history: [-2.5, 1.0, 1.45], prompt: [0.55, 0.78, 1.35], import: [0, 0.8, 1.2],
-  logic: [0.62, 0.85, 1.45], devopsw: [0.62, 0.85, 1.45], menu_hub: [1.15, 0.9, 1.35], menu_arch: [1.15, 0.9, 1.35], menu_logic: [1.15, 0.9, 1.35], menu_code: [1.15, 0.9, 1.35], menu_devops: [0, 1.5, 2.0], warnings: [0.68 + 0.55, 0.9, 1.45], endpoints: [1.85, 0.95, 1.45], sim: [2.45, 1.0, 1.45],
+  logic: [0.84, 0.9, 1.5], devopsw: [0.84, 0.9, 1.5], menu_devops: [0, 1.5, 2.0], warnings: [0.68 + 0.55, 0.9, 1.45], endpoints: [1.85, 0.95, 1.45], sim: [2.45, 1.0, 1.45],
 };
 function headPos() { const p = V(); camera.getWorldPosition(p); if (!renderer.xr.isPresenting) p.set(0, 1.6, 0); return p; }
 
 // Плавная прокрутка: текст рисуется один раз в высокую «полосу» (slab), а прокрутка — это сдвиг UV-координат
 // текстуры на видеокарте, без перерисовки холста. Полоса перерисовывается, только когда прокрутка выходит за её край.
 const SLAB_EXTRA = 760;
-const BORDER_MAT = new THREE.LineBasicMaterial({ color: 0x48484a, transparent: true, opacity: 0.35 });
-const SB_MAT = new THREE.MeshBasicMaterial({ color: 0x8e8e93, transparent: true, opacity: 0.6, depthWrite: false });
+const BORDER_MAT = new THREE.LineBasicMaterial({ color: 0x3a4144 });
+const SB_MAT = new THREE.MeshBasicMaterial({ color: 0x59646a, transparent: true, opacity: 0.9, depthWrite: false });
 const FADE_TEX = (() => {
   const cv = document.createElement('canvas'); cv.width = 4; cv.height = 64; const c = cv.getContext('2d'), g = c.createLinearGradient(0, 0, 0, 64);
-  g.addColorStop(0, 'rgba(7,10,16,0)'); g.addColorStop(1, 'rgba(7,10,16,0.95)'); c.fillStyle = g; c.fillRect(0, 0, 4, 64);
-  return new THREE.CanvasTexture(cv);
+  g.addColorStop(0, 'rgba(37,41,43,0)'); g.addColorStop(1, 'rgba(37,41,43,0.95)'); c.fillStyle = g; c.fillRect(0, 0, 4, 64);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
 })();
 // The icons of the PC UI, drawn on a canvas: the same outline paths (icons.js) through Path2D, so VR and PC show one icon set instead of emoji.
 const iconPaths = {};
@@ -204,7 +171,7 @@ class Win {
     this.fade = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: FADE_TEX, transparent: true, depthWrite: false }));
     this.fade.position.z = 0.001; this.fade.visible = false; this.body.add(this.fade);
     // подсветка под лучом — отдельная полупрозрачная плашка, без перерисовки текстуры
-    this.hl = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0x58a6ff, transparent: true, opacity: 0.16, depthWrite: false }));
+    this.hl = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xe9edec, transparent: true, opacity: 0.1, depthWrite: false }));
     this.hl.position.z = 0.0015; this.hl.visible = false; this.body.add(this.hl);
     this.group.add(this.head, this.body);
     (world ? worldGroups[world] : scene).add(this.group); windows.set(id, this);
@@ -228,15 +195,16 @@ class Win {
     this.headSig = sig;
     const cv = this.head.userData.canvas, ctx = cv.getContext('2d'), W = this.W, H = Math.round(HEAD_H * PPM);
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); ctx.setTransform(K, 0, 0, K, 0, 0);
-    rrect(ctx, 2, 2, W - 4, H - 4, 26, 'rgba(44,44,46,0.92)');
-    ctx.fillStyle = 'rgba(235,235,245,0.3)'; rrect(ctx, W / 2 - 36, 10, 72, 7, 3.5, 'rgba(235,235,245,0.3)');
-    const hasIco = drawIco(ctx, this.icon, 28, H / 2 - 17, 34, '#f5f5f7');
-    ctx.fillStyle = '#f5f5f7'; ctx.font = FONT(32, true); ctx.fillText(this.title, hasIco ? 74 : 30, H / 2 + 14);
+    rrect(ctx, 0, 0, W, H + 20, 14, T.panel2);
+    rrect(ctx, W / 2 - 32, 9, 64, 5, 2.5, T.line2);
+    const hasIco = drawIco(ctx, this.icon, 28, H / 2 - 17, 34, T.mut);
+    ctx.fillStyle = T.text; ctx.font = FONT(32, true); ctx.fillText(this.title, hasIco ? 74 : 30, H / 2 + 14);
     if (this.badge) {
       ctx.font = FONT(26, true); const bw = ctx.measureText(this.badge).width + 28, bx = W - 92 - bw;
-      rrect(ctx, bx, H / 2 - 20, bw, 40, 20, this.badgeColor); ctx.fillStyle = '#fff'; ctx.fillText(this.badge, bx + 14, H / 2 + 9);
+      ctx.fillStyle = this.badgeColor === '#2f81f7' ? T.mut : this.badgeColor; ctx.fillText(this.badge, bx + 14, H / 2 + 11);
     }
-    ctx.fillStyle = 'rgba(235,235,245,0.6)'; ctx.font = FONT(32, true); ctx.fillText(this.collapsed ? '›' : '⌄', W - 52, H / 2 + 10);
+    const cx = W - 44, cy = H / 2 + 2, d = this.collapsed ? -7 : 7; // points up when the window can be folded, down when it can be opened
+    ctx.strokeStyle = T.mut; ctx.lineWidth = 4; ctx.lineCap = ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(cx - 11, cy + d / 2); ctx.lineTo(cx, cy - d / 2); ctx.lineTo(cx + 11, cy + d / 2); ctx.stroke();
     this.head.userData.tex.needsUpdate = true;
   }
   layout(ctx) {
@@ -248,8 +216,8 @@ class Win {
       if (b.t === 'gap') { y += b.h ?? 10; continue; }
       if (b.t === 'hdr') {
         const yy = y;
-        push(c => { c.font = FONT(21, true); c.fillStyle = '#7d8b9f'; c.fillText(b.text.toUpperCase(), PAD, yy + 22); c.fillStyle = '#1f2937'; c.fillRect(PAD, yy + 32, inner, 2); }, yy, yy + 44);
-        y += 44; continue;
+        push(c => { c.fillStyle = T.line; c.fillRect(PAD, yy + 6, inner, 2); c.font = FONT(23, true); c.fillStyle = T.text; c.fillText(b.text, PAD, yy + 40); }, yy, yy + 54);
+        y += 54; continue;
       }
       if (b.t === 'text') {
         const size = b.size || 26, lh = Math.round(size * 1.32), bx = b.bg || b.border ? 16 : 0, indent = b.indent || 0;
@@ -260,7 +228,7 @@ class Win {
         const h = lines.length * lh + bx * 1.4;
         const x = b.align === 'right' ? W - PAD - tw : PAD + indent, yy = y;
         push((c, hov, top, bot) => {
-          if (b.bg || b.border || hov) rrect(c, x, yy, tw, h, 16, hov ? (b.bg ? lighten(b.bg) : '#ffffff10') : b.bg, b.border, 2);
+          if (b.bg || b.border) rrect(c, x, yy, tw, h, 8, b.bg, b.border, 2);
           c.font = FONT(size, b.bold, b.mono); c.fillStyle = b.color || '#e6edf3';
           const base = yy + bx * 0.7 - lh * 0.26, i0 = Math.max(0, Math.floor((top - base) / lh) - 1), i1 = Math.min(lines.length, Math.ceil((bot - base) / lh) + 1);
           for (let i = i0; i < i1; i++) c.fillText(lines[i], x + bx, base + (i + 1) * lh);
@@ -271,7 +239,7 @@ class Win {
       if (b.t === 'item') {
         const yy = y, x = PAD, w = inner, p = 16;
         let bw = 0;
-        ctx.font = FONT(19, true); if (b.badge) bw = ctx.measureText(b.badge).width + 22;
+        ctx.font = FONT(19, true); if (b.badge) bw = ctx.measureText(b.badge).width;
         ctx.font = FONT(b.titleSize || 26, true);
         const tl = wrap(ctx, b.title || '', w - p * 2 - (bw ? bw + 12 : 0));
         ctx.font = FONT(b.subSize || 22, false, b.mono);
@@ -279,9 +247,9 @@ class Win {
         const tlh = Math.round((b.titleSize || 26) * 1.3), slh = Math.round((b.subSize || 22) * 1.35);
         const h = p * 1.6 + tl.length * tlh + (sl.length ? 6 + sl.length * slh : 0);
         push((c, hov) => {
-          rrect(c, x, yy, w, h, 16, hov ? '#1d2a3d' : (b.bg || '#121a26'), b.active ? '#58a6ff' : (b.border || '#223044'), b.active ? 4 : 2);
-          if (b.stripe) { c.fillStyle = b.stripe; c.beginPath(); c.roundRect(x, yy, 7, h, [16, 0, 0, 16]); c.fill(); }
-          if (b.badge) { c.font = FONT(19, true); rrect(c, x + p, yy + p * 0.8, bw, 30, 8, b.badgeColor || '#30363d'); c.fillStyle = b.badgeText || '#0b0f17'; c.fillText(b.badge, x + p + 11, yy + p * 0.8 + 22); }
+          rrect(c, x, yy, w, h, 8, T.panel2, b.border, 2);
+          if (b.active) brackets(c, x, yy, w, h);
+          if (b.badge) { c.font = FONT(19, true); c.fillStyle = !b.badgeColor || b.badgeColor === '#30363d' ? T.mut : b.badgeColor; c.fillText(b.badge, x + p, yy + p * 0.8 + tlh * 0.76); }
           c.font = FONT(b.titleSize || 26, true); c.fillStyle = b.color || '#e6edf3';
           tl.forEach((l, i) => c.fillText(l, x + p + (bw ? bw + 12 : 0), yy + p * 0.8 + (i + 1) * tlh - tlh * 0.24));
           c.font = FONT(b.subSize || 22, false, b.mono); c.fillStyle = b.subColor || '#9da7b3';
@@ -300,10 +268,11 @@ class Win {
           if (x + bw > W - PAD && x > PAD) { x = PAD; rowY += bh + gap; }
           const bx = x, by = rowY;
           push((c, hov) => {
-            const fill = it.danger ? '#ff453a' : it.active ? '#0a84ff' : hov && !it.disabled ? 'rgba(118,118,128,0.42)' : 'rgba(118,118,128,0.26)';
-            rrect(c, bx, by, bw, bh, bh / 2, fill);
-            c.globalAlpha = it.disabled ? 0.35 : 1; c.font = FONT(size, true); c.fillStyle = '#ffffff';
-            if (ico) drawIco(c, ico, bx + 15, by + bh / 2 - size * 0.475, size * 0.95, '#ffffff', 1.9);
+            const ink = it.danger || it.pri ? T.on : T.text; // the main action is solid, what is selected stands in brackets
+            rrect(c, bx, by, bw, bh, 8, it.danger ? T.bad : it.pri ? T.text : 'rgba(233,237,236,0.1)');
+            if (it.active) brackets(c, bx, by, bw, bh);
+            c.globalAlpha = it.disabled ? 0.35 : 1; c.font = FONT(size, true); c.fillStyle = ink;
+            if (ico) drawIco(c, ico, bx + 15, by + bh / 2 - size * 0.475, size * 0.95, ink, 1.9);
             c.fillText(it.label, bx + 17 + iw, by + bh / 2 + size * 0.36); c.globalAlpha = 1;
           }, by, by + bh);
           if (!it.disabled) regions.push({ id: it.id, x: bx, y: by, w: bw, h: bh, op: ops.length - 1 });
@@ -397,11 +366,11 @@ class Win {
     this.hl.scale.set(r.w / PPM, r.h / PPM, 1);
   }
   update(dt, now) {
-    const tgt = this.shown ? 1 : 0; // окна появляются и прячутся с пружиной, как в visionOS
+    const tgt = this.shown ? 1 : 0; 
     if (this.ap !== tgt) { this.ap += (tgt - this.ap) * Math.min(1, dt * 11); if (Math.abs(tgt - this.ap) < 0.01) this.ap = tgt; }
     this.group.visible = this.ap > 0.01;
     if (!this.group.visible) return;
-    const k = tgt ? easeOutBack(this.ap) : this.ap; this.group.scale.setScalar(0.55 + 0.45 * k);
+    this.group.scale.setScalar(0.92 + 0.08 * this.ap);
     if (this.dirty && renderBudget > 0 && now - this.lastRender > (RENDER_GAP[this.id] || 120)) { renderBudget--; this.render(); }
     if (!this.collapsed && this.laid && Math.abs(this.scrollT - this.scroll) > 0.3) { // инерционная прокрутка
       this.scroll += (this.scrollT - this.scroll) * Math.min(1, dt * 13);
@@ -409,7 +378,7 @@ class Win {
       if (!this.paintSlab(false)) this.applyScroll();
     }
     if (this.body.scale.y !== 1) { this.body.scale.y += (1 - this.body.scale.y) * Math.min(1, dt * 9); if (Math.abs(1 - this.body.scale.y) < 0.004) this.body.scale.y = 1; }
-    this.body.position.y = -HEAD_H / 2 - 0.006 - (this.visH * this.body.scale.y) / 2;
+    this.body.position.y = -HEAD_H / 2 - (this.visH * this.body.scale.y) / 2;
   }
   regionAt(uv) {
     const x = uv.x * this.W, y = (1 - uv.y) * this.visPx + this.scroll;
@@ -418,7 +387,12 @@ class Win {
   scrollBy(px) { const max = Math.max(0, this.contentH - this.visPx); this.scrollT = Math.max(0, Math.min(max, this.scrollT + px)); }
   pulse() {}
 }
-function lighten(hex) { return hex.length === 7 ? hex + 'cc' : '#1d2a3d'; }
+// the brackets of the logo, drawn inside a button or a row
+function brackets(c, x, y, w, h) {
+  const l = Math.min(12, h / 4); c.strokeStyle = T.acc; c.lineWidth = 4; c.lineCap = 'butt'; c.lineJoin = 'miter'; c.beginPath();
+  c.moveTo(x + 2 + l, y + 2); c.lineTo(x + 2, y + 2); c.lineTo(x + 2, y + h - 2); c.lineTo(x + 2 + l, y + h - 2);
+  c.moveTo(x + w - 2 - l, y + 2); c.lineTo(x + w - 2, y + 2); c.lineTo(x + w - 2, y + h - 2); c.lineTo(x + w - 2 - l, y + h - 2); c.stroke();
+}
 function saveLayout() {
   savedLayout = {};
   for (const [id, w] of windows) savedLayout[id] = { p: w.group.position.toArray(), q: w.group.quaternion.toArray(), c: w.collapsed };
@@ -431,74 +405,47 @@ const dirty = (...ids) => ids.forEach(id => { const w = windows.get(id); if (w) 
 // =====================================================================
 const cardMeshes = new Map();
 let selectedId = null, showLabels = true, statusText = 'Press “Talk” and describe your idea.', statusColor = '#8b949e';
+const CARD_W = 0.38, CARD_H = 0.25, CARD_R = 1.8;
 function drawCard(m) {
-  const c = m.userData.card, cv = m.userData.canvas, ctx = cv.getContext('2d'), sc = cv.width / 512, W = 512, H = Math.round(cv.height / sc);
-  const col = C.COLORS[c.category] || C.COLORS.other, sel = c.id === selectedId, { name, unused } = C.choiceFor(c);
+  const c = m.userData.card, cv = m.userData.canvas, ctx = cv.getContext('2d'), sc = cv.width / 512, W = 512, H = Math.round(cv.height / sc), X = 24;
+  const col = C.COLORS[c.category] || C.COLORS.other, sel = c.id === selectedId, { name, unused } = C.choiceFor(c), ws = C.warningsFor(c.id);
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); ctx.setTransform(sc, 0, 0, sc, 0, 0);
-  const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, sel ? '#1d2b42' : '#141c28'); g.addColorStop(1, '#0b1018');
-  rrect(ctx, 4, 4, W - 8, H - 8, 26, g, sel ? '#ffffff' : col, sel ? 10 : 4);
-  ctx.globalAlpha = unused ? 0.4 : 1;
-  ctx.fillStyle = col; ctx.font = FONT(21, true); ctx.fillText(c.category.toUpperCase(), 26, 42);
-  ctx.fillStyle = '#e6edf3'; ctx.font = FONT(40, true); ctx.fillText(wrap(ctx, name, W - 52)[0] || '', 26, 92);
-  ctx.fillStyle = '#c3ccd6'; ctx.font = FONT(23);
-  wrap(ctx, unused ? 'Not used in this setup' : c.why, W - 52).slice(0, 4).forEach((l, i, a) => ctx.fillText(i === 3 && a.length === 4 ? l + '…' : l, 26, 132 + i * 28));
+  rrect(ctx, 2, 2, W - 4, H - 4, 12, sel ? T.panel2 : T.panel, T.line2, 2.5);
+  ctx.globalAlpha = unused ? 0.45 : 1;
+  ctx.font = FONT(37, true); ctx.fillStyle = T.text; let y = 18;
+  const nm = wrap(ctx, name, W - X * 2); nm.slice(0, 2).forEach((l, i) => { y += 42; ctx.fillText(i === 1 && nm.length > 2 ? l.slice(0, -1) + '…' : l, X, y); });
+  y += 36; ctx.fillStyle = col; ctx.fillRect(X, y - 16, 17, 17);
+  ctx.font = FONT(23); ctx.fillStyle = T.mut; ctx.fillText(cap(c.category), X + 27, y);
+  if (ws.length) { ctx.font = FONT(23, true); ctx.fillStyle = C.SEV[ws[0].severity].color; ctx.textAlign = 'right'; ctx.fillText(`${ws.length} ${ws.length > 1 ? 'risks' : 'risk'}`, W - X, y); ctx.textAlign = 'left'; }
+  y += 10; ctx.font = FONT(25); ctx.fillStyle = T.mut;
+  const max = Math.floor((H - 16 - y) / 31), why = wrap(ctx, unused ? 'Not used in this setup' : c.why, W - X * 2);
+  why.slice(0, max).forEach((l, i) => { y += 31; ctx.fillText(i === max - 1 && why.length > max ? l.replace(/[\s,.;:]*\S{0,3}$/, '') + '…' : l, X, y); });
   ctx.globalAlpha = 1;
   m.userData.tex.needsUpdate = true;
-}
-const BADGE_TEX = {};
-function badgeTex(color) {
-  if (BADGE_TEX[color]) return BADGE_TEX[color];
-  const cv = document.createElement('canvas'); cv.width = cv.height = 96; const ctx = cv.getContext('2d');
-  ctx.fillStyle = color; ctx.beginPath(); ctx.arc(48, 48, 40, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#fff'; ctx.font = FONT(60, true); ctx.textAlign = 'center'; ctx.fillText('!', 48, 70);
-  return (BADGE_TEX[color] = canvasTex(cv));
 }
 function layoutCards(force) {
   const b = C.board(), byLayer = new Map();
   for (const c of b.cards) { if (!byLayer.has(c.layer)) byLayer.set(c.layer, []); byLayer.get(c.layer).push(c); }
   const layers = [...byLayer.keys()].sort((a, b) => a - b);
   let changed = false;
-  layers.forEach((ly, li) => {
-    const col = byLayer.get(ly), base = layers.length === 1 ? 0 : (-1 + 2 * li / (layers.length - 1)) * 0.9;
-    col.forEach((c, k) => {
-      const m = cardMeshes.get(c.id); if (!m || (c.pos && c.rot && !force)) return;
-      const sub = Math.floor(k / 4), idx = k % 4, n = Math.min(4, col.length - sub * 4);
-      const a = base + sub * 0.19 * (base < 0 ? -1 : 1), r = 2.05 + sub * 0.05, y = 1.85 + ((n - 1) / 2 - idx) * 0.29;
-      m.position.set(Math.sin(a) * r, y, -Math.cos(a) * r); m.lookAt(0, y - 0.2, 0);
-      c.pos = m.position.toArray(); c.rot = m.quaternion.toArray(); changed = true;
-    });
-  });
+  // every layer is a column (more than four cards take the next column), and all columns stand around the viewer at equal steps
+  const cols = []; for (const ly of layers) { const a = byLayer.get(ly); for (let i = 0; i < a.length; i += 4) cols.push(a.slice(i, i + 4)); }
+  const step = cols.length < 2 ? 0 : Math.min(0.44, Math.max(0.26, 1.75 / (cols.length - 1)));
+  cols.forEach((col, ci) => col.forEach((c, k) => {
+    const m = cardMeshes.get(c.id); if (!m || (c.pos && c.rot && !force)) return;
+    const a = (ci - (cols.length - 1) / 2) * step, y = 1.84 + ((col.length - 1) / 2 - k) * 0.29;
+    m.position.set(Math.sin(a) * CARD_R, y, -Math.cos(a) * CARD_R); m.lookAt(0, y - 0.1, 0);
+    c.pos = m.position.toArray(); c.rot = m.quaternion.toArray(); changed = true;
+  }));
   return changed;
 }
-const FRAME_GEO = new THREE.PlaneGeometry(0.36 * 256 / 196, 0.22 * 170 / 110);
-const beams = [];
-function spawnBeam(c, i) {
-  if (beams.length > 24) return;
-  const b = createBeam(new THREE.Color(C.COLORS[c.category] || C.COLORS.other));
-  b.userData.t = -i * 0.08; b.userData.cardId = c.id; b.visible = false; archG.add(b); beams.push(b);
-}
-function updateBeams(dt) {
-  for (let i = beams.length - 1; i >= 0; i--) {
-    const b = beams[i]; b.userData.t += dt / 1.1; const t = b.userData.t;
-    const m = cardMeshes.get(b.userData.cardId);
-    if (t >= 1 || !m) { archG.remove(b); b.geometry.dispose(); b.material.dispose(); beams.splice(i, 1); continue; }
-    if (t < 0) continue;
-    b.visible = true; m.getWorldPosition(b.position); b.position.y -= 0.0;
-    b.scale.set(1 - t * 0.6, 1, 1 - t * 0.6); b.material.opacity = Math.sin(Math.PI * t) * 0.8;
-  }
-}
 function rebuildCards(animate) {
-  for (const m of cardMeshes.values()) { archG.remove(m); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose(); m.userData.frame?.material.dispose(); m.userData.halo?.material.dispose(); m.userData.badge?.material.dispose(); }
+  for (const m of cardMeshes.values()) { archG.remove(m); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose(); m.userData.frame.geometry.dispose(); m.userData.frame.material.dispose(); }
   cardMeshes.clear();
   C.board().cards.forEach((c, i) => {
-    const m = solid(canvasPlane(0.36, 0.22, QS.card));
+    const m = solid(canvasPlane(CARD_W, CARD_H, QS.card));
     const ud = m.userData; ud.card = c; ud.pulse = 0; ud.flash = 0; ud.spawn = animate ? -i * 0.08 : 1;
-    ud.halo = glowSprite(new THREE.Color(C.COLORS[c.category] || C.COLORS.other), 0.25); ud.halo.position.z = -0.015; ud.halo.scale.set(0.5, 0.34, 1); m.add(ud.halo);
-    ud.badge = new THREE.Sprite(new THREE.SpriteMaterial({ map: badgeTex('#ff4d4f'), transparent: true, depthTest: false }));
-    ud.frame = new THREE.Mesh(FRAME_GEO, new THREE.MeshBasicMaterial({ map: frameTexture(C.COLORS[c.category] || C.COLORS.other), transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }));
-    ud.frame.position.z = -0.004; m.add(ud.frame);
-    if (animate) spawnBeam(c, i);
-    ud.badge.position.set(0.17, 0.1, 0.01); ud.badge.scale.setScalar(0.055); ud.badge.renderOrder = 6; m.add(ud.badge);
+    ud.frame = createBrackets(CARD_W, CARD_H); m.add(ud.frame);
     if (c.pos && c.rot) { m.position.fromArray(c.pos); m.quaternion.fromArray(c.rot); }
     archG.add(m); cardMeshes.set(c.id, m);
   });
@@ -507,77 +454,66 @@ function rebuildCards(animate) {
   refreshCardDecor(); rebuildLinks();
 }
 function refreshCardDecor() {
-  for (const m of cardMeshes.values()) {
-    const ws = C.warningsFor(m.userData.card.id);
-    m.userData.badge.visible = ws.length > 0;
-    if (ws.length) m.userData.badge.material.map = badgeTex(C.SEV[ws[0].severity].color);
-    drawCard(m);
-  }
+  for (const m of cardMeshes.values()) drawCard(m);
 }
 let linksDirty = true;
 const linkObjs = [];
-const coneGeo = new THREE.ConeGeometry(0.014, 0.04, 10);
-function labelSprite(text, color) {
-  const cv = document.createElement('canvas'), ctx = cv.getContext('2d');
-  ctx.font = FONT(28, true); cv.width = Math.min(1024, Math.ceil(ctx.measureText(text).width) + 32); cv.height = 44;
-  ctx.font = FONT(28, true); rrect(ctx, 0, 0, cv.width, cv.height, 12, '#05080ddd'); ctx.fillStyle = color; ctx.fillText(text, 16, 31);
+const coneGeo = new THREE.ConeGeometry(0.011, 0.028, 12);
+function labelSprite(text) { // at most two short lines, so it fits between two cards
+  const cv = document.createElement('canvas'), ctx = cv.getContext('2d'), F = FONT(28); ctx.font = F;
+  const L = wrap(ctx, text, 340).slice(0, 2); cv.width = Math.ceil(Math.max(...L.map(l => ctx.measureText(l).width))) + 28; cv.height = 12 + L.length * 34;
+  rrect(ctx, 1, 1, cv.width - 2, cv.height - 2, 8, T.panel3); ctx.font = F; ctx.fillStyle = T.text; L.forEach((l, i) => ctx.fillText(l, 14, 32 + i * 34));
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: canvasTex(cv), transparent: true, depthTest: false }));
-  s.scale.set(cv.width / 44 * 0.028, 0.028, 1); s.renderOrder = 5; return s;
+  s.scale.set(cv.width * 0.00076, cv.height * 0.00076, 1); s.renderOrder = 5; return s;
 }
 function rebuildLinks() {
-  for (const o of linkObjs) { archG.remove(o.line, o.cone, o.label, ...o.dots); o.line.geometry.dispose(); o.line.material.dispose(); o.cone.material.dispose(); o.label.material.map.dispose(); o.label.material.dispose(); o.dots.forEach(d => d.material.dispose()); }
+  for (const o of linkObjs) { archG.remove(o.line, o.cone, o.label); o.line.geometry.dispose(); o.line.material.dispose(); o.cone.material.dispose(); o.label.material.map.dispose(); o.label.material.dispose(); }
   linkObjs.length = 0;
   for (const l of C.board().links) {
     if (!cardMeshes.has(l.from) || !cardMeshes.has(l.to)) continue;
     const color = new THREE.Color(C.LINK_COLORS[l.kind] || '#8b949e');
     const line = new THREE.Mesh(new THREE.BufferGeometry(), createFlowMaterial(color));
-    line.material.uniforms.speed.value = l.kind === 'async' || l.kind === 'event' ? 0.5 : 0.9;
-    const cone = new THREE.Mesh(coneGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 }));
-    const label = labelSprite(l.label || l.kind, '#' + color.getHexString());
-    const dots = [0, 0.5].map(() => { const s = glowSprite(color, 0.9); s.scale.setScalar(0.03); return s; });
-    archG.add(line, cone, label, ...dots);
-    linkObjs.push({ link: l, line, cone, label, dots, phase: Math.random(), a: V(), b: V() });
+    line.material.uniforms.speed.value = l.kind === 'async' || l.kind === 'event' ? 0.35 : 0.6;
+    const cone = new THREE.Mesh(coneGeo, new THREE.MeshBasicMaterial({ color, transparent: true }));
+    const label = labelSprite(l.label || l.kind);
+    archG.add(line, cone, label);
+    linkObjs.push({ link: l, line, cone, label, phase: Math.random(), curve: new FlowCurve(V(), V()) });
   }
   linksDirty = true;
 }
-const curvePt = (a, b, t, out) => { out.lerpVectors(a, b, t); out.y += Math.sin(Math.PI * t) * 0.08; return out; };
 function updateLinks(dt, time) {
   const hl = trace ? new Set(trace.path.slice(0, -1).map((id, i) => [id, trace.path[i + 1]].sort().join('>'))) : null;
+  const p = trace && packets.find(x => x.trace), hop = p && [p.path[p.hop], p.path[p.hop + 1]].sort().join('>');
   for (const o of linkObjs) {
-    const _a = o.a, _b = o.b;
+    const { from, to } = o.link;
     if (linksDirty) {
-      cardMeshes.get(o.link.from).getWorldPosition(_a); cardMeshes.get(o.link.to).getWorldPosition(_b);
-      o.line.geometry.dispose();
-      o.line.geometry = new THREE.TubeGeometry(new FlowCurve(_a.clone(), _b.clone()), 20, hl ? 0.007 : 0.0055, 6, false);
-      curvePt(_a, _b, 0.74, o.cone.position); curvePt(_a, _b, 0.78, _d);
-      o.cone.quaternion.setFromUnitVectors(_up, _d.sub(o.cone.position).normalize());
-      curvePt(_a, _b, 0.5, o.label.position); o.label.position.y += 0.025;
+      linkBetween(cardMeshes.get(from), cardMeshes.get(to), CARD_W, CARD_H, o.curve);
+      o.short = Math.abs(o.curve.da) < 0.1 && !o.curve.bow; // two neighbours in a column: no room for a name, the panel has it
+      o.line.geometry.dispose(); o.line.geometry = new THREE.TubeGeometry(o.curve, 24, 0.0032, 6, false);
+      o.curve.getPoint(1, _a); o.curve.getPoint(0.97, _b); _b.sub(_a).normalize(); // the arrow touches the tile it points at
+      o.cone.position.copy(_a).addScaledVector(_b, 0.012); o.cone.quaternion.setFromUnitVectors(_up, _b.negate());
+      o.curve.getPoint(Math.abs(o.curve.da) > 0.55 ? 0.22 : 0.5, o.label.position); // a long link passes behind other cards, its name stays in the first gap
+      o.label.position.x *= 0.98; o.label.position.z *= 0.98; o.label.position.y += 0.035;
     }
-    const on = !hl || hl.has([o.link.from, o.link.to].sort().join('>'));
+    const mine = !!selectedId && (from === selectedId || to === selectedId), on = hl ? hl.has([from, to].sort().join('>')) : !selectedId || mine;
     const u = o.line.material.uniforms; u.time.value = time + o.phase * 3;
-    u.opacity.value = on ? (hl ? 1.6 : 0.85 + 0.15 * Math.sin(time * 2 + o.phase * 6)) : 0.08;
-    o.cone.material.opacity = on ? 0.9 : 0.1;
-    o.label.visible = on && (!!hl || (!!selectedId && (o.link.from === selectedId || o.link.to === selectedId))); // подписи — только для выбранного, без шума
-    o.dots.forEach((d, k) => { const t = (time * 0.35 + o.phase + k * 0.5) % 1; curvePt(_a, _b, t, d.position); d.visible = on; d.material.opacity = 0.9 * Math.sin(Math.PI * t); });
+    u.opacity.value = on ? 1 : 0.14; o.cone.material.opacity = on ? 1 : 0.14;
+    o.label.visible = !o.short && (hl ? hop === [from, to].sort().join('>') : mine); // names only for the selected card, or for the step a request is on
   }
   linksDirty = false;
 }
 // заголовок проекта + индикатор работы Claude
 const titleMesh = canvasPlane(1.4, 0.2, Math.round(1400 * Math.max(1, QS.k)));
-titleMesh.position.set(0, 2.62, -2.0); titleMesh.lookAt(0, 1.6, 0); globalG.add(titleMesh);
-const busyRing = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.006, 8, 48), new THREE.MeshBasicMaterial({ color: 0xe3b341, transparent: true, blending: THREE.AdditiveBlending }));
-busyRing.position.set(-0.78, 2.62, -1.95); busyRing.lookAt(0, 1.6, 0); globalG.add(busyRing);
-const titleHalo = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.64, 96, 1, 0, Math.PI * 1.4), new THREE.MeshBasicMaterial({ color: 0x58a6ff, transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-titleHalo.position.set(0, 2.62, -2.03); titleHalo.lookAt(0, 1.6, 0); titleHalo.scale.set(1.25, 0.32, 1); globalG.add(titleHalo);
-const titleHalo2 = titleHalo.clone(); titleHalo2.material = titleHalo.material.clone(); titleHalo2.material.color.set(0xa371f7); titleHalo2.scale.set(1.32, 0.36, 1); globalG.add(titleHalo2);
-const busyGlow = glowSprite(0xe3b341, 0.6); busyGlow.scale.setScalar(0.3); busyRing.add(busyGlow);
+titleMesh.position.set(0, 2.72, -1.9); titleMesh.lookAt(0, 1.6, 0); globalG.add(titleMesh);
+const busyRing = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.004, 8, 40, Math.PI * 1.5), new THREE.MeshBasicMaterial({ color: 0xb3aaff })); // turns while Claude works
+busyRing.position.set(0, 2.9, -1.9); busyRing.lookAt(0, 1.6, 0); globalG.add(busyRing);
 function drawTitle() {
   const cv = titleMesh.userData.canvas, ctx = cv.getContext('2d'), sc = cv.width / 1400, W = 1400, H = Math.round(cv.height / sc), b = C.board();
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); ctx.setTransform(sc, 0, 0, sc, 0, 0);
-  const g = ctx.createLinearGradient(0, 0, W, 0); g.addColorStop(0, '#58a6ff'); g.addColorStop(1, '#a371f7');
-  ctx.fillStyle = g; ctx.font = FONT(56, true); ctx.fillText(state.project?.title || 'Immersa', 30, 66);
-  ctx.fillStyle = '#9da7b3'; ctx.font = FONT(27);
-  wrap(ctx, b.summary || 'Say your idea — Claude will design the system, its connections, setups and request map, and flag the risks.', W - 60).slice(0, 3).forEach((l, i) => ctx.fillText(l, 30, 112 + i * 33));
+  ctx.textAlign = 'center'; ctx.fillStyle = T.text; ctx.font = FONT(62, true); ctx.fillText(state.project?.title || 'Immersa', W / 2, 70);
+  ctx.fillStyle = T.mut; ctx.font = FONT(31);
+  wrap(ctx, b.summary || 'Say your idea. Claude designs the system, its connections and requests, and points out the risks.', W - 200).slice(0, 2).forEach((l, i, a) => ctx.fillText(i === 1 && wrap(ctx, b.summary || '', W - 200).length > 2 ? l + '…' : l, W / 2, 122 + i * 40));
+  ctx.textAlign = 'left';
   titleMesh.userData.tex.needsUpdate = true;
 }
 
@@ -590,9 +526,8 @@ let trace = null, simAcc = 0;
 const MATS = new Map();
 function packetMats(hex) {
   if (MATS.has(hex)) return MATS.get(hex);
-  const color = new THREE.Color(hex), add = { map: GLOW, color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false };
-  const m = { core: new THREE.MeshBasicMaterial({ color }), glow: new THREE.SpriteMaterial({ ...add, opacity: 0.85 }),
-    trail: [0.55, 0.42, 0.3, 0.2, 0.12, 0.06].map(opacity => new THREE.SpriteMaterial({ ...add, opacity })) };
+  const color = new THREE.Color(hex);
+  const m = { core: new THREE.MeshBasicMaterial({ color }), trail: [0.5, 0.36, 0.25, 0.16, 0.1, 0.05].map(opacity => new THREE.SpriteMaterial({ map: DOT, color, transparent: true, depthWrite: false, opacity })) };
   MATS.set(hex, m); return m;
 }
 function spawnPacket(path, o = {}) {
@@ -601,14 +536,13 @@ function spawnPacket(path, o = {}) {
   const mats = packetMats(o.color || '#3fb950'), color = mats.core.color, size = o.size || 0.014;
   const mesh = new THREE.Mesh(sphereGeo, mats.core);
   mesh.scale.setScalar(size);
-  const glow = new THREE.Sprite(mats.glow); glow.scale.setScalar(8); mesh.add(glow);
-  const trail = mats.trail.map((m, k) => { const s = new THREE.Sprite(m); s.scale.setScalar(size * (3.2 - k * 0.45)); archG.add(s); return s; });
+  const trail = mats.trail.map((m, k) => { const s = new THREE.Sprite(m); s.scale.setScalar(size * (1.9 - k * 0.2)); archG.add(s); return s; });
   archG.add(mesh);
-  const p = { mesh, trail, path, hop: 0, t: 0, dur: o.dur || 0.45, fail: o.fail ?? -1, dead: 0, trace: !!o.trace, lat: o.lat || 0, color };
+  const p = { mesh, trail, path, hop: 0, t: 0, dur: o.dur || 0.45, fail: o.fail ?? -1, dead: 0, trace: !!o.trace, lat: o.lat || 0, color, curve: new FlowCurve(V(), V()) };
   packets.push(p); return p;
 }
 const ringPool = Array.from({ length: 14 }, () => {
-  const r = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false }));
+  const r = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }));
   r.visible = false; archG.add(r); return r;
 });
 function ripple(id, color) {
@@ -637,7 +571,6 @@ function updateSim(dt) {
     if (p.t >= 1) {
       p.t = 0; p.hop++;
       const cm = cardMeshes.get(p.path[p.hop]); cm.userData.pulse = 1;
-      if (Math.random() < (p.trace ? 1 : 0.35)) ripple(p.path[p.hop], p.color);
       if (p.trace) traceStatus(p);
       if (p.hop === p.fail) { cm.userData.flash = 1; C.sim.failed++; p.dead = 0.5; continue; }
       if (p.hop >= p.path.length - 1) {
@@ -646,36 +579,33 @@ function updateSim(dt) {
         p.dead = 0.3; continue;
       }
     }
-    cardMeshes.get(p.path[p.hop]).getWorldPosition(_a); cardMeshes.get(p.path[p.hop + 1]).getWorldPosition(_b);
-    curvePt(_a, _b, p.t, p.mesh.position);
-    p.trail.forEach((s, k) => curvePt(_a, _b, Math.max(0, p.t - (k + 1) * 0.045), s.position));
+    linkBetween(cardMeshes.get(p.path[p.hop]), cardMeshes.get(p.path[p.hop + 1]), CARD_W, CARD_H, p.curve);
+    p.curve.getPoint(p.t, p.mesh.position);
+    p.trail.forEach((s, k) => p.curve.getPoint(Math.max(0, p.t - (k + 1) * 0.045), s.position));
   }
   for (let i = ripples.length - 1; i >= 0; i--) {
     const r = ripples[i]; r.t += dt / 0.7;
-    r.r.scale.setScalar(0.05 + r.t * 0.22); r.r.material.opacity = 0.8 * (1 - r.t);
+    r.r.scale.setScalar(0.05 + r.t * 0.2); r.r.material.opacity = 0.35 * (1 - r.t);
     if (r.t >= 1) { r.r.visible = false; ripples.splice(i, 1); }
   }
   const overload = C.sim.running && m && m.u > 1;
   for (const mesh of cardMeshes.values()) {
     const ud = mesh.userData;
     if (ud.spawn < 1) ud.spawn = Math.min(1, ud.spawn + dt * 2.2);
-    const sp = ud.spawn <= 0 ? 0.001 : easeOutBack(ud.spawn);
+    const sp = ud.spawn <= 0 ? 0.001 : 0.9 + 0.1 * ud.spawn, away = trace && !trace.path.includes(ud.card.id) ? 0.45 : 1;
     ud.pulse = Math.max(0, ud.pulse - dt * 3); ud.flash = Math.max(0, ud.flash - dt * 1.3);
-    if (!ud.grabbed) mesh.scale.setScalar(sp * (1 + 0.07 * ud.pulse));
+    if (!ud.grabbed) mesh.scale.setScalar(sp * (1 + 0.04 * ud.pulse));
     const hot = overload && ['backend', 'database'].includes(ud.card.category) ? 0.5 + 0.2 * Math.sin(performance.now() / 150) : 0;
     const red = Math.max(ud.flash, hot);
-    mesh.material.color.setRGB(1, 1 - 0.55 * red, 1 - 0.6 * red);
-    ud.halo.material.opacity = 0.2 + (ud.hover ? 0.35 : 0) + ud.pulse * 0.6 + red * 0.5;
-    if (red > 0.05) ud.halo.material.color.set(0xff4d4f); else ud.halo.material.color.set(C.COLORS[ud.card.category] || C.COLORS.other);
-    if (ud.badge.visible) ud.badge.scale.setScalar(0.05 + 0.01 * Math.sin(performance.now() / 220));
-    ud.frame.material.opacity = (0.1 + (ud.hover ? 0.35 : 0) + ud.pulse * 0.5 + (mesh.userData.card.id === selectedId ? 0.35 : 0)) * Math.min(1, Math.max(0, ud.spawn));
-    if (red > 0.05) ud.frame.material.map = frameTexture('#ff4d4f'); else ud.frame.material.map = frameTexture(C.COLORS[ud.card.category] || C.COLORS.other);
+    mesh.material.color.setRGB(away, away * (1 - 0.35 * red), away * (1 - 0.4 * red));
+    showBrackets(ud.frame, Math.max(ud.card.id === selectedId ? 1 : ud.hover ? 0.7 : 0, ud.pulse, red));
+    ud.frame.material.color.set(red > 0.05 ? T.bad : T.acc);
   }
 }
 function startTrace(i) {
   const e = C.board().endpoints[i]; if (!e) return;
   if (trace) endTrace();
-  const p = spawnPacket(e.flow, { color: '#ffffff', size: 0.024, dur: 1.15, trace: true });
+  const p = spawnPacket(e.flow, { color: '#b3aaff', size: 0.016, dur: 1.15, trace: true });
   if (!p) return;
   trace = { i, path: p.path, e };
   traceStatus(p); dirty('endpoints');
@@ -695,26 +625,25 @@ function showToast(w) {
   if (toasts.length >= 3) toasts[0].kill = true;
   const sv = C.SEV[w.severity];
   const m = canvasPlane(0.62, 0.15, 1240), cv = m.userData.canvas, ctx = cv.getContext('2d'), W = cv.width, H = cv.height;
-  rrect(ctx, 4, 4, W - 8, H - 8, 30, '#1a0d10f2', sv.color, 8);
+  rrect(ctx, 3, 3, W - 6, H - 6, 16, T.panel2, T.line2, 4);
   drawIco(ctx, sv.icon, 34, 30, 38, sv.color, 2);
-  ctx.fillStyle = sv.color; ctx.font = FONT(34, true); ctx.fillText(`${sv.label} · ${w.type}`, 84, 62);
+  ctx.fillStyle = sv.color; ctx.font = FONT(34, true); ctx.fillText(`${cap(sv.label)} risk`, 84, 62);
   ctx.fillStyle = '#fff'; ctx.font = FONT(38, true); ctx.fillText(wrap(ctx, w.title, W - 72)[0], 36, 116);
   ctx.fillStyle = '#c3ccd6'; ctx.font = FONT(28); ctx.fillText(wrap(ctx, w.fix ? '' + w.fix : w.detail, W - 72)[0] || '', 36, 162);
   m.userData.tex.needsUpdate = true;
   m.userData.toast = w;
-  const glow = glowSprite(new THREE.Color(sv.color), 0.6); glow.scale.set(1.0, 0.35, 1); glow.position.z = -0.01; m.add(glow);
   const head = V(); camera.getWorldPosition(head);
   const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion())); fwd.y = 0; fwd.normalize();
   m.position.copy(head).addScaledVector(fwd, 0.85); m.position.y = head.y - 0.12 + toasts.length * 0.17;
   m.lookAt(head); m.scale.setScalar(0.01);
-  scene.add(m); toasts.push({ m, t: 0, glow });
+  scene.add(m); toasts.push({ m, t: 0 });
 }
 function updateToasts(dt) {
   for (let i = toasts.length - 1; i >= 0; i--) {
     const o = toasts[i]; o.t += dt;
-    const s = o.t < 0.4 ? easeOutBack(o.t / 0.4) : o.t > 7 ? Math.max(0.001, 1 - (o.t - 7) / 0.4) : 1;
-    o.m.scale.setScalar(s); o.glow.material.opacity = 0.35 + 0.3 * Math.sin(o.t * 6);
-    if (o.t > 7.4 || o.kill) { scene.remove(o.m); o.m.geometry.dispose(); o.m.material.map.dispose(); o.m.material.dispose(); o.glow.material.dispose(); toasts.splice(i, 1); }
+    const s = o.t < 0.25 ? 0.9 + 0.1 * o.t / 0.25 : o.t > 7 ? Math.max(0.001, 1 - (o.t - 7) / 0.4) : 1;
+    o.m.scale.setScalar(s);
+    if (o.t > 7.4 || o.kill) { scene.remove(o.m); o.m.geometry.dispose(); o.m.material.map.dispose(); o.m.material.dispose(); toasts.splice(i, 1); }
   }
 }
 
@@ -723,16 +652,15 @@ function updateToasts(dt) {
 // =====================================================================
 var menusReady = false;
 let archTab = null, devTier = false, codeTab = 'tree';
-const control = new Win('dock', 'Immersa', 'home', { w: 0.6, maxH: 0.42, onClick: handle, everywhere: true });
-const chatW = new Win('chat', 'Claude', 'chat', { w: 0.58, maxH: 0.8, follow: true, onClick: handle, when: () => state.chatOpen });
-const detailsW = new Win('details', 'Component', 'search', { w: 0.52, maxH: 0.8, onClick: handle, world: 'arch', when: () => !!archTab });
+const control = new Win('dock', 'Immersa', 'home', { w: 0.6, maxH: 0.5, onClick: handle, everywhere: true });
+const chatW = new Win('chat', 'Claude', 'chat', { w: 0.58, maxH: 0.72, follow: true, onClick: handle, when: () => state.chatOpen });
+const detailsW = new Win('details', 'Component', 'search', { w: 0.52, maxH: 0.72, onClick: handle, world: 'arch', when: () => !!archTab });
 const importW = new Win('import', 'Import project', 'import', { w: 0.6, maxH: 0.75, onClick: handle, world: 'hub' }); importW.hidden = true;
-const logicW = new Win('logic', 'Module', 'logic', { w: 0.6, maxH: 0.85, onClick: handle, world: 'logic', when: () => !!logicMod });
+const logicW = new Win('logic', 'Module', 'logic', { w: 0.6, maxH: 0.72, onClick: handle, world: 'logic', when: () => !!logicMod });
 const devopsW = new Win('devopsw', 'Load test', 'bolt', { w: 0.54, maxH: 0.8, onClick: handle, world: 'devops', when: () => false });
-const menuWs = Object.fromEntries([['hub', 'Home', '◎'], ['arch', 'Architecture', '1'], ['logic', 'Logic', '2'], ['code', 'Code', '3']].map(([w, t, i]) => [w, new Win('menu_' + w, t + ' · menu', i, { w: 0.46, maxH: 0.6, onClick: handle, world: w })]));
 const devopsM = new Win('menu_devops', 'DevOps', '4', { w: 0.7, maxH: 0.9, onClick: handle, world: 'devops', when: () => false });
 menusReady = true;
-const codeW = new Win('code', 'Project files', 'folder', { w: 0.62, maxH: 0.9, onClick: handle, world: 'code' });
+const codeW = new Win('code', 'Project files', 'folder', { w: 0.62, maxH: 0.72, onClick: handle, world: 'code' });
 // старые имена ведут в общие инспекторы: каждое окно показывает только свою вкладку
 const warningsW = detailsW, endpointsW = detailsW, simW = devopsW, historyW = codeW, treeW = codeW, fileW = codeW, consoleW = chatW;
 const tabsArch = () => ({ t: 'btns', size: 21, items: [
@@ -745,7 +673,7 @@ const tabsCode = () => ({ t: 'btns', size: 21, items: [
   { id: 'code:versions', label: 'Versions', active: codeTab === 'versions' }] });
 // ---------------- миры ----------------
 let W3 = null;
-W3 = createWorlds({ C, state, groups: worldGroups, canvasPlane, solid, FONT, rrect, wrap, glowSprite, GLOW, frameTexture, createFlowMaterial, FlowCurve, QS,
+W3 = createWorlds({ C, state, groups: worldGroups, canvasPlane, solid, FONT, rrect, wrap, createBrackets, showBrackets, createFlowMaterial, linkBetween, QS,
   openProject: async id => { naming = false; selectedId = null; C.sim.running = false; endTrace(); if (id !== state.current) await C.selectProject(id); goWorld('arch'); },
   newProject: () => askName(),
   openImport: () => { importW.hidden = false; renderImport(); },
@@ -762,18 +690,8 @@ function openFile(i) {
   C.loadFile(f.p).then(d => { if (W3.code.sel === i) { fileData = d; renderFileW(); fileW.scroll = fileW.scrollT = 0; } }).catch(e => { fileData = { path: f.p, binary: false, text: '' + e.message }; renderFileW(); });
   if (codeW.collapsed) { codeW.collapsed = false; codeW.dirty = true; }
 }
-// переход между мирами: вспышка HUD вокруг головы + пружинное появление нового мира
-const warp = new THREE.Mesh(new THREE.SphereGeometry(0.5, 32, 16), new THREE.ShaderMaterial({
-  side: THREE.BackSide, transparent: true, depthTest: false, depthWrite: false,
-  uniforms: { fade: { value: 0 }, time: { value: 0 }, sweep: { value: 0 } },
-  vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `uniform float fade; uniform float time; uniform float sweep; varying vec3 vP;
-    void main(){ vec3 d = normalize(vP); float lat = d.y, lon = atan(d.z, d.x);
-      float grid = max(smoothstep(0.92, 1.0, abs(sin(lon * 18.0))), smoothstep(0.92, 1.0, abs(sin(lat * 14.0))));
-      float ring = exp(-pow((lat - (sweep * 2.2 - 1.1)) * 9.0, 2.0));
-      vec3 col = vec3(0.01, 0.03, 0.05) + vec3(0.37, 0.9, 1.0) * (grid * 0.35 + ring * 1.3);
-      gl_FragColor = vec4(col, fade * (0.92 + ring * 0.08)); }`,
-}));
+// changing the section: the room fades to the page colour and back
+const warp = new THREE.Mesh(new THREE.SphereGeometry(0.5, 16, 12), new THREE.MeshBasicMaterial({ color: 0x1d2022, side: THREE.BackSide, transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
 warp.renderOrder = 999; warp.frustumCulled = false; warp.visible = false; camera.add(warp);
 let trans = null;
 function applyWorldVisibility() {
@@ -791,19 +709,17 @@ function goWorld(w) {
 function updateTransition(dt, time) {
   if (!trans) return;
   trans.t += dt;
-  const T1 = 0.32, T2 = 0.6, u = warp.material.uniforms;
-  u.time.value = time;
-  if (trans.t < T1) { u.fade.value = trans.t / T1; u.sweep.value = trans.t / T1 * 0.5; }
+  const T1 = 0.18, T2 = 0.3;
+  if (trans.t < T1) warp.material.opacity = trans.t / T1;
   else {
     if (!trans.switched) {
       trans.switched = true;
       C.setWorld(trans.to);
-      const G = worldGroups[trans.to]; G.scale.setScalar(0.82); trans.G = G;
+      const G = worldGroups[trans.to]; trans.G = G;
     }
     const k = Math.min(1, (trans.t - T1) / T2);
-    u.fade.value = 1 - k; u.sweep.value = 0.5 + k * 0.5;
-    trans.G.scale.setScalar(0.82 + 0.18 * easeOutBack(k));
-    if (k >= 1) { trans.G.scale.setScalar(1); warp.visible = false; const next = trans.to; trans = null; if (next !== state.world) goWorld(next); }
+    warp.material.opacity = 1 - k;
+    if (k >= 1) { warp.visible = false; const next = trans.to; trans = null; if (next !== state.world) goWorld(next); }
   }
 }
 let armedVersion = null;
@@ -817,7 +733,7 @@ function renderHistory() {
   hst.commits.slice(0, 40).forEach((c, i) => {
     const armed = armedVersion === c.hash;
     blocks.push({ t: 'item', click: i ? 'ver:' + c.hash : null, title: armed ? 'Press again to restore here' : c.subject, color: armed ? '#ff7b72' : null,
-      border: armed ? '#da3633' : null, badge: i === 0 ? 'CURRENT' : c.short, badgeColor: i === 0 ? '#2f81f7' : '#30363d', badgeText: i === 0 ? '#fff' : '#c9d1d9',
+      border: armed ? '#da3633' : null, badge: i === 0 ? 'Current' : c.short, badgeColor: i === 0 ? '#2f81f7' : '#30363d', badgeText: i === 0 ? '#fff' : '#c9d1d9',
       sub: `${armed ? c.subject + '\n' : ''}${C.ago(c.ts)}${c.files ? ` · ${c.files} file(s) +${c.plus} −${c.minus}` : ''}`, subSize: 20, titleSize: 23, mb: 8 });
   });
   historyW.set(blocks);
@@ -826,19 +742,18 @@ function renderHistory() {
 
 function renderControl() {
   const busy = state.busy, rec = C.recording(), pl = C.plan(), hasP = !!state.project, w = state.world, b = C.board();
-  const ctx = [];
   control.set([
     { t: 'btns', size: 26, items: C.visibleWorlds().filter(x => !x.pcOnly).map(x => ({ id: 'world:' + x.id, label: x.title, active: x.id === w, disabled: x.id !== 'hub' && !hasP })) },
-    ...(pl ? [{ t: 'btns', size: 26, items: [{ id: 'chat:open', label: 'Plan waiting — open', active: true }] }] : []),
+    ...(pl ? [{ t: 'btns', size: 26, items: [{ id: 'chat:open', label: 'A plan is waiting: open it', pri: true }] }] : []),
+    ...sectionBlocks(w),
     ...(hasP && w !== 'hub' ? [{ t: 'btns', size: 25, items: [
-      { id: 'rec', label: rec ? 'Send' : 'Talk', danger: rec },
-      { id: 'chat', label: state.chatOpen ? 'Hide' : `Claude${state.unread ? ` · ${state.unread}` : ''}`, active: state.chatOpen },
-      ...ctx] }] : []),
+      { id: 'rec', label: rec ? 'Send' : 'Talk', danger: rec, pri: true },
+      { id: 'chat', label: state.chatOpen ? 'Hide chat' : `Claude${state.unread ? ` · ${state.unread}` : ''}`, active: state.chatOpen }] }] : []),
     ...(busy ? [{ t: 'btns', size: 26, items: [{ id: 'stop', label: 'Stop Claude', danger: true }] }] : []),
-    { t: 'text', text: busy ? `${busy.title}…` : statusText, color: busy ? '#e3b341' : statusColor, size: 20 },
+    { t: 'text', text: busy ? `${busy.title}…` : statusText, color: busy ? '#e3b341' : statusColor, size: 22 },
   ]);
   control.title = w === 'hub' ? 'Immersa' : (state.project?.title || 'Immersa');
-  control.badge = rec ? 'REC' : pl ? 'PLAN' : ''; control.badgeColor = rec ? '#da3633' : '#0e7490';
+  control.badge = rec ? 'Recording' : pl ? 'Plan' : ''; control.badgeColor = rec ? '#da3633' : T.acc;
   if (menusReady) renderMenus();
 }
 function setStatus(t, color = '#c9d1d9') { statusText = t; statusColor = color; ui.status(t.replace(/\n/g, ' · '), color); renderControl(); }
@@ -851,11 +766,11 @@ function renderChat() {
     if (m.role === 'user') blocks.push({ t: 'text', text, bubble: true, align: 'right', bg: '#1f3a5f', size: 26, mb: 4 });
     else if (m.role === 'assistant' && m.plan) {
       const live = C.plan()?.id === m.plan;
-      blocks.push({ t: 'text', text: 'PLAN — needs your approval\n' + text, bubble: true, bg: '#0f2232', border: '#5ee7ff', size: 25, mb: 4 });
-      if (live) blocks.push({ t: 'btns', size: 24, items: [{ id: 'approve', label: 'Run plan', disabled: !!state.busy }, { id: 'reject', label: 'Cancel' }], mb: 4 });
+      blocks.push({ t: 'text', text: 'This plan needs your approval\n' + text, bubble: true, bg: '#0f2232', border: '#b3aaff', size: 25, mb: 4 });
+      if (live) blocks.push({ t: 'btns', size: 24, items: [{ id: 'approve', label: 'Run plan', pri: true, disabled: !!state.busy }, { id: 'reject', label: 'Cancel' }], mb: 4 });
       else blocks.push({ t: 'text', text: 'plan closed', size: 18, color: '#56606d', mb: 2 });
     }
-    else if (m.role === 'assistant') blocks.push({ t: 'text', text: text + (m.boardChanged ? '\narchitecture updated' : ''), bubble: true, bg: '#161f2c', border: '#243247', size: 26, mb: 4 });
+    else if (m.role === 'assistant') blocks.push({ t: 'text', text: text + (m.boardChanged ? '\nThe architecture was updated.' : ''), bubble: true, bg: '#0b0f17', size: 26, mb: 4 });
     else blocks.push({ t: 'text', text, color: '#8b949e', size: 21, border: '#2d3745' });
     blocks.push({ t: 'text', text: C.fmtTime(m.ts), size: 17, color: '#56606d', align: m.role === 'user' ? 'right' : 'left', mb: 10, bubble: m.role === 'user' });
   }
@@ -873,7 +788,7 @@ function renderWarnings() {
   const blocks = ws.length ? [] : [{ t: 'text', text: 'No risks yet. Say: “Find vulnerabilities and problems”.', color: '#8b949e', size: 23 }];
   ws.forEach((w, i) => {
     const sv = C.SEV[w.severity];
-    blocks.push({ t: 'item', click: 'warn:' + i, badge: sv.label, badgeColor: sv.color, badgeText: '#fff', stripe: sv.color, title: w.title,
+    blocks.push({ t: 'item', click: 'warn:' + i, badge: cap(sv.label), badgeColor: sv.color, badgeText: '#fff', stripe: sv.color, title: w.title,
       sub: `${w.detail}${w.fix ? `\n${w.fix}` : ''}${w.cards.length ? `\n↳ ${w.cards.map(C.cardName).join(', ')}` : ''}`, mb: 4 });
     blocks.push({ t: 'btns', size: 20, items: [{ id: 'fix:' + i, label: 'Ask Claude to fix', disabled: !!state.busy }], mb: 14 });
   });
@@ -888,7 +803,7 @@ function renderEndpoints() {
   if (!groups.size) blocks.push({ t: 'text', text: 'No endpoints — they appear once the project has a backend.', color: '#8b949e', size: 23 });
   for (const [g, eps] of groups) {
     const open = groupsTouched ? openGroups.has(g) : true;
-    blocks.push({ t: 'item', click: 'grp:' + g, title: `${open ? '▾' : '▸'} ${g}`, badge: String(eps.length), badgeColor: '#30363d', badgeText: '#c9d1d9', bg: '#0f1824', mb: 8 });
+    blocks.push({ t: 'item', click: 'grp:' + g, title: `${open ? '▾' : '▸'} ${g} (${eps.length})`, bg: '#0f1824', mb: 8 });
     if (!open) continue;
     for (const e of eps) blocks.push({ t: 'item', click: 'ep:' + e.i, active: trace?.i === e.i, badge: e.method, badgeColor: C.METHOD_COLORS[e.method] || '#8b949e',
       title: e.path + (e.auth ? ' · auth' : ''), titleSize: 23, sub: `${e.desc}\n${e.flow.map(C.cardName).join(' → ')}`, subSize: 19, mb: 6 });
@@ -908,7 +823,7 @@ function renderDetails() {
   const b = C.board(), { name } = C.choiceFor(c), ws = C.warningsFor(c.id);
   const out = b.links.filter(l => l.from === c.id), inn = b.links.filter(l => l.to === c.id);
   detailsW.set([tabsArch(),
-    { t: 'text', text: c.category.toUpperCase(), color: C.COLORS[c.category], bold: true, size: 20, mb: 2 },
+    { t: 'text', text: cap(c.category), color: C.COLORS[c.category], bold: true, size: 20, mb: 2 },
     { t: 'text', text: name, bold: true, size: 34, mb: 4 }, { t: 'text', text: c.why, size: 23, color: '#c3ccd6' },
     { t: 'hdr', text: 'By setup' }, { t: 'kv', rows: b.setups.map(s => [s.title, s.choices[c.id] || c.name, s.id === b.activeSetup ? '#79b8ff' : null]) },
     { t: 'hdr', text: 'Connections' }, { t: 'text', text: [...out.map(l => `→ ${C.cardName(l.to)} · ${l.label}`), ...inn.map(l => `← ${C.cardName(l.from)} · ${l.label}`)].join('\n') || '—', size: 22 },
@@ -918,7 +833,7 @@ function renderDetails() {
     { t: 'btns', size: 22, items: [{ id: 'world:logic', label: `Modules · ${C.modulesOfCard(c.id).length}`, disabled: !C.modulesOfCard(c.id).length }, { id: 'world:code', label: `Files · ${C.filesOfCard(c.id).length}` }] },
     { t: 'btns', size: 23, items: [{ id: 'askcard', label: C.recording() ? 'Send' : 'Ask about this', danger: C.recording() }, { id: 'delcard', label: '✕ Remove' }] },
   ]);
-  detailsW.badge = ws.length ? `${ws.length}` : ''; detailsW.badgeColor = ws[0] ? C.SEV[ws[0].severity].color : '#2f81f7';
+  detailsW.badge = ws.length ? `${ws.length} ${ws.length > 1 ? 'risks' : 'risk'}` : ''; detailsW.badgeColor = ws[0] ? C.SEV[ws[0].severity].color : '#2f81f7';
 }
 function renderAllWindows() { renderControl(); renderChat(); renderConsole(); renderWarnings(); renderEndpoints(); renderSim(); renderDetails(); renderHistory(); renderLogicW(); renderDevopsW(); renderMenus(); renderTree(); renderFileW(); }
 
@@ -929,11 +844,11 @@ function renderLogicW() {
   if (!m) { logicW.set([{ t: 'text', text: C.logic().length ? 'Point at a module and pull the trigger — its functions, step-by-step logic and calls appear here.' : 'No logic yet. Press “Map the logic” on the dock.', color: '#8b949e', size: 23 }]); logicW.badge = String(C.logic().length || ''); return; }
   const card = C.cardById(m.card), blocks = [
     { t: 'btns', size: 20, items: [{ id: 'lclose', label: 'Close' }] },
-    { t: 'text', text: `${(m.kind || '').toUpperCase()} · ${card ? C.choiceFor(card).name : m.card}`, color: C.COLORS[card?.category] || '#8b949e', bold: true, size: 20, mb: 2 },
+    { t: 'text', text: `${cap(m.kind)} in ${card ? C.choiceFor(card).name : m.card}`, color: C.COLORS[card?.category] || '#8b949e', bold: true, size: 20, mb: 2 },
     { t: 'text', text: m.name, bold: true, size: 34, mb: 4 },
     ...(m.purpose ? [{ t: 'text', text: m.purpose, size: 23, color: '#c3ccd6' }] : []),
   ];
-  if (m.files?.length) blocks.push({ t: 'hdr', text: 'Files → Code world' }, { t: 'btns', size: 19, items: m.files.slice(0, 10).map((f, i) => ({ id: 'lf:' + i, label: '' + f })) });
+  if (m.files?.length) blocks.push({ t: 'hdr', text: 'Files' }, { t: 'btns', size: 19, items: m.files.slice(0, 10).map((f, i) => ({ id: 'lf:' + i, label: '' + f })) });
   if (m.data?.length) blocks.push({ t: 'kv', rows: [['Data', m.data.join(', ')]] });
   blocks.push({ t: 'hdr', text: 'Functions' });
   for (const f of m.functions) {
@@ -972,7 +887,7 @@ function renderFileW() {
   const mods = C.logic().filter(m => (m.files || []).some(x => x === f.p || f.p.endsWith('/' + x) || x.endsWith('/' + f.p)));
   if (mods.length) blocks.push({ t: 'btns', size: 19, items: mods.map(m => ({ id: 'lm:' + m.id, label: '' + m.name })) });
   const L = (title, list, mk) => { if (list.length) blocks.push({ t: 'hdr', text: `${title} · ${list.length}` }, { t: 'btns', size: 18, items: list.slice(0, 14).map(mk) }); };
-  L('← Imports', cm.out[i], j => ({ id: 'cf:' + j, label: cm.files[j].p.split('/').pop() }));
+  L('Imports', cm.out[i], j => ({ id: 'cf:' + j, label: cm.files[j].p.split('/').pop() }));
   L('Used by', cm.inn[i], j => ({ id: 'cf:' + j, label: cm.files[j].p.split('/').pop() }));
   L('Calls API', cm.calls.filter(c => c.f === i), c => ({ id: c.to >= 0 ? 'cf:' + cm.routes[c.to].f : 'noop', label: `${c.method} ${c.path}${c.to < 0 ? ' ✗' : ''}` }));
   L('Routes', cm.routes.filter(r => r.f === i), r => ({ id: 'noop', label: `${r.method} ${r.path}` }));
@@ -1271,7 +1186,7 @@ async function dvHandle(id) {
 // ---- the DevOps world: the selected section is drawn as a wall of 3D tiles (like the architecture), not a flat window
 function dvScene() {
   const p = state.project, D = dv.d, busy = state.busy, t = dv.tab, T = [], E = [];
-  const C0 = { blue: '#4c9aff', green: '#3ecf8e', amber: '#e0a030', red: '#ff6b6b', violet: '#a78bfa', grey: '#5b6b80', cyan: '#5ee7ff', gold: '#e6c34a' };
+  const C0 = { blue: T_.info, green: T_.ok, amber: T_.warn, red: T_.bad, violet: T_.purple, grey: T_.mut2, cyan: T_.teal, gold: T_.orange };
   const P = (key, col, row, w, h, o = {}) => T.push({ kind: 'pane', key, col, row, w, h, ...o });
   let r = 0, c = 0;
   const band = h => { const y = r; r += h + 0.2; return y; };
@@ -1426,13 +1341,13 @@ function dvScene() {
 // ---- menus of the other sections
 function sectionBlocks(w) {
   const busy = state.busy, b = C.board(), hasP = !!state.project;
-  if (w === 'hub') return [{ t: 'btns', size: 24, items: [{ id: 'menu:new', label: '＋ New project' }, { id: 'menu:import', label: 'Import project' }] }, { t: 'text', text: 'Pick a project on the tiles, or start a new one by voice.', size: 19, color: '#8b949e' }];
+  if (w === 'hub') return [{ t: 'btns', size: 24, items: [{ id: 'menu:new', label: 'New project' }, { id: 'menu:import', label: 'Import project' }, ...(W3?.hub.pages > 1 ? [{ id: 'menu:more', label: 'More projects' }] : []), { id: 'voice', label: state.settings.voice ? 'Voice answers: on' : 'Voice answers: off' }] }];
   if (w === 'arch') return [{ t: 'btns', size: 24, items: [{ id: 'relayout', label: 'Arrange', disabled: b.cards.length < 2 }, { id: 'arch:risks', label: `Risks · ${b.warnings.length}`, active: archTab === 'risks' }, { id: 'arch:api', label: `Requests · ${b.endpoints.length}`, active: archTab === 'api' }] }];
-  if (w === 'logic') { const fc = state.focusCard && C.cardById(state.focusCard); return [{ t: 'btns', size: 24, items: [{ id: 'run:logic', label: C.logic().length ? 'Rebuild logic' : 'Map the logic', disabled: !!busy || !b.cards.length }, ...(fc ? [{ id: 'unfocus', label: `◉ ${C.choiceFor(fc).name} ✕`, active: true }] : [])] }]; }
-  if (w === 'code') { const fc = state.focusCard && C.cardById(state.focusCard); return [{ t: 'btns', size: 24, items: [{ id: 'impl', label: 'Write the code', disabled: !!busy || !b.cards.length || !!state.project?.meta?.readonly }, ...(fc ? [{ id: 'unfocus', label: `◉ ${C.choiceFor(fc).name} ✕`, active: true }] : [])] }]; }
+  if (w === 'logic') { const fc = state.focusCard && C.cardById(state.focusCard); return [{ t: 'btns', size: 24, items: [{ id: 'run:logic', label: C.logic().length ? 'Rebuild logic' : 'Map the logic', disabled: !!busy || !b.cards.length }, ...(fc ? [{ id: 'unfocus', label: `Only ${C.choiceFor(fc).name}: show all`, active: true }] : [])] }]; }
+  if (w === 'code') { const fc = state.focusCard && C.cardById(state.focusCard); return [{ t: 'btns', size: 24, items: [{ id: 'impl', label: 'Write the code', disabled: !!busy || !b.cards.length || !!state.project?.meta?.readonly }, ...(fc ? [{ id: 'unfocus', label: `Only ${C.choiceFor(fc).name}: show all`, active: true }] : [])] }]; }
   return [];
 }
-function renderMenus() { for (const w of ['hub', 'arch', 'logic', 'code']) menuWs[w].set(sectionBlocks(w)); renderDvMenu(); }
+function renderMenus() { renderDvMenu(); }
 
 let naming = false; // “New project”: the next words are its name (there is no keyboard in the headset)
 async function askName() {
@@ -1465,6 +1380,7 @@ async function handle(id) {
     if (id === 'noop') return;
     if (id.startsWith('dv:')) return await dvHandle(id);
     if (id === 'menu:new') return askName();
+    if (id === 'menu:more') return W3.hub.more();
     if (id === 'menu:import') { importW.hidden = false; return renderImport(); }
     if (id.startsWith('world:')) return goWorld(id.slice(6));
     if (id === 'chat') { C.setChatOpen(!state.chatOpen); return; }
@@ -1554,7 +1470,7 @@ async function handle(id) {
 function selectCard(id) {
   const prev = selectedId; selectedId = id;
   for (const k of [prev, id]) { const m = k && cardMeshes.get(k); if (m) drawCard(m); }
-  archTab = id ? 'card' : (archTab === 'card' ? null : archTab); C.setFocusCard(id); renderDetails(); detailsW.pulse(0x58a6ff);
+  archTab = id ? 'card' : (archTab === 'card' ? null : archTab); C.setFocusCard(id); renderDetails(); detailsW.pulse();
   if (detailsW.collapsed) { detailsW.collapsed = false; detailsW.dirty = true; }
 }
 
@@ -1563,7 +1479,7 @@ function selectCard(id) {
 // =====================================================================
 const raycaster = new THREE.Raycaster();
 const rotM = new THREE.Matrix4();
-const cursor = glowSprite(0x9ecbff, 0.9); cursor.scale.setScalar(0.025); cursor.visible = false; scene.add(cursor);
+const cursor = dotSprite(0xb3aaff); cursor.scale.setScalar(0.012); cursor.renderOrder = 9; cursor.material.depthTest = false; cursor.visible = false; scene.add(cursor);
 function targets() {
   if (trans) return [];
   const t = state.world === 'arch' ? [...cardMeshes.values()] : state.world in W3 ? W3[state.world].targets() : [];
@@ -1604,17 +1520,17 @@ function press(ctrl, hit, viaGrip) {
   if (ud.win) {
     const w = ud.win;
     if (ud.part === 'head' && hit.uv.x > 0.86 && !viaGrip) { w.collapsed = !w.collapsed; w.dirty = true; saveLayout(); return; }
-    if (ud.part === 'head' || viaGrip) { grab(ctrl, w.group); w.pulse(0x58a6ff); return; }
+    if (ud.part === 'head' || viaGrip) { grab(ctrl, w.group); w.pulse(); return; }
     const r = w.regionAt(hit.uv);
-    if (r) { w.pulse(0x58a6ff); w.onClick(r); C.beep(1200, 0.03, 0.03); }
+    if (r) { w.pulse(); w.onClick(r); C.beep(1200, 0.03, 0.03); }
   }
 }
 const factory = new XRControllerModelFactory();
 const controllers = [0, 1].map(i => {
   const ctrl = renderer.xr.getController(i);
   const g = new THREE.BufferGeometry().setFromPoints([V(), new THREE.Vector3(0, 0, -1)]);
-  g.setAttribute('color', new THREE.Float32BufferAttribute([0.35, 0.65, 1, 0.1, 0.2, 0.5], 3));
-  const line = new THREE.Line(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending }));
+  g.setAttribute('color', new THREE.Float32BufferAttribute([0.8, 0.82, 0.82, 0.3, 0.32, 0.33], 3));
+  const line = new THREE.Line(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8 }));
   line.scale.z = 3; ctrl.add(line); ctrl.userData.line = line;
   ctrl.addEventListener('connected', e => { ctrl.userData.source = e.data; });
   ctrl.addEventListener('disconnected', () => { ctrl.userData.source = null; });
@@ -1698,7 +1614,7 @@ on('project', (p, switched) => {
   if (tsig !== lastTitleSig) { lastTitleSig = tsig; drawTitle(); }
   const msig = JSON.stringify([p.meta?.logic?.updatedAt, p.meta?.devops?.updatedAt, p.board.activeSetup, sig.length]);
   if (newProj || msig !== lastMetaSig) { lastMetaSig = msig; W3.logic.rebuild(); W3.devops.rebuild(); }
-  if (newProj) { logicMod = null; W3.code.select(null, true); W3.code.rebuild(); if (state.world === 'code') C.loadCodemap(); }
+  if (newProj) { W3.hub.rebuild(); logicMod = null; W3.code.select(null, true); W3.code.rebuild(); if (state.world === 'code') C.loadCodemap(); }
   renderAllWindows();
   if (newProj) { chatW.scroll = Infinity; archTab = null; devTier = false; codeTab = 'tree'; setStatus(`Project “${p.title}”`, '#79b8ff'); }
 });
@@ -1733,7 +1649,7 @@ timers.push(setInterval(() => { if (C.sim.running) renderSim(); }, 700));
   if (msg) ui.status(msg, '#ff7b72');
 })();
 async function boot() { try { await C.start(); } catch (e) { if (e.message !== 'PIN required') setStatus('Server unavailable: ' + e.message, '#ff7b72'); } }
-window.__vrsb = { goWorld, handle, W3, windows, state, scene, camera, renderer }; // для отладки из консоли
+window.__vrsb = { pick: selectCard, goWorld, handle, W3, windows, state, scene, camera, renderer }; // для отладки из консоли
 renderAllWindows(); drawTitle(); W3.hub.rebuild(); W3.logic.rebuild(); W3.devops.rebuild(); W3.code.rebuild(); applyWorldVisibility(); boot();
 
 // =====================================================================
@@ -1743,13 +1659,7 @@ const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(0.1, clock.getDelta()), time = clock.elapsedTime;
   if (renderer.xr.isPresenting) updateControllers(dt);
-  stars.rotation.y += dt * 0.004; dust.rotation.y -= dt * 0.02;
-  floorGlow.material.opacity = 0.75 + 0.25 * Math.sin(time * 0.8);
-  sky.userData.update(time); floor.userData.update(time); orbit.userData.update(time);
-  titleHalo.rotation.z = time * 0.25; titleHalo2.rotation.z = -time * 0.18;
-  titleHalo.material.opacity = 0.25 + 0.1 * Math.sin(time * 1.3) + (state.busy ? 0.25 : 0);
-  updateBeams(dt);
-  busyRing.visible = !!state.busy; if (state.busy) { busyRing.rotation.z -= dt * 4; busyGlow.material.opacity = 0.4 + 0.3 * Math.sin(time * 5); }
+  busyRing.visible = !!state.busy; if (state.busy) busyRing.rotation.z -= dt * 4;
   updateTransition(dt, time);
   if (state.world === 'arch') { updateLinks(dt, time); updateSim(dt); }
   else if (W3[state.world]) W3[state.world].update(dt, time);

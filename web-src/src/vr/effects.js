@@ -1,121 +1,101 @@
-// Красота для VR: небо-туманность, голографический пол, энергетические связи, свечение рамок, лучи появления.
-// Всё на шейдерах и без пост-обработки — чтобы Quest держал частоту кадров.
+// The room around the person: a flat calm background, a floor of dots (the dots of the PC map), links and brackets.
+// Everything is cheap to draw, so the Quest keeps its frame rate.
 import * as THREE from 'three';
 
-const NOISE = `
-float hash(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
-float noise(vec3 x){ vec3 i = floor(x); vec3 f = fract(x); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
-             mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z); }`;
-
-/** Небо: тёмный градиент + медленно дрейфующая туманность (в «быстром» режиме — только градиент). */
-export function createSky(rich) {
+/** Background: the page colour, a little lighter at eye level. The noise removes bands on a dark gradient. */
+export function createSky() {
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { time: { value: 0 } },
-    vertexShader: `varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `uniform float time; varying vec3 vDir; ${NOISE}
+    vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `varying vec3 vDir;
       void main(){
-        vec3 d = normalize(vDir); float h = d.y;
-        vec3 col = mix(vec3(0.0), vec3(0.055, 0.055, 0.062), smoothstep(-0.2, 0.8, h));
-        ${rich ? `
-        float n = noise(d * 3.0 + vec3(time * 0.010, 0.0, 0.0)) * 0.6 + noise(d * 7.0 - vec3(0.0, time * 0.014, 0.0)) * 0.4;
-        vec3 neb = mix(vec3(0.20, 0.06, 0.42), vec3(0.00, 0.30, 0.55), noise(d * 2.0 + 1.7));
-        float band = smoothstep(0.45, 0.0, abs(h - 0.18 + 0.18 * sin(d.x * 2.3 + d.z)));
-        col += vec3(0.04) * pow(n, 3.0) * band;
-        col += vec3(0.03) * pow(max(0.0, 1.0 - abs(h)), 6.0);` : ''}
+        float h = normalize(vDir).y;
+        vec3 col = mix(vec3(0.098, 0.108, 0.114), vec3(0.148, 0.162, 0.170), exp(-pow((h - 0.02) * 2.6, 2.0)));
+        col += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
         gl_FragColor = vec4(col, 1.0);
       }`,
   });
   const m = new THREE.Mesh(new THREE.SphereGeometry(80, 32, 16), mat);
   m.renderOrder = -10;
-  m.userData.update = t => { mat.uniforms.time.value = t; };
   return m;
 }
 
-/** Голографический пол: светящаяся сетка, радиальное затухание и бегущие волны. */
+/** Floor: a grid of dots that fades with distance. It shows where the ground is and nothing more. */
 export function createFloor() {
   const mat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false,
-    uniforms: { time: { value: 0 }, color: { value: new THREE.Color(0x2f81f7) }, accent: { value: new THREE.Color(0xa371f7) } },
-    vertexShader: `varying vec2 vXZ; void main(){ vXZ = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `uniform float time; uniform vec3 color; uniform vec3 accent; varying vec2 vXZ;
+    vertexShader: 'varying vec2 vXZ; void main(){ vXZ = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `varying vec2 vXZ;
       void main(){
-        vec2 p = vXZ * 2.0; vec2 g = abs(fract(p - 0.5) - 0.5) / fwidth(p);
-        float line = 1.0 - min(min(g.x, g.y), 1.0);
-        float r = length(vXZ);
-        float fade = smoothstep(11.0, 0.5, r);
-        float wave = exp(-pow((r - mod(time * 1.1, 12.0)) * 2.2, 2.0));
-        float core = smoothstep(3.2, 0.0, r);
-        vec3 col = vec3(0.56, 0.56, 0.58) * (line * 0.5 + 0.08);
-        float a = (line * 0.16 + 0.05 + core * 0.05) * fade;
-        gl_FragColor = vec4(col, a);
+        vec2 p = vXZ * 3.0; float d = length(fract(p - 0.5) - 0.5), w = length(fwidth(p));
+        float dot_ = 1.0 - smoothstep(0.045, 0.045 + w, d);
+        gl_FragColor = vec4(0.45, 0.50, 0.52, dot_ * 0.75 * smoothstep(8.0, 0.8, length(vXZ)));
       }`,
   });
-  const m = new THREE.Mesh(new THREE.CircleGeometry(12, 64), mat);
+  const m = new THREE.Mesh(new THREE.CircleGeometry(9, 48), mat);
   m.rotation.x = -Math.PI / 2; m.position.y = 0.002;
-  m.userData.update = t => { mat.uniforms.time.value = t; };
   return m;
 }
 
-/** Энергетическая связь: трубка с бегущими «импульсами» по направлению вызова. */
-const FLOW_VS = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
-const FLOW_FS = `uniform vec3 color; uniform float time; uniform float opacity; uniform float speed; varying vec2 vUv;
-  void main(){
-    float f = fract(vUv.x * 5.0 - time * speed);
-    float pulse = smoothstep(0.0, 0.08, f) * smoothstep(0.45, 0.12, f);
-    float rim = pow(abs(sin(vUv.y * 3.14159)), 0.6);
-    float a = (0.22 + pulse * 0.85) * rim * opacity;
-    gl_FragColor = vec4(color * (0.7 + pulse * 1.3), a);
-  }`;
+/** A link: a flat line with a lighter stretch that moves in the direction of the call. */
 export function createFlowMaterial(color) {
   return new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    uniforms: { color: { value: new THREE.Color(color) }, time: { value: 0 }, opacity: { value: 1 }, speed: { value: 0.9 } },
-    vertexShader: FLOW_VS, fragmentShader: FLOW_FS,
+    transparent: true, depthWrite: false,
+    uniforms: { color: { value: new THREE.Color(color).convertLinearToSRGB() }, time: { value: 0 }, opacity: { value: 1 }, speed: { value: 0.6 } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform vec3 color; uniform float time; uniform float opacity; uniform float speed; varying vec2 vUv;
+      void main(){
+        float f = fract(vUv.x * 2.0 - time * speed);
+        float run = smoothstep(0.0, 0.25, f) * smoothstep(0.5, 0.25, f);
+        gl_FragColor = vec4(mix(color, vec3(1.0), run * 0.35), min(1.0, (0.62 + run * 0.38) * opacity));
+      }`,
   });
 }
+
+const wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));
+const angOf = p => Math.atan2(p.x, -p.z), radOf = p => Math.hypot(p.x, p.z);
+/** A line around the viewer, slightly behind the tiles, so it never crosses the text of a tile that stands in between. */
 export class FlowCurve extends THREE.Curve {
-  constructor(a, b, lift = 0.08) { super(); this.a = a; this.b = b; this.lift = lift; }
-  getPoint(t, out = new THREE.Vector3()) { out.lerpVectors(this.a, this.b, t); out.y += Math.sin(Math.PI * t) * this.lift; return out; }
-}
-
-/** Светящаяся рамка вокруг карточки (одна текстура на цвет). */
-const FRAME = {};
-export function frameTexture(color) {
-  if (FRAME[color]) return FRAME[color];
-  const W = 256, H = 170, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-  const ctx = cv.getContext('2d');
-  ctx.shadowColor = color; ctx.shadowBlur = 8; ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.globalAlpha = 0.55; // мягкий контур, без неона
-  ctx.beginPath(); ctx.roundRect(30, 30, W - 60, H - 60, 18); ctx.stroke(); ctx.stroke();
-  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
-  return (FRAME[color] = t);
-}
-
-/** Вертикальный луч света — когда появляется новая карточка. */
-let beamTex = null;
-export function createBeam(color) {
-  if (!beamTex) {
-    const cv = document.createElement('canvas'); cv.width = 4; cv.height = 128;
-    const ctx = cv.getContext('2d'), g = ctx.createLinearGradient(0, 0, 0, 128);
-    g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.55, 'rgba(255,255,255,0.9)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, 4, 128);
-    beamTex = new THREE.CanvasTexture(cv);
+  constructor(a, b, bow = 0) { super(); this.set(a, b, bow); }
+  set(a, b, bow = 0) {
+    this.a0 = angOf(a); this.da = wrapA(angOf(b) - this.a0); this.r0 = radOf(a); this.dr = radOf(b) - this.r0; this.y0 = a.y; this.dy = b.y - a.y; this.bow = bow;
+    this.back = 0.06 * Math.min(1, Math.abs(this.da) * 3); return this;
   }
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 2.4, 24, 1, true),
-    new THREE.MeshBasicMaterial({ map: beamTex, color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-  return m;
+  getPoint(t, out = new THREE.Vector3()) {
+    const s = Math.sin(Math.PI * t), a = this.a0 + this.da * t + this.bow * s, r = this.r0 + this.dr * t + this.back * s, k = this.bow || Math.abs(this.da) < 0.1 ? t : t * t * (3 - 2 * t);
+    return out.set(Math.sin(a) * r, this.y0 + this.dy * k, -Math.cos(a) * r);
+  }
+}
+/** Where a link leaves a tile: the middle of the side that looks at the other tile (a little up or down, so several links spread out). */
+const _r = new THREE.Vector3(), _u = new THREE.Vector3(), _q = new THREE.Quaternion(), _p1 = new THREE.Vector3(), _p2 = new THREE.Vector3(), _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3();
+function edge(mesh, p, dirX, dirY, w, h, out) {
+  mesh.getWorldQuaternion(_q); _r.set(1, 0, 0).applyQuaternion(_q); _u.set(0, 1, 0).applyQuaternion(_q);
+  return out.copy(p).addScaledVector(_r, dirX * w / 2).addScaledVector(_u, dirY * h / 2);
+}
+export function linkBetween(A, B, w, h, curve = new FlowCurve(new THREE.Vector3(0, 0, -1), new THREE.Vector3(1, 0, -1)), hB = h) {
+  A.getWorldPosition(_p1); B.getWorldPosition(_p2);
+  const da = wrapA(angOf(_p2) - angOf(_p1)), dy = _p2.y - _p1.y, out = 1 + 0.012 / w;
+  if (Math.abs(da) * radOf(_p1) > w * 0.75) {
+    const s = Math.sign(da), long = Math.abs(da) * radOf(_p1) > w * 2.6, k = long ? 0.55 : Math.max(-0.6, Math.min(0.6, dy * 0.9)); // a long link runs higher than the short ones
+    return curve.set(edge(A, _p1, s * out, k, w, h, _e1), edge(B, _p2, -s * out, long ? 0.4 : -k * 0.7, w, hB, _e2), 0);
+  }
+  if (Math.abs(dy) < (h + hB) * 0.75) { const s = Math.sign(dy) || 1; return curve.set(edge(A, _p1, 0, s, w, h, _e1), edge(B, _p2, 0, -s, w, hB, _e2), 0); }
+  const s = angOf(_p1) < 0 ? -1 : 1; // the same column with something in between: go around on the outer side
+  return curve.set(edge(A, _p1, s * out, 0, w, h, _e1), edge(B, _p2, s * out, 0, w, hB, _e2), s * 0.045);
 }
 
-/** Медленно вращающееся кольцо частиц вокруг пользователя (ощущение «рабочего пространства»). */
-export function createOrbit(texture) {
-  const n = 160, pos = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2, r = 2.9 + Math.sin(i * 7.3) * 0.12;
-    pos.set([Math.cos(a) * r, 0.25 + Math.sin(i * 3.1) * 0.05, Math.sin(a) * r], i * 3);
+/** The brackets of the logo around a rectangle: the only sign of "selected" and "under the pointer". */
+export function bracketGeometry(w, h, { gap = 0.014, len = 0.03, th = 0.005 } = {}) {
+  const x = w / 2 + gap, y = h / 2 + gap, pos = [], idx = [];
+  const bar = (x0, y0, x1, y1) => { const n = pos.length / 3; pos.push(x0, y0, 0, x1, y0, 0, x1, y1, 0, x0, y1, 0); idx.push(n, n + 1, n + 2, n, n + 2, n + 3); };
+  for (const s of [-1, 1]) {
+    const a = s * x, b = s * (x - th), c = s * (x - len), [l, r] = s < 0 ? [a, b] : [b, a], [m, q] = s < 0 ? [a, c] : [c, a];
+    bar(l, -y, r, y); bar(m, y - th, q, y); bar(m, -y, q, -y + th);
   }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const p = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.05, map: texture, color: 0x79b8ff, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending }));
-  p.userData.update = t => { p.rotation.y = t * 0.03; };
-  return p;
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); return g;
 }
+export const createBrackets = (w, h, o) => {
+  const m = new THREE.Mesh(bracketGeometry(w, h, o), new THREE.MeshBasicMaterial({ color: 0xb3aaff, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }));
+  m.visible = false; return m;
+};
+export const showBrackets = (m, k) => { m.material.opacity = k; m.visible = k > 0.02; };
